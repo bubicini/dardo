@@ -1,4 +1,5 @@
 import { dardoEvents, traderAccounts, type dardoInstructions } from "./instructions.ts";
+import type { PublicKey } from "@solana/web3.js";
 import type { Candidate, runKeeper } from "./keeper.ts";
 
 type Outcome = Awaited<ReturnType<typeof runKeeper>>[number];
@@ -11,6 +12,7 @@ const CAPACITY = 256;
 export function keeperIndex(
   client: ReturnType<typeof dardoInstructions>,
   initial: readonly Candidate[],
+  market?: PublicKey,
 ) {
   const queue = new Map<string, Request>();
   const cursor: Cursor = { slot: 0, signatures: new Set() };
@@ -21,6 +23,7 @@ export function keeperIndex(
   const keyOf = ({ market, owner, nonce }: Candidate) => traderAccounts(market, owner, nonce).position.toBase58();
 
   function enqueue(candidate: Candidate) {
+    if (market && !candidate.market.equals(market)) return;
     const key = keyOf(candidate);
     if (queue.has(key)) return;
     if (queue.size >= CAPACITY) throw new RangeError("Keeper index capacity reached; reconcile or shard positions");

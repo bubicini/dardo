@@ -1,0 +1,143 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { PublicKey } from "@solana/web3.js";
+import { AMM, PUMP, canonicalPool, decodeSnapshot, migrationTime } from "../../services/live/pumpswap.mjs";
+import { relayStep } from "../../services/live/relay.mjs";
+import { devnetSender, helius, requireCluster } from "../../services/live/runtime.mjs";
+import { liveKeeper } from "../../services/live/keeper.mjs";
+import { dardoInstructions } from "../../packages/sdk/instructions.ts";
+import { syntheticAccounts } from "./snapshot.mjs";
+
+const base = new PublicKey("7LSsEoJGhLeZzGvDofTdNg7M3JttxQqGWNLo6vWMpump");
+const canonical = canonicalPool(base);
+
+test("official migration PDA and integer price/depth", () => {
+  assert.equal(canonical.pool.toBase58(), "GseMAnNDvntR5uFePZ51yZBXzNSn7GdFPkfHwfr6d77J");
+  const data = syntheticAccounts(canonical);
+  const quote = decodeSnapshot(canonical, data);
+  assert.equal(quote.mark, 10n ** 18n);
+  assert.equal(quote.depth, 50_004_500_000n);
+  data[1].data[44] = 6;
+  assert.equal(decodeSnapshot(canonical, data).mark, 10n ** 15n);
+});
+
+test("refuses invalid discriminators, owners, reserves, features and disabled markets", () => {
+  for (const mutate of [
+    a => { a[0].owner = PUMP; }, a => { a[0].data[0] ^= 1; }, a => { a[0].data[9] = 1; },
+    a => { a[0].data[245] = 1; }, a => { a[1].data[46] = 1; },
+    a => { a[3].data[32] ^= 1; }, a => { a[4].lamports = 1; },
+    a => { a[4].data.writeBigUInt64LE(0n, 64); }, a => { a[5].data[56] = 8; },
+  ]) {
+    const data = syntheticAccounts(canonical);
+    mutate(data);
+    assert.throws(() => decodeSnapshot(canonical, data));
+  }
+});
+
+test("requires a successful canonical Pump migration and creation in the same transaction", () => {
+  const keys = new Map([[0, PUMP], [3, base], [10, canonical.pool]]);
+  const tx = { blockTime: 100, meta: { err: null, preBalances: Array(11).fill(0), postBalances: Array(11).fill(1) },
+    transaction: { message: { getAccountKeys: () => keys, compiledInstructions: [{
+      programIdIndex: 0, accountKeyIndexes: Array.from({ length: 10 }, (_, i) => i + 1),
+      data: Uint8Array.from([155,234,231,146,236,158,162,30]),
+    }] } } };
+  assert.equal(migrationTime(tx, canonical), 100n);
+  tx.meta.preBalances[10] = 1;
+  assert.throws(() => migrationTime(tx, canonical), /migration-proof/);
+});
+
+test("relay consumes a coherent snapshot, then rejects repeats and stale source time", async () => {
+  let now = 101n, stamp = 100, sourceSlot = 12;
+  const fakeFeed = { sourceSlot: 11n, latest: { timestamp: 95n, sequence: 7n, markLo: 10n ** 18n, markHi: 0n } };
+  const capture = [];
+  const step = () => relayStep({
+    expected: canonical, createdAt: 80n, readFeed: async () => fakeFeed, readClock: async () => now,
+    reader: {
+      snapshot: async (keys, min) => { assert.equal(keys.length, 6); assert.equal(min, Number(fakeFeed.sourceSlot));
+        return { context: { slot: sourceSlot }, value: syntheticAccounts(canonical) }; },
+      blockTime: async slot => { assert.equal(slot, sourceSlot); return stamp; },
+    },
+    publish: async payload => { assert.ok(payload.sourceProgram.equals(AMM)); capture.push(payload); },
+  });
+  assert.equal(await step(), true);
+  assert.equal(capture[0].sequence, 8n);
+  fakeFeed.sourceSlot = 12n;
+  assert.equal(await step(), false);
+  now = 130n; sourceSlot++;
+  assert.equal(await step(), false);
+  stamp = 131;
+  assert.equal(await step(), false);
+  assert.equal(capture.length, 1);
+});
+
+test("Devnet sender refuses Mainnet and wrong genesis before using a signer", async () => {
+  const mainnet = helius("mainnet", "test-only");
+  await assert.rejects(devnetSender(mainnet, null), /Devnet required/);
+  await assert.rejects(requireCluster({ genesis: mainnet.genesis, connection: { getGenesisHash: async () => "wrong" } }), /genesis/);
+});
+
+test("keeper reconciles the cursor and fails closed on unobserved history", async () => {
+  const client = dardoInstructions({});
+  let rows = [{ signature: "first", slot: 5, err: null }];
+  const seen = [];
+  const watcher = liveKeeper(client, {
+    getSignaturesForAddress: async (_, query) => { seen.push(query.until); return rows; },
+    getTransaction: async () => ({ meta: { logMessages: [] } }),
+  }, canonical.pool, base, { submit: () => assert.fail("unexpected submit") });
+  await watcher.tick(0);
+  rows = [];
+  await watcher.tick(5000);
+  assert.deepEqual(seen, [undefined, "first"]);
+  rows = Array(24).fill({ signature: "unread", slot: 6 });
+  await assert.rejects(watcher.tick(10_000), /history window/);
+});
+
+test("uses signed virtual reserves for spot and excludes accrued fees from physical depth", () => {
+  const data = syntheticAccounts(canonical);
+  const pool = data[0].data;
+  pool.writeBigUInt64LE((1n << 64n) - 1_000_000_000_000n, 245);
+  pool.writeBigInt64LE(-1n, 253);
+  pool.writeBigUInt64LE(2_000_000_000_000n, 269);
+  const decoded = decodeSnapshot(canonical, data);
+  assert.equal(decoded.mark, 9_205_000_000_000n * 10n ** 18n / 10_205_000_000_000n);
+  assert.equal(decoded.depth, 8_205_000_000_000n * 49n / 10_000n);
+});
+
+test("websocket reconnects and resubscribes after disconnect", async () => {
+  const { listen } = await import("../../services/live/runtime.mjs");
+  const original = globalThis.WebSocket;
+  const instances = [];
+  const states = [];
+  class FakeSocket extends EventTarget {
+    static OPEN = 1;
+    readyState = 1;
+    constructor() { super(); instances.push(this); }
+    send(data) { this.request = JSON.parse(data); }
+    close() { this.dispatchEvent(new Event("close")); }
+  }
+  globalThis.WebSocket = FakeSocket;
+  const stop = listen("wss://example.test", { method: "slotSubscribe" }, () => {}, open => states.push(open));
+  try {
+    instances[0].dispatchEvent(new Event("open"));
+    instances[0].dispatchEvent(new MessageEvent("message", { data: '{"id":1,"result":2}' }));
+    instances[0].close();
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    assert.equal(instances.length, 2);
+    instances[1].dispatchEvent(new Event("open"));
+    assert.equal(instances[1].request.method, "slotSubscribe");
+    assert.deepEqual(states, [true, false]);
+  } finally { stop(); globalThis.WebSocket = original; }
+});
+
+test("discovery stops after a bounded history scan when migration proof is missing", async () => {
+  const { discover } = await import("../../services/live/relay.mjs");
+  let calls = 0;
+  const reader = { signatures: async (key, params) => {
+    assert.ok(key.equals(canonical.pool));
+    assert.equal(params.limit, 32);
+    calls++;
+    return Array.from({ length: 32 }, (_, index) => ({ signature: `candidate-${calls}-${index}` }));
+  } };
+  await assert.rejects(discover(reader, base), /confirmed Pump migrate/);
+  assert.equal(calls, 3);
+});

@@ -25,9 +25,14 @@ async function checkLiveOracle({ program, send, reject, read, fund, config, admi
     reject(actor, await ix(name, args, accounts), pattern);
 
   const base = Keypair.generate().publicKey;
-  const pool = Keypair.generate().publicKey;
-  const sourceProgram = Keypair.generate().publicKey;
-  const network = { devnet: {} };
+  const { AMM, canonicalPool } = await import("../../services/live/pumpswap.mjs");
+  const { relayStep } = await import("../../services/live/relay.mjs");
+  const { syntheticAccounts } = await import("../live/snapshot.mjs");
+  const { dardoInstructions } = await import("../../packages/sdk/instructions.ts");
+  const expected = canonicalPool(base);
+  const pool = expected.pool;
+  const sourceProgram = AMM;
+  const network = { mainnet: {} };
   const market = derive("market", base, new PublicKey("So11111111111111111111111111111111111111112"), Buffer.from([1, 0]));
   await call(trader, "proposeMarket", [base, 1], { config, market, proposer: trader.publicKey, systemProgram });
   const book = derive("market-book", market);
@@ -83,7 +88,23 @@ async function checkLiveOracle({ program, send, reject, read, fund, config, admi
     seq++;
     return [...parser.parseLogs(result.logs)].find(event => event.name === "priceObserved").data;
   }
-  assert.deepEqual((await publish(stamp)).status, { warmup: {} });
+  let relayed;
+  const client = dardoInstructions(program.provider);
+  assert.equal(await relayStep({
+    expected, createdAt: now - 2_592_000n, readClock: time,
+    reader: {
+      snapshot: async () => ({ context: { slot: 1001 }, value: syntheticAccounts(expected) }),
+      blockTime: async () => Number(stamp),
+    },
+    readFeed: async () => program.coder.accounts.decode("priceFeed", Buffer.from((await read(feed)).data)),
+    publish: async observation => {
+      const ix = await client.updatePrice(market, publisher.publicKey, observation);
+      const result = await send(publisher, ix);
+      relayed = [...parser.parseLogs(result.logs)].find(event => event.name === "priceObserved").data;
+    },
+  }), true);
+  seq++;
+  assert.deepEqual(relayed.status, { warmup: {} });
   await fail(publisher, "updatePrice", [payload(stamp, MARK, { sequence: bn(1) })], accounts, /InvalidSequence/);
   await fail(publisher, "updatePrice", [payload(stamp, MARK)], accounts, /InvalidTimestamp/);
   await fail(publisher, "updatePrice", [payload(stamp + 5n, MARK, { sourceSlot: bn(1001) })], accounts, /InvalidSequence/);
@@ -127,7 +148,6 @@ async function checkLiveOracle({ program, send, reject, read, fund, config, admi
   const capital = await Promise.all([lpVault, marginVault, feeVault].map(key => Promise.resolve(read(key)).then(a => BigInt(a.lamports))));
   await call(trader, "openPosition", order(0, 10), open(0));
   await call(trader, "openPosition", order(1, 10), open(1));
-  const { dardoInstructions } = await import("../../packages/sdk/instructions.ts");
   const { runKeeper } = await import("../../packages/sdk/keeper.ts");
   const keeper = () => runKeeper({
     client: dardoInstructions(program.provider), actor: liquidator.publicKey, mode: "live",

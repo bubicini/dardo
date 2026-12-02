@@ -9,7 +9,9 @@ Source of truth: `MASTER_PROMPT_V2_CODEX.md`, especially sections 10–16. This 
 | 2 | Dec 3 | Native SOL vaults + atomic open/close/settlement vertical | PASS (local) | [Checkpoint](docs/checkpoints/gate-2.md) |
 | 3A | Dec 4 | Local replay, fixture oracle integration, keeper and SDK | PASS (local) | [Checkpoint](docs/checkpoints/gate-3a.md) |
 | 3B | Dec 4 | Authenticated oracle, market initialization, risk, sessions and adversarial tests | PASS (local) | [Checkpoint](docs/checkpoints/gate-3b.md) |
-| 4 | Dec 5 | Devnet smoke + PumpSwap adapter if verified | NOT RUN | — |
+| 4A | Dec 5 | Deployment custody and Codespaces RPC | VERIFIED BY OWNER | [Status](STATUS.md) |
+| 4B | Dec 5 | PumpSwap adapter, relay, keeper and local integration | PASS (local) | [Checkpoint](docs/checkpoints/gate-4b.md) |
+| 4C | Dec 5 | Eligible market, authorized Devnet deployment and smoke | NOT RUN | Await owner approval |
 | 5 | Dec 6 | Polished terminal + feature freeze | NOT RUN | — |
 | 6 | Dec 7 | Reproducible release, video, docs and submission packet | NOT RUN | — |
 | 7 | Dec 8, 12:00 Monterrey target | Authorized submission and confirmation | NOT RUN | — |
@@ -25,7 +27,7 @@ adaptive admission, delegated sessions and their adversarial tests. All
 original Gate 3 acceptance criteria still apply to the combined gate.
 
 ## Next concrete action
-Pause for quota and results review before Gate 4. Helius and OrbitFlare remain deferred external integrations.
+Pause for results and quota review before Gate 4C. The owner can rerun the read-only Helius check in Codespaces. OrbitFlare is optional.
 
 ## Decision log
 Record ADRs in `docs/DECISIONS.md`. No economic redesign approved beyond V2. Protocol name: Dardo. P0 maintenance = zero until an index is implemented and validated; no bilateral funding. Live single-source leverage cap 10x; 100x experimental fixtures/eligible sources only. LP shares flat-state only. Mark-at-settlement, not continuous first-touch.

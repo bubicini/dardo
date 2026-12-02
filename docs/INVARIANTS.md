@@ -11,13 +11,13 @@
 | INV-007 | Market isolation | Vault, feed and delegated session substitution fail on both runtimes. Existing second-market custody isolation remains covered. |
 | INV-008 | Account authorization | Agave verifies upgrade-authority setup, separate source registration signatures and the registered publisher. Delegation checks actor while owner-only withdrawal rejects the session signer. |
 | INV-009 | Session scope and limits | The shared SBF tests cover A→revoke→B→A, old generation and authorization replay, expiry, independent fee and rent payers, scope, notional/leverage, order count and cumulative spend. |
-| INV-010 | Oracle freshness, order and coverage | LiteSVM verifies exact unequal-duration TWAP, source mismatch, stale and future time, repeated sequence and source slot, and coverage reset. Agave verifies registered-publisher checks and rejects activation during WARMUP. |
+| INV-010 | Oracle freshness, order and coverage | LiteSVM verifies exact unequal-duration TWAP, source mismatch, stale and future time, repeated sequence and source slot, and coverage reset. Agave verifies the PumpSwap wire snapshot through authenticated relay publication and rejects activation during WARMUP. |
 | INV-011 | Risk tier monotonicity and projected caps | Rust tests each exact tier boundary and directional exposure. Default SBF verifies authenticated 50 SOL depth at 10x, refusal one lamport below it and refusal of 11x. |
 | INV-012 | Halt, recovery, withdrawal | LiteSVM observes WARMUP, ACTIVE, REDUCE_ONLY, severe HALTED, stale time and recovery after three coherent updates. It checks close in REDUCE_ONLY, close/settle refusal in HALTED and free-margin withdrawal. |
 | INV-013 | Signed quote bounds | Both SBF suites exercise fee, side-price, sequence, expiry and payout limits. Delegated transactions bind a generation independent of position nonce. |
 | INV-014 | Fixed-point parity and overflow | Settlement vectors Rust/Python/TS, Rust mul-div edges. |
 | INV-015 | Compute and space limits | Rust layout checks assert the 2,256 B feed, 147 B source and 132 B session. LiteSVM reports per-instruction peaks with a full oracle ring. |
-| INV-016 | Credential and cluster guard | Tests run against LiteSVM and loopback Agave. The local revoke control checks the owner wallet and holds public identifiers only. Fixture initialization fails in the default SBF. Devnet deployment credentials remain deferred. |
+| INV-016 | Credential and cluster guard | Tests run against LiteSVM and loopback Agave. The local revoke control checks the owner wallet and holds public identifiers only. Fixture initialization fails in the default SBF. Gate 4B tests reject Mainnet and wrong-genesis write transports. Operational keys remain in Codespaces custody according to the owner. |
 
 Run `pnpm test:math` for the pure suite. Its decimal-string corpus lives in
 `tests/fixtures/golden_vectors.json`. Run `pnpm verify` for both SBF builds, LiteSVM, Agave with the confirmed-balance UI, and Playwright.

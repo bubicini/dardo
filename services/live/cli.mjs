@@ -1,0 +1,136 @@
+import { PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
+import { DARDO_PROGRAM_ID, dardoInstructions, marketAccounts } from "../../packages/sdk/instructions.ts";
+import { AMM, WSOL } from "./pumpswap.mjs";
+import { discover, relayStep, asBig } from "./relay.mjs";
+import { liveKeeper } from "./keeper.mjs";
+import { devnetSender, helius, listen, pause, requireCluster, signer, sourceReader } from "./runtime.mjs";
+
+const log = (component, status, details = {}) =>
+  console.log(JSON.stringify({ time: new Date().toISOString(), component, status, ...details }));
+const halt = new AbortController();
+for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => halt.abort());
+
+async function checkSocket(rpc) {
+  await new Promise((resolve, reject) => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => {
+      controller.abort();
+      reject(new Error("WSS subscription timeout"));
+    }, 7000);
+    listen(rpc.socket, { method: "slotSubscribe" }, () => {}, open => {
+      if (open) {
+        clearTimeout(timeout);
+        controller.abort();
+        resolve();
+      }
+    }, controller.signal);
+  });
+}
+
+async function cycle(name, tick, wss) {
+  let delay = 5000;
+  let lastSuccess = null;
+  while (!halt.signal.aborted) {
+    const start = Date.now();
+    try {
+      const data = await tick();
+      lastSuccess = new Date().toISOString();
+      log(name, "ok", { wss: wss(), lastSuccess, ...data });
+      delay = 5000;
+    } catch {
+      log(name, "degraded", { wss: wss(), lastSuccess, retrySeconds: delay / 1000 });
+      delay = Math.min(delay * 2, 30_000);
+    }
+    await pause(Math.max(1000, delay - (Date.now() - start)));
+  }
+}
+
+async function main() {
+  const mode = process.argv[2];
+  if (mode === "check") {
+    for (const network of ["mainnet", "devnet"]) {
+      const rpc = helius(network);
+      await requireCluster(rpc);
+      log(network, "https-ok");
+      await checkSocket(rpc);
+      log(network, "wss-ok");
+    }
+    return;
+  }
+  if (!["discover", "relay", "keeper"].includes(mode)) throw new Error("Unknown mode");
+  const base = new PublicKey(process.argv[3]);
+  const market = PublicKey.findProgramAddressSync(
+    [Buffer.from("market"), base.toBuffer(), WSOL.toBuffer(), Buffer.from([1, 0])], DARDO_PROGRAM_ID,
+  )[0];
+  if (mode === "keeper") {
+    const target = helius("devnet");
+    const actor = await signer("keeper");
+    const sender = await devnetSender(target, actor);
+    const accounts = marketAccounts(market, "live");
+    const registered = await target.connection.getAccountInfo(accounts.feed, "confirmed");
+    if (!registered?.owner.equals(DARDO_PROGRAM_ID)) throw new Error("Missing registered Devnet market");
+    const feed = dardoInstructions(target).program.coder.accounts.decode("priceFeed", registered.data);
+    if (!feed.market.equals(market) || feed.publisher.equals(actor.publicKey)) throw new Error("Keeper authority conflict");
+    const keeper = liveKeeper(dardoInstructions(target), target.connection, market, actor.publicKey, sender);
+    await cycle(mode, () => keeper.tick(Date.now()), () => false);
+    return;
+  }
+
+  const source = helius("mainnet");
+  await requireCluster(source);
+  const reader = sourceReader(source.connection);
+  const { expected, createdAt, sample } = await discover(reader, base, process.argv[4]);
+  log("discovery", sample.depth >= 10_000_000_000n && sample.timestamp - createdAt >= 3600n
+    ? "initial-risk-screen-pass" : "below-initial-risk-floor", {
+    market: market.toBase58(), pool: expected.pool.toBase58(), createdAt: createdAt.toString(),
+    baseDecimals: sample.decimals, mark: sample.mark.toString(), depth: sample.depth.toString(),
+    slot: sample.sourceSlot.toString(), observedAt: sample.timestamp.toString(),
+  });
+  if (mode === "discover") return;
+
+  const target = helius("devnet");
+  const actor = await signer("oracle");
+  const sender = await devnetSender(target, actor);
+  const client = dardoInstructions(target);
+  const feedKey = marketAccounts(market, "live").feed;
+  async function owned(key) {
+    const info = await target.connection.getAccountInfo(key, "confirmed");
+    if (!info?.owner.equals(DARDO_PROGRAM_ID)) throw new Error("Missing registered Devnet market");
+    return info.data;
+  }
+  async function readFeed() {
+    const coder = client.program.coder.accounts;
+    const feed = coder.decode("priceFeed", await owned(feedKey));
+    if (!feed.market.equals(market) || !feed.publisher.equals(actor.publicKey)) throw new Error("Wrong price feed");
+    return feed;
+  }
+  const feed = await readFeed();
+  const registered = client.program.coder.accounts.decode("sourceConfig", await owned(feed.source));
+  if (!registered.market.equals(market) || !registered.pool.equals(expected.pool)
+      || !registered.sourceProgram.equals(AMM) || !registered.publisher.equals(actor.publicKey)
+      || registered.version !== 1 || !("mainnet" in registered.network)
+      || asBig(registered.createdAt) !== createdAt) throw new Error("Registration mismatch");
+
+  let wss = false;
+  let hint = null;
+  const stop = listen(source.socket, {
+    method: "accountSubscribe", params: [expected.quoteVault.toBase58(), { commitment: "confirmed", encoding: "base64" }],
+  }, event => { hint = event?.context?.slot ?? null; }, state => { wss = state; if (!state) hint = null; }, halt.signal);
+  try {
+    await cycle(mode, async () => {
+      const published = await relayStep({
+        reader: { ...reader, snapshot: (keys, slot) => reader.snapshot(keys, Math.max(slot ?? 0, hint ?? 0)) },
+        expected, createdAt, readFeed,
+        readClock: async () => (await target.connection.getAccountInfo(SYSVAR_CLOCK_PUBKEY)).data.readBigInt64LE(32),
+        publish: async observation => sender.submit(await client.updatePrice(market, actor.publicKey, observation)),
+      });
+      return { published };
+    }, () => wss);
+  } finally { stop(); }
+}
+
+main().catch(() => {
+  // RPC errors can contain credentials in URL/query strings; never emit them.
+  log("service", "failed", { hint: "Verify command arguments, RPC access, registered market and operational signer." });
+  process.exitCode = 1;
+});
