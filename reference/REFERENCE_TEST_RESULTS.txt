@@ -1,0 +1,16 @@
+test_adaptive (test_model.ProtocolTests.test_adaptive) ... ok
+test_cap (test_model.ProtocolTests.test_cap) ... ok
+test_fee_moves_trigger (test_model.ProtocolTests.test_fee_moves_trigger) ... ok
+test_gap_loss (test_model.ProtocolTests.test_gap_loss) ... ok
+test_lp_share_proportional (test_model.ProtocolTests.test_lp_share_proportional) ... ok
+test_randomized_conservation (test_model.ProtocolTests.test_randomized_conservation) ... ok
+test_reservation_reject (test_model.ProtocolTests.test_reservation_reject) ... ok
+test_shares_locked (test_model.ProtocolTests.test_shares_locked) ... ok
+test_short (test_model.ProtocolTests.test_short) ... ok
+test_twap (test_model.ProtocolTests.test_twap) ... ok
+test_unauthorized_and_duplicate (test_model.ProtocolTests.test_unauthorized_and_duplicate) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 0.014s
+
+OK

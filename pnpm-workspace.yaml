@@ -1,0 +1,9 @@
+packages:
+  - apps/*
+  - packages/*
+  - services/*
+onlyBuiltDependencies:
+  - sharp
+
+overrides:
+  postcss: 8.5.34

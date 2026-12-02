@@ -1,0 +1,134 @@
+{
+  "address": "GvLxkeuVj4ytT7YQEmRuAJqERcFqKmVWjiGKTk7oXEJM",
+  "metadata": {
+    "name": "adaptive_perps",
+    "version": "0.1.0",
+    "spec": "0.1.0"
+  },
+  "instructions": [
+    {
+      "name": "increment_probe",
+      "discriminator": [
+        24,
+        31,
+        224,
+        196,
+        16,
+        38,
+        52,
+        243
+      ],
+      "accounts": [
+        {
+          "name": "probe",
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "signer": true,
+          "relations": [
+            "probe"
+          ]
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "initialize_probe",
+      "discriminator": [
+        182,
+        94,
+        156,
+        201,
+        68,
+        48,
+        111,
+        224
+      ],
+      "accounts": [
+        {
+          "name": "probe",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  111,
+                  111,
+                  116,
+                  115,
+                  116,
+                  114,
+                  97,
+                  112,
+                  45,
+                  112,
+                  114,
+                  111,
+                  98,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "authority"
+              }
+            ]
+          }
+        },
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    }
+  ],
+  "accounts": [
+    {
+      "name": "Probe",
+      "discriminator": [
+        232,
+        175,
+        197,
+        139,
+        241,
+        255,
+        171,
+        87
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "code": 6000,
+      "name": "Overflow",
+      "msg": "The probe counter cannot increase further"
+    }
+  ],
+  "types": [
+    {
+      "name": "Probe",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "value",
+            "type": "u64"
+          }
+        ]
+      }
+    }
+  ]
+}

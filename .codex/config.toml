@@ -1,0 +1,3 @@
+[mcp_servers.solana-developer]
+url = "https://mcp.solana.com/mcp"
+enabled_tools = ["list_sections", "get_documentation", "Solana_Documentation_Search", "Solana_Expert__Ask_For_Help"]

@@ -1,0 +1,30 @@
+name: Local verification
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      NEXT_TELEMETRY_DISABLED: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.22.3
+      - run: npm install --global pnpm@10.33.0
+      - name: Set up pinned Rust and SBF tools
+        run: |
+          rustup toolchain install 1.89.0 --profile minimal
+          bash scripts/bootstrap-solana-linux.sh "$RUNNER_TEMP/solana"
+          echo "$RUNNER_TEMP/solana/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/solana/solana-release/bin" >> "$GITHUB_PATH"
+          echo "SBF_SDK_PATH=$RUNNER_TEMP/solana/solana-release/bin/platform-tools-sdk/sbf" >> "$GITHUB_ENV"
+      - run: pnpm setup:check
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm verify
