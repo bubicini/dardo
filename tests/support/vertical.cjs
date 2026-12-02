@@ -1,3 +1,4 @@
+const { checkSessions } = require("./sessions.cjs");
 const assert = require("node:assert/strict");
 const { BN } = require("@coral-xyz/anchor");
 const { Keypair, PublicKey, SystemProgram } = require("@solana/web3.js");
@@ -11,7 +12,7 @@ const unsigned = (amount) => BigInt(`0x${amount.toString(16)}`);
 const long = { long: {} };
 const short = { short: {} };
 
-async function runVertical({ program, send, reject, read, fund, config, admin, risk, rent, setStale, view, readMany, fixtureDisabled = false }) {
+async function runVertical({ program, send, reject, read, fund, config, admin, risk, rent, setStale, view, readMany, currentSlot, advanceSlot, fixtureDisabled = false }) {
   const { dardoInstructions, dardoEvents } = await import("../../packages/sdk/instructions.ts");
   const { fixtureOracle } = await import("../../packages/sdk/fixture-oracle.ts");
   const { parsePriceReplay } = await import("../../packages/sdk/replay.ts");
@@ -122,7 +123,7 @@ async function runVertical({ program, send, reject, read, fund, config, admin, r
     nonce: bn(nonce), sequence: bn(sequence), expiresAtSlot: bn("18446744073709551615"),
     limitPrice: bn(FIXTURE_ENTRY), maxOpenFee: bn(6_000_000), ...extras,
   });
-  const openAccounts = (nonce) => ({ ...primary, config, userMargin, position: position(nonce), owner: owner.publicKey, systemProgram });
+  const openAccounts = (nonce) => ({ ...primary, config, userMargin, position: position(nonce), owner: owner.publicKey, rentPayer: owner.publicKey, systemProgram });
   const finishAccounts = (nonce, actor) => ({ ...primary, userMargin, position: position(nonce), owner: owner.publicKey, actor: actor.publicKey });
   const changed = () => snapshot(book, userMargin, lpVault, marginVault, feeVault);
   const initial = await changed();
@@ -170,7 +171,7 @@ async function runVertical({ program, send, reject, read, fund, config, admin, r
   await fail(keeper, "settlePosition", [bn(0)], finishAccounts(0, keeper), /NoKnockout/);
   await fail(keeper, "closePosition", [bn(0), { sequence: bn(1), expiresAtSlot: bn("18446744073709551615"), minPayout: bn(0) }],
     finishAccounts(0, keeper), /WrongAuthority/);
-  await fail(keeper, "settlePosition", [bn(0)], { ...finishAccounts(0, keeper), feed: other.feed }, /ConstraintSeeds/);
+  await fail(keeper, "settlePosition", [bn(0)], { ...finishAccounts(0, keeper), feed: other.feed }, /InvalidFeed/);
   assert.deepEqual(await changed(), opened);
 
   if (setStale) {
@@ -228,6 +229,10 @@ async function runVertical({ program, send, reject, read, fund, config, admin, r
   await check({ capital: 0n, reserved: 0n, free: 0n, locked: 0n, fees: 36_000_000n, donation });
   assert.equal((await marginAccount()).nextNonce.toString(), "3");
   assert.equal((await decode("lpPosition", lpPosition)).shares.toString(), "0");
+  await checkSessions({
+    program, send, reject, read, fund, rent, currentSlot, advanceSlot,
+    owner, lp, marginAccounts, lpAccounts, primary, config, oracle, other,
+  });
 }
 
 module.exports = { runVertical };

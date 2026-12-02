@@ -1,8 +1,8 @@
 use anchor_lang::prelude::*;
 
-use super::custody::{
-    add, current_mark, map_math, move_from_vault, require_backing, sub, CustodyError,
-};
+use super::custody::{add, map_math, move_from_vault, require_backing, sub, CustodyError};
+use super::oracle::{read_mark, UsableMark};
+use super::session::{SessionGrant, SESSION};
 use crate::{
     math::{
         self,
@@ -19,6 +19,41 @@ pub fn open_position(
     leverage: u8,
     intent: OpenIntent,
 ) -> Result<()> {
+    require_keys_eq!(
+        ctx.accounts.owner.key(),
+        ctx.accounts.rent_payer.key(),
+        CustodyError::WrongAuthority
+    );
+    process_open(ctx.accounts, side, margin, leverage, intent, None)
+}
+
+pub fn open_delegated(
+    ctx: Context<OpenDelegated>,
+    side: TradeSide,
+    margin: u64,
+    leverage: u8,
+    intent: OpenIntent,
+    generation: u64,
+) -> Result<()> {
+    let accounts = ctx.accounts;
+    process_open(
+        &mut accounts.trade,
+        side,
+        margin,
+        leverage,
+        intent,
+        Some((&mut accounts.session, generation, accounts.actor.key())),
+    )
+}
+
+fn process_open(
+    accounts: &mut OpenPosition<'_>,
+    side: TradeSide,
+    margin: u64,
+    leverage: u8,
+    intent: OpenIntent,
+    delegated: Option<(&mut SessionGrant, u64, Pubkey)>,
+) -> Result<()> {
     let OpenPosition {
         config,
         book,
@@ -30,13 +65,20 @@ pub fn open_position(
         fee_vault,
         owner,
         ..
-    } = ctx.accounts;
+    } = accounts;
     require!(book.active, CustodyError::MarketPaused);
     require!(
         user_margin.next_nonce == intent.nonce,
         CustodyError::WrongNonce
     );
-    let mark = signed_mark(feed, intent.sequence, intent.expires_at_slot)?;
+    let priced = signed_mark(
+        feed,
+        book.market,
+        intent.sequence,
+        intent.expires_at_slot,
+        true,
+    )?;
+    let mark = priced.mark;
     require!(
         math::valid_price(intent.limit_price)
             && match side {
@@ -52,20 +94,30 @@ pub fn open_position(
         quote.open_fee <= intent.max_open_fee,
         CustodyError::QuoteLimit
     );
+    let debit = add(margin, quote.open_fee)?;
+    if let Some((session, generation, actor)) = delegated {
+        session.consume(
+            actor,
+            generation,
+            margin,
+            quote.notional(),
+            leverage,
+            Some(debit),
+        )?;
+    }
     verify_vaults(book, lp_vault, margin_vault, fee_vault)?;
 
-    // Fixed inputs represent the highest eligible fixture tier. No live source uses them.
     let risk = MarketRisk {
         capital: book.lp_capital,
         reserved: book.reserved,
         long_oi: book.long_oi,
         short_oi: book.short_oi,
-        depth: 5_000_000_000_000,
-        age: 2_592_000,
-        volatility_bps: 0,
+        depth: priced.depth,
+        age: priced.age,
+        volatility_bps: priced.volatility_bps,
         global_cap: config.max_leverage,
         market_cap: book.max_leverage,
-        source_cap: 100,
+        source_cap: priced.source_cap,
         healthy: true,
     };
     require!(
@@ -73,7 +125,6 @@ pub fn open_position(
         CustodyError::RiskLimit
     );
 
-    let debit = add(margin, quote.open_fee)?;
     user_margin.free = sub(user_margin.free, debit)?;
     user_margin.locked = add(user_margin.locked, margin)?;
     user_margin.next_nonce = add(user_margin.next_nonce, 1)?;
@@ -104,7 +155,7 @@ pub fn open_position(
         nonce: intent.nonce,
         side,
         entry: mark,
-        sequence: feed.sequence,
+        sequence: priced.sequence,
         margin,
         notional: quote.notional(),
         reserve: quote.reserve(),
@@ -125,24 +176,61 @@ pub fn close_position(
         accounts.actor.key(),
         CustodyError::WrongAuthority
     );
-    let mark = signed_mark(&accounts.feed, intent.sequence, intent.expires_at_slot)?;
-    finish(accounts, mark, false, intent.min_payout)
+    let priced = signed_mark(
+        &accounts.feed,
+        accounts.book.market,
+        intent.sequence,
+        intent.expires_at_slot,
+        false,
+    )?;
+    finish(accounts, priced, false, intent.min_payout)
+}
+
+pub fn close_delegated(
+    ctx: Context<CloseDelegated>,
+    _nonce: u64,
+    intent: CloseIntent,
+    generation: u64,
+) -> Result<()> {
+    let accounts = ctx.accounts;
+    let trade = &mut accounts.trade;
+    accounts.session.consume(
+        trade.actor.key(),
+        generation,
+        trade.position.margin,
+        trade.position.notional,
+        trade.position.leverage,
+        None,
+    )?;
+    let priced = signed_mark(
+        &trade.feed,
+        trade.book.market,
+        intent.sequence,
+        intent.expires_at_slot,
+        false,
+    )?;
+    finish(trade, priced, false, intent.min_payout)
 }
 
 pub fn settle_position(ctx: Context<FinishPosition>, _nonce: u64) -> Result<()> {
-    let mark = current_mark(&ctx.accounts.feed, &Clock::get()?)?;
-    finish(ctx.accounts, mark, true, 0)
+    let priced = read_mark(
+        &ctx.accounts.feed,
+        ctx.accounts.book.market,
+        &Clock::get()?,
+        false,
+    )?;
+    finish(ctx.accounts, priced, true, 0)
 }
 
 fn finish(
     accounts: &mut FinishPosition<'_>,
-    mark: u128,
+    priced: UsableMark,
     permissionless: bool,
     min_payout: u64,
 ) -> Result<()> {
     let FinishPosition {
         book,
-        feed,
+        feed: _,
         user_margin,
         position,
         lp_vault,
@@ -164,6 +252,7 @@ fn finish(
         original.reserve() == position.reserve && original.notional() == position.notional,
         CustodyError::Insolvent
     );
+    let mark = priced.mark;
     let quote = original.settle(mark, permissionless).map_err(map_math)?;
     require!(quote.payout >= min_payout, CustodyError::QuoteLimit);
     require!(
@@ -198,7 +287,7 @@ fn finish(
         actor: actor.key(),
         nonce: position.nonce,
         mark,
-        sequence: feed.sequence,
+        sequence: priced.sequence,
         pnl: quote.pnl,
         payout: quote.payout,
         fee: quote.close_fee,
@@ -220,11 +309,18 @@ fn directional_oi(book: &mut MarketBook, side: Side) -> &mut u64 {
     }
 }
 
-fn signed_mark(feed: &FixtureFeed, sequence: u64, deadline: u64) -> Result<u128> {
+fn signed_mark(
+    feed: &AccountInfo,
+    market: Pubkey,
+    sequence: u64,
+    deadline: u64,
+    opening: bool,
+) -> Result<UsableMark> {
     let clock = Clock::get()?;
     require!(clock.slot <= deadline, CustodyError::QuoteExpired);
-    require!(feed.sequence == sequence, CustodyError::WrongSequence);
-    current_mark(feed, &clock)
+    let priced = read_mark(feed, market, &clock, opening)?;
+    require!(priced.sequence == sequence, CustodyError::WrongSequence);
+    Ok(priced)
 }
 
 fn verify_vaults(
@@ -246,11 +342,11 @@ pub struct OpenPosition<'info> {
     pub config: Box<Account<'info, GlobalConfig>>,
     #[account(mut, seeds = [BOOK, book.market.as_ref()], bump, has_one = config)]
     pub book: Box<Account<'info, MarketBook>>,
-    #[account(seeds = [FIXTURE_FEED, book.market.as_ref()], bump)]
-    pub feed: Box<Account<'info, FixtureFeed>>,
+    /// CHECK: read_mark checks ownership, discriminator and canonical market PDA.
+    pub feed: UncheckedAccount<'info>,
     #[account(mut, seeds = [USER_MARGIN, book.market.as_ref(), owner.key().as_ref()], bump, has_one = owner)]
     pub user_margin: Box<Account<'info, UserMargin>>,
-    #[account(init, payer = owner, space = 8 + TradePosition::INIT_SPACE, seeds = [POSITION, user_margin.key().as_ref(), &intent.nonce.to_le_bytes()], bump)]
+    #[account(init, payer = rent_payer, space = 8 + TradePosition::INIT_SPACE, seeds = [POSITION, user_margin.key().as_ref(), &intent.nonce.to_le_bytes()], bump)]
     pub position: Box<Account<'info, TradePosition>>,
     #[account(seeds = [LP_VAULT, book.market.as_ref()], bump)]
     pub lp_vault: Box<Account<'info, NativeVault>>,
@@ -258,8 +354,10 @@ pub struct OpenPosition<'info> {
     pub margin_vault: Box<Account<'info, NativeVault>>,
     #[account(mut, seeds = [FEE_VAULT, book.market.as_ref()], bump)]
     pub fee_vault: Box<Account<'info, NativeVault>>,
+    /// CHECK: The user-margin PDA and has_one bind the owner to the funded ledger.
+    pub owner: UncheckedAccount<'info>,
     #[account(mut)]
-    pub owner: Signer<'info>,
+    pub rent_payer: Signer<'info>,
     pub system_program: Program<'info, System>,
 }
 
@@ -268,8 +366,8 @@ pub struct OpenPosition<'info> {
 pub struct FinishPosition<'info> {
     #[account(mut, seeds = [BOOK, book.market.as_ref()], bump)]
     pub book: Box<Account<'info, MarketBook>>,
-    #[account(seeds = [FIXTURE_FEED, book.market.as_ref()], bump)]
-    pub feed: Box<Account<'info, FixtureFeed>>,
+    /// CHECK: read_mark checks ownership, discriminator and canonical market PDA.
+    pub feed: UncheckedAccount<'info>,
     #[account(mut, seeds = [USER_MARGIN, book.market.as_ref(), owner.key().as_ref()], bump, has_one = owner)]
     pub user_margin: Box<Account<'info, UserMargin>>,
     #[account(mut, close = owner, seeds = [POSITION, user_margin.key().as_ref(), &nonce.to_le_bytes()], bump, has_one = user_margin)]
@@ -285,4 +383,19 @@ pub struct FinishPosition<'info> {
     pub owner: UncheckedAccount<'info>,
     #[account(mut)]
     pub actor: Signer<'info>,
+}
+
+#[derive(Accounts)]
+pub struct OpenDelegated<'info> {
+    pub trade: OpenPosition<'info>,
+    #[account(mut, seeds = [SESSION, trade.user_margin.key().as_ref()], bump, constraint = session.user_margin == trade.user_margin.key())]
+    pub session: Account<'info, SessionGrant>,
+    pub actor: Signer<'info>,
+}
+
+#[derive(Accounts)]
+pub struct CloseDelegated<'info> {
+    pub trade: FinishPosition<'info>,
+    #[account(mut, seeds = [SESSION, trade.user_margin.key().as_ref()], bump, constraint = session.user_margin == trade.user_margin.key())]
+    pub session: Account<'info, SessionGrant>,
 }

@@ -3,8 +3,9 @@ const fs = require("node:fs");
 const { test } = require("node:test");
 const { EventParser, Program } = require("@coral-xyz/anchor");
 const {
-  Connection, Keypair, PublicKey, sendAndConfirmTransaction, SystemProgram, Transaction,
+  Connection, Keypair, PublicKey, SYSVAR_CLOCK_PUBKEY, sendAndConfirmTransaction, SystemProgram, Transaction,
 } = require("@solana/web3.js");
+const { checkLiveOracle } = require("../support/oracle.cjs");
 const { runVertical } = require("../support/vertical.cjs");
 const idl = require("../../target/idl/adaptive_perps.json");
 
@@ -21,8 +22,8 @@ test("Agave validates configuration and executes the native SOL trading vertical
   const admin = Keypair.generate();
   const risk = Keypair.generate();
   const proposer = Keypair.generate();
-  const send = (signer, ...instructions) => sendAndConfirmTransaction(
-    connection, new Transaction().add(...instructions), [signer],
+  const send = (signer, instruction, extra = []) => sendAndConfirmTransaction(
+    connection, new Transaction().add(...[instruction].flat()), [signer, ...extra],
     { commitment: "confirmed" },
   );
 
@@ -82,7 +83,7 @@ test("Agave validates configuration and executes the native SOL trading vertical
   await assert.rejects(send(upgradeAuthority, await duplicate.instruction), /already in use|already initialized/i);
   assert.ok((await program.account.market.fetch(valid.market)).proposer.equals(proposer.publicKey));
 
-  await runVertical({
+  const harness = {
     program, config, admin, risk,
     view: process.env.DARDO_VERIFY_UI === "1" ? async (_book, market, owner) => {
       const url = new URL("http://127.0.0.1:3101");
@@ -98,17 +99,28 @@ test("Agave validates configuration and executes the native SOL trading vertical
       assert.match(html, /<dt>Locked margin<\/dt><dd>2 SOL<\/dd>/);
       assert.match(html, /LP deposits and withdrawals are locked/);
     } : undefined,
-    send: async (signer, ...instructions) => {
-      const signature = await send(signer, ...instructions);
+    send: async (signer, instruction, extra = []) => {
+      const signature = await send(signer, instruction, extra);
       const result = await connection.getTransaction(signature, { commitment: "confirmed" });
       return { logs: result.meta.logMessages };
     },
-    reject: (signer, instructions, pattern) => assert.rejects(send(signer, ...[instructions].flat()), pattern),
+    reject: (signer, instructions, pattern, extra = []) => assert.rejects(send(signer, instructions, extra), pattern),
     read: (key) => connection.getAccountInfo(key),
     readMany: (keys) => connection.getMultipleAccountsInfo(keys, "confirmed"),
     rent: (size) => connection.getMinimumBalanceForRentExemption(size),
     fund: (signer, amount) => send(upgradeAuthority, SystemProgram.transfer({
       fromPubkey: upgradeAuthority.publicKey, toPubkey: signer.publicKey, lamports: amount,
     })),
-  });
+    time: async () => (await connection.getAccountInfo(SYSVAR_CLOCK_PUBKEY)).data.readBigInt64LE(32),
+    currentSlot: async () => BigInt(await connection.getSlot()),
+    advanceSlot: async (slot) => {
+      const timeout = Date.now() + 15_000;
+      while (BigInt(await connection.getSlot()) < slot) {
+        assert.ok(Date.now() < timeout, "Validator did not advance slots");
+        await new Promise(resolve => setTimeout(resolve, 150));
+      }
+    },
+  };
+  await runVertical(harness);
+  await checkLiveOracle(harness);
 });

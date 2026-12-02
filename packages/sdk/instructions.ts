@@ -59,7 +59,7 @@ export function dardoInstructions(provider: Pick<AnchorProvider, "connection">) 
         nonce: u64(intent.nonce), sequence: u64(intent.sequence), expiresAtSlot: u64(intent.expiresAtSlot),
         limitPrice: price(intent.limitPrice), maxOpenFee: u64(intent.maxOpenFee),
       }).accountsStrict({ ...marketAccounts(market), ...traderAccounts(market, owner, intent.nonce),
-        config, owner, systemProgram }).instruction();
+        config, owner, rentPayer: owner, systemProgram }).instruction();
     },
     close(market: PublicKey, owner: PublicKey, nonce: bigint, intent: {
       sequence: bigint; expiresAtSlot: bigint; minPayout: bigint;

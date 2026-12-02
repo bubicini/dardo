@@ -95,33 +95,7 @@
           }
         },
         {
-          "name": "feed",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  102,
-                  105,
-                  120,
-                  116,
-                  117,
-                  114,
-                  101,
-                  45,
-                  102,
-                  101,
-                  101,
-                  100
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "book.market",
-                "account": "MarketBook"
-              }
-            ]
-          }
+          "name": "feed"
         },
         {
           "name": "admin",
@@ -132,6 +106,360 @@
         }
       ],
       "args": []
+    },
+    {
+      "name": "authorize_session",
+      "discriminator": [
+        187,
+        218,
+        251,
+        161,
+        99,
+        40,
+        34,
+        34
+      ],
+      "accounts": [
+        {
+          "name": "user_margin",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  117,
+                  115,
+                  101,
+                  114,
+                  45,
+                  109,
+                  97,
+                  114,
+                  103,
+                  105,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user_margin.market",
+                "account": "UserMargin"
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              }
+            ]
+          },
+          "relations": [
+            "session"
+          ]
+        },
+        {
+          "name": "session",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  115,
+                  115,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user_margin"
+              }
+            ]
+          }
+        },
+        {
+          "name": "owner",
+          "signer": true,
+          "relations": [
+            "user_margin"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "expected_generation",
+          "type": "u64"
+        },
+        {
+          "name": "delegate",
+          "type": "pubkey"
+        },
+        {
+          "name": "limits",
+          "type": {
+            "defined": {
+              "name": "SessionLimits"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "close_delegated",
+      "discriminator": [
+        20,
+        181,
+        28,
+        190,
+        22,
+        17,
+        69,
+        45
+      ],
+      "accounts": [
+        {
+          "name": "trade",
+          "accounts": [
+            {
+              "name": "book",
+              "writable": true,
+              "pda": {
+                "seeds": [
+                  {
+                    "kind": "const",
+                    "value": [
+                      109,
+                      97,
+                      114,
+                      107,
+                      101,
+                      116,
+                      45,
+                      98,
+                      111,
+                      111,
+                      107
+                    ]
+                  },
+                  {
+                    "kind": "account",
+                    "path": "book.market",
+                    "account": "MarketBook"
+                  }
+                ]
+              }
+            },
+            {
+              "name": "feed"
+            },
+            {
+              "name": "user_margin",
+              "writable": true,
+              "pda": {
+                "seeds": [
+                  {
+                    "kind": "const",
+                    "value": [
+                      117,
+                      115,
+                      101,
+                      114,
+                      45,
+                      109,
+                      97,
+                      114,
+                      103,
+                      105,
+                      110
+                    ]
+                  },
+                  {
+                    "kind": "account",
+                    "path": "book.market",
+                    "account": "MarketBook"
+                  },
+                  {
+                    "kind": "account",
+                    "path": "owner"
+                  }
+                ]
+              },
+              "relations": [
+                "position"
+              ]
+            },
+            {
+              "name": "position",
+              "writable": true,
+              "pda": {
+                "seeds": [
+                  {
+                    "kind": "const",
+                    "value": [
+                      112,
+                      111,
+                      115,
+                      105,
+                      116,
+                      105,
+                      111,
+                      110
+                    ]
+                  },
+                  {
+                    "kind": "account",
+                    "path": "user_margin"
+                  },
+                  {
+                    "kind": "arg",
+                    "path": "nonce"
+                  }
+                ]
+              }
+            },
+            {
+              "name": "lp_vault",
+              "writable": true,
+              "pda": {
+                "seeds": [
+                  {
+                    "kind": "const",
+                    "value": [
+                      108,
+                      112,
+                      45,
+                      118,
+                      97,
+                      117,
+                      108,
+                      116
+                    ]
+                  },
+                  {
+                    "kind": "account",
+                    "path": "book.market",
+                    "account": "MarketBook"
+                  }
+                ]
+              }
+            },
+            {
+              "name": "margin_vault",
+              "writable": true,
+              "pda": {
+                "seeds": [
+                  {
+                    "kind": "const",
+                    "value": [
+                      109,
+                      97,
+                      114,
+                      103,
+                      105,
+                      110,
+                      45,
+                      118,
+                      97,
+                      117,
+                      108,
+                      116
+                    ]
+                  },
+                  {
+                    "kind": "account",
+                    "path": "book.market",
+                    "account": "MarketBook"
+                  }
+                ]
+              }
+            },
+            {
+              "name": "fee_vault",
+              "writable": true,
+              "pda": {
+                "seeds": [
+                  {
+                    "kind": "const",
+                    "value": [
+                      102,
+                      101,
+                      101,
+                      45,
+                      118,
+                      97,
+                      117,
+                      108,
+                      116
+                    ]
+                  },
+                  {
+                    "kind": "account",
+                    "path": "book.market",
+                    "account": "MarketBook"
+                  }
+                ]
+              }
+            },
+            {
+              "name": "owner",
+              "writable": true,
+              "relations": [
+                "user_margin"
+              ]
+            },
+            {
+              "name": "actor",
+              "writable": true,
+              "signer": true
+            }
+          ]
+        },
+        {
+          "name": "session",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  115,
+                  115,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "trade.user_margin",
+                "account": "FinishPosition"
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "nonce",
+          "type": "u64"
+        },
+        {
+          "name": "intent",
+          "type": {
+            "defined": {
+              "name": "CloseIntent"
+            }
+          }
+        },
+        {
+          "name": "generation",
+          "type": "u64"
+        }
+      ]
     },
     {
       "name": "close_position",
@@ -176,33 +504,7 @@
           }
         },
         {
-          "name": "feed",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  102,
-                  105,
-                  120,
-                  116,
-                  117,
-                  114,
-                  101,
-                  45,
-                  102,
-                  101,
-                  101,
-                  100
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "book.market",
-                "account": "MarketBook"
-              }
-            ]
-          }
+          "name": "feed"
         },
         {
           "name": "user_margin",
@@ -722,6 +1024,259 @@
       ]
     },
     {
+      "name": "initialize_live_market",
+      "discriminator": [
+        229,
+        107,
+        86,
+        30,
+        166,
+        55,
+        34,
+        123
+      ],
+      "accounts": [
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          },
+          "relations": [
+            "market"
+          ]
+        },
+        {
+          "name": "market"
+        },
+        {
+          "name": "book",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  107,
+                  101,
+                  116,
+                  45,
+                  98,
+                  111,
+                  111,
+                  107
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "lp_vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  108,
+                  112,
+                  45,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "margin_vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  109,
+                  97,
+                  114,
+                  103,
+                  105,
+                  110,
+                  45,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "fee_vault",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  101,
+                  101,
+                  45,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "source",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  111,
+                  117,
+                  114,
+                  99,
+                  101,
+                  45,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "feed",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  114,
+                  105,
+                  99,
+                  101,
+                  45,
+                  102,
+                  101,
+                  101,
+                  100
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "market"
+              }
+            ]
+          }
+        },
+        {
+          "name": "admin",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "risk_authority",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "max_leverage",
+          "type": "u8"
+        },
+        {
+          "name": "pool",
+          "type": "pubkey"
+        },
+        {
+          "name": "source_program",
+          "type": "pubkey"
+        },
+        {
+          "name": "publisher",
+          "type": "pubkey"
+        },
+        {
+          "name": "created_at",
+          "type": "i64"
+        },
+        {
+          "name": "network",
+          "type": {
+            "defined": {
+              "name": "SourceNetwork"
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "initialize_lp_position",
       "discriminator": [
         251,
@@ -1063,6 +1618,90 @@
       "args": []
     },
     {
+      "name": "initialize_session",
+      "discriminator": [
+        69,
+        130,
+        92,
+        236,
+        107,
+        231,
+        159,
+        129
+      ],
+      "accounts": [
+        {
+          "name": "user_margin",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  117,
+                  115,
+                  101,
+                  114,
+                  45,
+                  109,
+                  97,
+                  114,
+                  103,
+                  105,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user_margin.market",
+                "account": "UserMargin"
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              }
+            ]
+          }
+        },
+        {
+          "name": "session",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  115,
+                  115,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user_margin"
+              }
+            ]
+          }
+        },
+        {
+          "name": "owner",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "user_margin"
+          ]
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "initialize_user_margin",
       "discriminator": [
         240,
@@ -1149,6 +1788,297 @@
       "args": []
     },
     {
+      "name": "open_delegated",
+      "discriminator": [
+        120,
+        48,
+        151,
+        51,
+        149,
+        178,
+        106,
+        242
+      ],
+      "accounts": [
+        {
+          "name": "trade",
+          "accounts": [
+            {
+              "name": "config",
+              "pda": {
+                "seeds": [
+                  {
+                    "kind": "const",
+                    "value": [
+                      99,
+                      111,
+                      110,
+                      102,
+                      105,
+                      103
+                    ]
+                  }
+                ]
+              },
+              "relations": [
+                "book"
+              ]
+            },
+            {
+              "name": "book",
+              "writable": true,
+              "pda": {
+                "seeds": [
+                  {
+                    "kind": "const",
+                    "value": [
+                      109,
+                      97,
+                      114,
+                      107,
+                      101,
+                      116,
+                      45,
+                      98,
+                      111,
+                      111,
+                      107
+                    ]
+                  },
+                  {
+                    "kind": "account",
+                    "path": "book.market",
+                    "account": "MarketBook"
+                  }
+                ]
+              }
+            },
+            {
+              "name": "feed"
+            },
+            {
+              "name": "user_margin",
+              "writable": true,
+              "pda": {
+                "seeds": [
+                  {
+                    "kind": "const",
+                    "value": [
+                      117,
+                      115,
+                      101,
+                      114,
+                      45,
+                      109,
+                      97,
+                      114,
+                      103,
+                      105,
+                      110
+                    ]
+                  },
+                  {
+                    "kind": "account",
+                    "path": "book.market",
+                    "account": "MarketBook"
+                  },
+                  {
+                    "kind": "account",
+                    "path": "owner"
+                  }
+                ]
+              }
+            },
+            {
+              "name": "position",
+              "writable": true,
+              "pda": {
+                "seeds": [
+                  {
+                    "kind": "const",
+                    "value": [
+                      112,
+                      111,
+                      115,
+                      105,
+                      116,
+                      105,
+                      111,
+                      110
+                    ]
+                  },
+                  {
+                    "kind": "account",
+                    "path": "user_margin"
+                  },
+                  {
+                    "kind": "arg",
+                    "path": "intent.nonce"
+                  }
+                ]
+              }
+            },
+            {
+              "name": "lp_vault",
+              "pda": {
+                "seeds": [
+                  {
+                    "kind": "const",
+                    "value": [
+                      108,
+                      112,
+                      45,
+                      118,
+                      97,
+                      117,
+                      108,
+                      116
+                    ]
+                  },
+                  {
+                    "kind": "account",
+                    "path": "book.market",
+                    "account": "MarketBook"
+                  }
+                ]
+              }
+            },
+            {
+              "name": "margin_vault",
+              "writable": true,
+              "pda": {
+                "seeds": [
+                  {
+                    "kind": "const",
+                    "value": [
+                      109,
+                      97,
+                      114,
+                      103,
+                      105,
+                      110,
+                      45,
+                      118,
+                      97,
+                      117,
+                      108,
+                      116
+                    ]
+                  },
+                  {
+                    "kind": "account",
+                    "path": "book.market",
+                    "account": "MarketBook"
+                  }
+                ]
+              }
+            },
+            {
+              "name": "fee_vault",
+              "writable": true,
+              "pda": {
+                "seeds": [
+                  {
+                    "kind": "const",
+                    "value": [
+                      102,
+                      101,
+                      101,
+                      45,
+                      118,
+                      97,
+                      117,
+                      108,
+                      116
+                    ]
+                  },
+                  {
+                    "kind": "account",
+                    "path": "book.market",
+                    "account": "MarketBook"
+                  }
+                ]
+              }
+            },
+            {
+              "name": "owner",
+              "relations": [
+                "user_margin"
+              ]
+            },
+            {
+              "name": "rent_payer",
+              "writable": true,
+              "signer": true
+            },
+            {
+              "name": "system_program",
+              "address": "11111111111111111111111111111111"
+            }
+          ]
+        },
+        {
+          "name": "session",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  115,
+                  115,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "trade.user_margin",
+                "account": "OpenPosition"
+              }
+            ]
+          }
+        },
+        {
+          "name": "actor",
+          "signer": true
+        }
+      ],
+      "args": [
+        {
+          "name": "side",
+          "type": {
+            "defined": {
+              "name": "TradeSide"
+            }
+          }
+        },
+        {
+          "name": "margin",
+          "type": "u64"
+        },
+        {
+          "name": "leverage",
+          "type": "u8"
+        },
+        {
+          "name": "intent",
+          "type": {
+            "defined": {
+              "name": "OpenIntent"
+            }
+          }
+        },
+        {
+          "name": "generation",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "open_position",
       "discriminator": [
         135,
@@ -1212,33 +2142,7 @@
           }
         },
         {
-          "name": "feed",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  102,
-                  105,
-                  120,
-                  116,
-                  117,
-                  114,
-                  101,
-                  45,
-                  102,
-                  101,
-                  101,
-                  100
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "book.market",
-                "account": "MarketBook"
-              }
-            ]
-          }
+          "name": "feed"
         },
         {
           "name": "user_margin",
@@ -1386,11 +2290,14 @@
         },
         {
           "name": "owner",
-          "writable": true,
-          "signer": true,
           "relations": [
             "user_margin"
           ]
+        },
+        {
+          "name": "rent_payer",
+          "writable": true,
+          "signer": true
         },
         {
           "name": "system_program",
@@ -1673,6 +2580,93 @@
       ]
     },
     {
+      "name": "revoke_session",
+      "discriminator": [
+        86,
+        92,
+        198,
+        120,
+        144,
+        2,
+        7,
+        194
+      ],
+      "accounts": [
+        {
+          "name": "user_margin",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  117,
+                  115,
+                  101,
+                  114,
+                  45,
+                  109,
+                  97,
+                  114,
+                  103,
+                  105,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user_margin.market",
+                "account": "UserMargin"
+              },
+              {
+                "kind": "account",
+                "path": "owner"
+              }
+            ]
+          },
+          "relations": [
+            "session"
+          ]
+        },
+        {
+          "name": "session",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  101,
+                  115,
+                  115,
+                  105,
+                  111,
+                  110
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "user_margin"
+              }
+            ]
+          }
+        },
+        {
+          "name": "owner",
+          "signer": true,
+          "relations": [
+            "user_margin"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "expected_generation",
+          "type": "u64"
+        }
+      ]
+    },
+    {
       "name": "settle_position",
       "discriminator": [
         33,
@@ -1715,33 +2709,7 @@
           }
         },
         {
-          "name": "feed",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  102,
-                  105,
-                  120,
-                  116,
-                  117,
-                  114,
-                  101,
-                  45,
-                  102,
-                  101,
-                  101,
-                  100
-                ]
-              },
-              {
-                "kind": "account",
-                "path": "book.market",
-                "account": "MarketBook"
-              }
-            ]
-          }
+          "name": "feed"
         },
         {
           "name": "user_margin",
@@ -1908,6 +2876,96 @@
         {
           "name": "nonce",
           "type": "u64"
+        }
+      ]
+    },
+    {
+      "name": "update_price",
+      "discriminator": [
+        61,
+        34,
+        117,
+        155,
+        75,
+        34,
+        123,
+        208
+      ],
+      "accounts": [
+        {
+          "name": "feed",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  112,
+                  114,
+                  105,
+                  99,
+                  101,
+                  45,
+                  102,
+                  101,
+                  101,
+                  100
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "source.market",
+                "account": "SourceConfig"
+              }
+            ]
+          }
+        },
+        {
+          "name": "source",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  115,
+                  111,
+                  117,
+                  114,
+                  99,
+                  101,
+                  45,
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "source.market",
+                "account": "SourceConfig"
+              }
+            ]
+          }
+        },
+        {
+          "name": "publisher",
+          "signer": true,
+          "relations": [
+            "source"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "update",
+          "type": {
+            "defined": {
+              "name": "PriceUpdate"
+            }
+          }
         }
       ]
     },
@@ -2242,6 +3300,19 @@
       ]
     },
     {
+      "name": "PriceFeed",
+      "discriminator": [
+        189,
+        103,
+        252,
+        23,
+        152,
+        35,
+        243,
+        156
+      ]
+    },
+    {
       "name": "Probe",
       "discriminator": [
         232,
@@ -2252,6 +3323,32 @@
         255,
         171,
         87
+      ]
+    },
+    {
+      "name": "SessionGrant",
+      "discriminator": [
+        34,
+        113,
+        59,
+        89,
+        44,
+        90,
+        49,
+        149
+      ]
+    },
+    {
+      "name": "SourceConfig",
+      "discriminator": [
+        117,
+        187,
+        163,
+        170,
+        177,
+        60,
+        248,
+        102
       ]
     },
     {
@@ -2296,6 +3393,32 @@
       ]
     },
     {
+      "name": "PriceObserved",
+      "discriminator": [
+        124,
+        77,
+        145,
+        27,
+        60,
+        209,
+        156,
+        248
+      ]
+    },
+    {
+      "name": "SessionChanged",
+      "discriminator": [
+        185,
+        82,
+        255,
+        175,
+        167,
+        232,
+        171,
+        235
+      ]
+    },
+    {
       "name": "TradeOpened",
       "discriminator": [
         248,
@@ -2325,28 +3448,43 @@
   "errors": [
     {
       "code": 6000,
-      "name": "InvalidAuthorities",
-      "msg": "The configured roles must be distinct, nonzero keys"
+      "name": "WrongSource",
+      "msg": "Observation does not match the registered price source"
     },
     {
       "code": 6001,
-      "name": "InvalidLeverage",
-      "msg": "The global leverage cap must be between 1 and 100"
+      "name": "InvalidSequence",
+      "msg": "Observation sequence or source slot did not advance"
     },
     {
       "code": 6002,
-      "name": "InvalidMarketIdentity",
-      "msg": "Invalid base mint or unsupported market version"
+      "name": "InvalidTimestamp",
+      "msg": "Observation timestamp is outside the accepted range"
     },
     {
       "code": 6003,
-      "name": "WrongProgramData",
-      "msg": "The program data account does not belong to this program"
+      "name": "BadObservation",
+      "msg": "Observation price is outside V2 bounds"
     },
     {
       "code": 6004,
-      "name": "WrongUpgradeAuthority",
-      "msg": "Only the program upgrade authority can initialize configuration"
+      "name": "Warmup",
+      "msg": "Oracle is warming up or recovering"
+    },
+    {
+      "code": 6005,
+      "name": "ReduceOnly",
+      "msg": "Oracle is reduce-only"
+    },
+    {
+      "code": 6006,
+      "name": "Halted",
+      "msg": "Oracle is halted"
+    },
+    {
+      "code": 6007,
+      "name": "InvalidFeed",
+      "msg": "Feed address or ownership does not match its market"
     }
   ],
   "types": [
@@ -2588,6 +3726,34 @@
       }
     },
     {
+      "name": "Observation",
+      "serialization": "bytemuck",
+      "repr": {
+        "kind": "c"
+      },
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "mark_lo",
+            "type": "u64"
+          },
+          {
+            "name": "mark_hi",
+            "type": "u64"
+          },
+          {
+            "name": "timestamp",
+            "type": "i64"
+          },
+          {
+            "name": "sequence",
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
       "name": "OpenIntent",
       "type": {
         "kind": "struct",
@@ -2616,6 +3782,211 @@
       }
     },
     {
+      "name": "OracleStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Warmup"
+          },
+          {
+            "name": "Active"
+          },
+          {
+            "name": "ReduceOnly"
+          },
+          {
+            "name": "Halted"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PriceFeed",
+      "serialization": "bytemuck",
+      "repr": {
+        "kind": "c"
+      },
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "source",
+            "type": "pubkey"
+          },
+          {
+            "name": "source_created_at",
+            "type": "i64"
+          },
+          {
+            "name": "latest",
+            "type": {
+              "defined": {
+                "name": "Observation"
+              }
+            }
+          },
+          {
+            "name": "source_slot",
+            "type": "u64"
+          },
+          {
+            "name": "received_at",
+            "type": "i64"
+          },
+          {
+            "name": "depth",
+            "type": "u64"
+          },
+          {
+            "name": "last_good",
+            "type": {
+              "defined": {
+                "name": "Observation"
+              }
+            }
+          },
+          {
+            "name": "reported_volatility_bps",
+            "type": "u16"
+          },
+          {
+            "name": "source_valid",
+            "type": "u8"
+          },
+          {
+            "name": "status",
+            "type": "u8"
+          },
+          {
+            "name": "coherent",
+            "type": "u8"
+          },
+          {
+            "name": "head",
+            "type": "u8"
+          },
+          {
+            "name": "len",
+            "type": "u8"
+          },
+          {
+            "name": "padding",
+            "type": "u8"
+          },
+          {
+            "name": "history",
+            "type": {
+              "array": [
+                {
+                  "defined": {
+                    "name": "Observation"
+                  }
+                },
+                64
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "PriceObserved",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "sequence",
+            "type": "u64"
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": {
+                "name": "OracleStatus"
+              }
+            }
+          },
+          {
+            "name": "fast",
+            "type": "u128"
+          },
+          {
+            "name": "slow",
+            "type": "u128"
+          },
+          {
+            "name": "volatility_bps",
+            "type": "u16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "PriceUpdate",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "pool",
+            "type": "pubkey"
+          },
+          {
+            "name": "source_program",
+            "type": "pubkey"
+          },
+          {
+            "name": "version",
+            "type": "u16"
+          },
+          {
+            "name": "network",
+            "type": {
+              "defined": {
+                "name": "SourceNetwork"
+              }
+            }
+          },
+          {
+            "name": "source_slot",
+            "type": "u64"
+          },
+          {
+            "name": "timestamp",
+            "type": "i64"
+          },
+          {
+            "name": "sequence",
+            "type": "u64"
+          },
+          {
+            "name": "mark",
+            "type": "u128"
+          },
+          {
+            "name": "depth",
+            "type": "u64"
+          },
+          {
+            "name": "volatility_bps",
+            "type": "u16"
+          },
+          {
+            "name": "source_valid",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
       "name": "Probe",
       "type": {
         "kind": "struct",
@@ -2627,6 +3998,168 @@
           {
             "name": "value",
             "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SessionChanged",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "user_margin",
+            "type": "pubkey"
+          },
+          {
+            "name": "owner",
+            "type": "pubkey"
+          },
+          {
+            "name": "delegate",
+            "type": "pubkey"
+          },
+          {
+            "name": "generation",
+            "type": "u64"
+          },
+          {
+            "name": "active",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SessionGrant",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "user_margin",
+            "type": "pubkey"
+          },
+          {
+            "name": "delegate",
+            "type": "pubkey"
+          },
+          {
+            "name": "generation",
+            "type": "u64"
+          },
+          {
+            "name": "spent",
+            "type": "u64"
+          },
+          {
+            "name": "orders",
+            "type": "u32"
+          },
+          {
+            "name": "active",
+            "type": "bool"
+          },
+          {
+            "name": "limits",
+            "type": {
+              "defined": {
+                "name": "SessionLimits"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "SessionLimits",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "expires_at_slot",
+            "type": "u64"
+          },
+          {
+            "name": "max_margin",
+            "type": "u64"
+          },
+          {
+            "name": "max_notional",
+            "type": "u64"
+          },
+          {
+            "name": "max_leverage",
+            "type": "u8"
+          },
+          {
+            "name": "budget",
+            "type": "u64"
+          },
+          {
+            "name": "max_orders",
+            "type": "u32"
+          },
+          {
+            "name": "allow_open",
+            "type": "bool"
+          },
+          {
+            "name": "allow_close",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "SourceConfig",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "pool",
+            "type": "pubkey"
+          },
+          {
+            "name": "source_program",
+            "type": "pubkey"
+          },
+          {
+            "name": "publisher",
+            "type": "pubkey"
+          },
+          {
+            "name": "created_at",
+            "type": "i64"
+          },
+          {
+            "name": "version",
+            "type": "u16"
+          },
+          {
+            "name": "network",
+            "type": {
+              "defined": {
+                "name": "SourceNetwork"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "SourceNetwork",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Mainnet"
+          },
+          {
+            "name": "Devnet"
           }
         ]
       }

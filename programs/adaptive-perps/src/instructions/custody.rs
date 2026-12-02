@@ -27,8 +27,23 @@ pub fn initialize_market_vaults(
 
     let market = ctx.accounts.market.key();
     let book = &mut ctx.accounts.book;
+    initialize_book(book, market, ctx.accounts.config.key(), max_leverage);
+    ctx.accounts.lp_vault.market = market;
+    ctx.accounts.margin_vault.market = market;
+    ctx.accounts.fee_vault.market = market;
+    ctx.accounts.feed.market = market;
+    ctx.accounts.feed.authority = oracle;
+    Ok(())
+}
+
+pub(super) fn initialize_book(
+    book: &mut MarketBook,
+    market: Pubkey,
+    config: Pubkey,
+    max_leverage: u8,
+) {
     book.market = market;
-    book.config = ctx.accounts.config.key();
+    book.config = config;
     book.max_leverage = max_leverage;
     book.terms = TradeTerms {
         cap: 4,
@@ -37,12 +52,6 @@ pub fn initialize_market_vaults(
         ko_bps: 8_500,
         reward_cap: 10_000_000,
     };
-    ctx.accounts.lp_vault.market = market;
-    ctx.accounts.margin_vault.market = market;
-    ctx.accounts.fee_vault.market = market;
-    ctx.accounts.feed.market = market;
-    ctx.accounts.feed.authority = oracle;
-    Ok(())
 }
 
 pub fn publish_fixture_price(
@@ -67,11 +76,12 @@ pub fn publish_fixture_price(
 }
 
 pub fn activate_market(ctx: Context<ActivateMarket>) -> Result<()> {
-    require!(
-        cfg!(feature = "gate2-fixtures"),
-        CustodyError::FixturesDisabled
-    );
-    current_mark(&ctx.accounts.feed, &Clock::get()?)?;
+    super::oracle::read_mark(
+        &ctx.accounts.feed,
+        ctx.accounts.book.market,
+        &Clock::get()?,
+        true,
+    )?;
     let book = &mut ctx.accounts.book;
     require!(
         book.lp_capital > 0 && book.total_shares > 0,
@@ -297,8 +307,8 @@ pub struct ActivateMarket<'info> {
     pub book: Account<'info, MarketBook>,
     #[account(seeds = [LP_VAULT, book.market.as_ref()], bump)]
     pub lp_vault: Account<'info, NativeVault>,
-    #[account(seeds = [FIXTURE_FEED, book.market.as_ref()], bump)]
-    pub feed: Account<'info, FixtureFeed>,
+    /// CHECK: read_mark checks ownership, discriminator and canonical market PDA.
+    pub feed: UncheckedAccount<'info>,
     pub admin: Signer<'info>,
 }
 

@@ -6,8 +6,11 @@ pub mod risk;
 pub mod state;
 
 use instructions::markets::*;
-use instructions::{custody::*, trade::*};
-use state::custody::{CloseIntent, OpenIntent, TradeSide};
+use instructions::{custody::*, oracle::*, session::*, trade::*};
+use state::{
+    custody::{CloseIntent, OpenIntent, TradeSide},
+    oracle::{PriceUpdate, SourceNetwork},
+};
 
 declare_id!("GvLxkeuVj4ytT7YQEmRuAJqERcFqKmVWjiGKTk7oXEJM");
 
@@ -38,6 +41,30 @@ pub mod adaptive_perps {
         oracle: Pubkey,
     ) -> Result<()> {
         instructions::custody::initialize_market_vaults(ctx, max_leverage, oracle)
+    }
+
+    pub fn initialize_live_market(
+        ctx: Context<InitializeLiveMarket>,
+        max_leverage: u8,
+        pool: Pubkey,
+        source_program: Pubkey,
+        publisher: Pubkey,
+        created_at: i64,
+        network: SourceNetwork,
+    ) -> Result<()> {
+        instructions::oracle::initialize_live_market(
+            ctx,
+            max_leverage,
+            pool,
+            source_program,
+            publisher,
+            created_at,
+            network,
+        )
+    }
+
+    pub fn update_price(ctx: Context<UpdatePrice>, update: PriceUpdate) -> Result<()> {
+        instructions::oracle::update_price(ctx, update)
     }
 
     pub fn publish_fixture_price(
@@ -96,6 +123,43 @@ pub mod adaptive_perps {
         intent: CloseIntent,
     ) -> Result<()> {
         instructions::trade::close_position(ctx, nonce, intent)
+    }
+
+    pub fn initialize_session(ctx: Context<InitializeSession>) -> Result<()> {
+        instructions::session::initialize_session(ctx)
+    }
+
+    pub fn authorize_session(
+        ctx: Context<ManageSession>,
+        expected_generation: u64,
+        delegate: Pubkey,
+        limits: SessionLimits,
+    ) -> Result<()> {
+        instructions::session::authorize_session(ctx, expected_generation, delegate, limits)
+    }
+
+    pub fn revoke_session(ctx: Context<ManageSession>, expected_generation: u64) -> Result<()> {
+        instructions::session::revoke_session(ctx, expected_generation)
+    }
+
+    pub fn open_delegated(
+        ctx: Context<OpenDelegated>,
+        side: TradeSide,
+        margin: u64,
+        leverage: u8,
+        intent: OpenIntent,
+        generation: u64,
+    ) -> Result<()> {
+        instructions::trade::open_delegated(ctx, side, margin, leverage, intent, generation)
+    }
+
+    pub fn close_delegated(
+        ctx: Context<CloseDelegated>,
+        nonce: u64,
+        intent: CloseIntent,
+        generation: u64,
+    ) -> Result<()> {
+        instructions::trade::close_delegated(ctx, nonce, intent, generation)
     }
 
     pub fn settle_position(ctx: Context<FinishPosition>, nonce: u64) -> Result<()> {
