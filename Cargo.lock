@@ -7,6 +7,7 @@ name = "adaptive-perps"
 version = "0.1.0"
 dependencies = [
  "anchor-lang",
+ "serde_json",
 ]
 
 [[package]]

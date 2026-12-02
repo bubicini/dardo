@@ -2,7 +2,9 @@
   "name": "adaptive-perps",
   "private": true,
   "packageManager": "pnpm@10.33.0",
-  "engines": { "node": ">=22 <25" },
+  "engines": {
+    "node": ">=22 <25"
+  },
   "scripts": {
     "setup:check": "bash scripts/check-toolchain.sh",
     "build:program": "bash scripts/build-program.sh",
@@ -14,7 +16,8 @@
     "build:web": "pnpm --filter @adaptive-perps/web build",
     "typecheck": "pnpm --filter @adaptive-perps/web typecheck",
     "dev": "pnpm --filter @adaptive-perps/web dev",
-    "verify": "pnpm test:reference && pnpm build:program && pnpm test:local && pnpm -r typecheck && pnpm build:web && pnpm test:browser"
+    "verify": "pnpm test:math && pnpm build:program && pnpm test:local && pnpm -r typecheck && pnpm build:web && pnpm test:browser",
+    "test:math": "pnpm test:reference && cargo test --locked -p adaptive-perps && node --test tests/fixtures/golden.test.mjs"
   },
   "devDependencies": {
     "@coral-xyz/anchor": "0.32.1",

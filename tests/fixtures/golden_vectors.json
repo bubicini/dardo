@@ -1,0 +1,892 @@
+{
+  "schema_version": 1,
+  "settlement": [
+    {
+      "name": "long one lamport below base KO",
+      "input": {
+        "margin": "1000000000",
+        "leverage": "100",
+        "entry": "100000000000",
+        "mark": "99150000001",
+        "side": "long",
+        "permissionless": false,
+        "terms": {
+          "cap": "4",
+          "openBps": "0",
+          "closeBps": "0",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "notional": "100000000000",
+        "reserve": "4000000000",
+        "openFee": "0",
+        "pnl": "-849999999",
+        "gross": "150000001",
+        "closeFee": "0",
+        "reward": "0",
+        "payout": "150000001",
+        "reason": "VOLUNTARY"
+      }
+    },
+    {
+      "name": "long exact base KO",
+      "input": {
+        "margin": "1000000000",
+        "leverage": "100",
+        "entry": "100000000000",
+        "mark": "99150000000",
+        "side": "long",
+        "permissionless": false,
+        "terms": {
+          "cap": "4",
+          "openBps": "0",
+          "closeBps": "0",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "notional": "100000000000",
+        "reserve": "4000000000",
+        "openFee": "0",
+        "pnl": "-850000000",
+        "gross": "150000000",
+        "closeFee": "0",
+        "reward": "0",
+        "payout": "150000000",
+        "reason": "KO"
+      }
+    },
+    {
+      "name": "long one lamport below fee-adjusted KO",
+      "input": {
+        "margin": "1000000000",
+        "leverage": "100",
+        "entry": "100000000000",
+        "mark": "99210000001",
+        "side": "long",
+        "permissionless": true,
+        "terms": {
+          "cap": "4",
+          "openBps": "6",
+          "closeBps": "6",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "notional": "100000000000",
+        "reserve": "4000000000",
+        "openFee": "60000000",
+        "pnl": "-789999999",
+        "gross": "210000001",
+        "closeFee": "60000000",
+        "reward": "0",
+        "payout": "150000001",
+        "reason": "VOLUNTARY"
+      }
+    },
+    {
+      "name": "long exact fee-adjusted KO with reward cap",
+      "input": {
+        "margin": "1000000000",
+        "leverage": "100",
+        "entry": "100000000000",
+        "mark": "99210000000",
+        "side": "long",
+        "permissionless": true,
+        "terms": {
+          "cap": "4",
+          "openBps": "6",
+          "closeBps": "6",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "notional": "100000000000",
+        "reserve": "4000000000",
+        "openFee": "60000000",
+        "pnl": "-790000000",
+        "gross": "210000000",
+        "closeFee": "60000000",
+        "reward": "10000000",
+        "payout": "140000000",
+        "reason": "KO"
+      }
+    },
+    {
+      "name": "long voluntary close at KO with no reward",
+      "input": {
+        "margin": "1000000000",
+        "leverage": "100",
+        "entry": "100000000000",
+        "mark": "99210000000",
+        "side": "long",
+        "permissionless": false,
+        "terms": {
+          "cap": "4",
+          "openBps": "6",
+          "closeBps": "6",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "notional": "100000000000",
+        "reserve": "4000000000",
+        "openFee": "60000000",
+        "pnl": "-790000000",
+        "gross": "210000000",
+        "closeFee": "60000000",
+        "reward": "0",
+        "payout": "150000000",
+        "reason": "KO"
+      }
+    },
+    {
+      "name": "long one lamport below cap",
+      "input": {
+        "margin": "1000000000",
+        "leverage": "100",
+        "entry": "100000000000",
+        "mark": "103999999999",
+        "side": "long",
+        "permissionless": false,
+        "terms": {
+          "cap": "4",
+          "openBps": "0",
+          "closeBps": "0",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "notional": "100000000000",
+        "reserve": "4000000000",
+        "openFee": "0",
+        "pnl": "3999999999",
+        "gross": "4999999999",
+        "closeFee": "0",
+        "reward": "0",
+        "payout": "4999999999",
+        "reason": "VOLUNTARY"
+      }
+    },
+    {
+      "name": "long exact cap",
+      "input": {
+        "margin": "1000000000",
+        "leverage": "100",
+        "entry": "100000000000",
+        "mark": "104000000000",
+        "side": "long",
+        "permissionless": false,
+        "terms": {
+          "cap": "4",
+          "openBps": "0",
+          "closeBps": "0",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "notional": "100000000000",
+        "reserve": "4000000000",
+        "openFee": "0",
+        "pnl": "4000000000",
+        "gross": "5000000000",
+        "closeFee": "0",
+        "reward": "0",
+        "payout": "5000000000",
+        "reason": "CAP"
+      }
+    },
+    {
+      "name": "short exact cap",
+      "input": {
+        "margin": "1000000000",
+        "leverage": "100",
+        "entry": "100000000000",
+        "mark": "96000000000",
+        "side": "short",
+        "permissionless": true,
+        "terms": {
+          "cap": "4",
+          "openBps": "0",
+          "closeBps": "0",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "notional": "100000000000",
+        "reserve": "4000000000",
+        "openFee": "0",
+        "pnl": "4000000000",
+        "gross": "5000000000",
+        "closeFee": "0",
+        "reward": "0",
+        "payout": "5000000000",
+        "reason": "CAP"
+      }
+    },
+    {
+      "name": "short exact adverse threshold",
+      "input": {
+        "margin": "1000000000",
+        "leverage": "100",
+        "entry": "100000000000",
+        "mark": "100850000000",
+        "side": "short",
+        "permissionless": false,
+        "terms": {
+          "cap": "4",
+          "openBps": "0",
+          "closeBps": "0",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "notional": "100000000000",
+        "reserve": "4000000000",
+        "openFee": "0",
+        "pnl": "-850000000",
+        "gross": "150000000",
+        "closeFee": "0",
+        "reward": "0",
+        "payout": "150000000",
+        "reason": "KO"
+      }
+    },
+    {
+      "name": "short cap gap",
+      "input": {
+        "margin": "1000000000",
+        "leverage": "100",
+        "entry": "100000000000",
+        "mark": "1",
+        "side": "short",
+        "permissionless": false,
+        "terms": {
+          "cap": "4",
+          "openBps": "0",
+          "closeBps": "0",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "notional": "100000000000",
+        "reserve": "4000000000",
+        "openFee": "0",
+        "pnl": "4000000000",
+        "gross": "5000000000",
+        "closeFee": "0",
+        "reward": "0",
+        "payout": "5000000000",
+        "reason": "CAP"
+      }
+    },
+    {
+      "name": "short adverse gap",
+      "input": {
+        "margin": "1000000000",
+        "leverage": "100",
+        "entry": "100000000000",
+        "mark": "200000000000",
+        "side": "short",
+        "permissionless": true,
+        "terms": {
+          "cap": "4",
+          "openBps": "6",
+          "closeBps": "6",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "notional": "100000000000",
+        "reserve": "4000000000",
+        "openFee": "60000000",
+        "pnl": "-1000000000",
+        "gross": "0",
+        "closeFee": "0",
+        "reward": "0",
+        "payout": "0",
+        "reason": "KO"
+      }
+    },
+    {
+      "name": "close fee limited to one lamport",
+      "input": {
+        "margin": "1000000000",
+        "leverage": "100",
+        "entry": "100000000000",
+        "mark": "99000000001",
+        "side": "long",
+        "permissionless": true,
+        "terms": {
+          "cap": "4",
+          "openBps": "6",
+          "closeBps": "6",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "notional": "100000000000",
+        "reserve": "4000000000",
+        "openFee": "60000000",
+        "pnl": "-999999999",
+        "gross": "1",
+        "closeFee": "1",
+        "reward": "0",
+        "payout": "0",
+        "reason": "KO"
+      }
+    },
+    {
+      "name": "1x short cannot reach four times margin",
+      "input": {
+        "margin": "1000000000",
+        "leverage": "1",
+        "entry": "100000000000",
+        "mark": "1",
+        "side": "short",
+        "permissionless": false,
+        "terms": {
+          "cap": "4",
+          "openBps": "6",
+          "closeBps": "6",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "notional": "1000000000",
+        "reserve": "4000000000",
+        "openFee": "600000",
+        "pnl": "999999999",
+        "gross": "1999999999",
+        "closeFee": "600000",
+        "reward": "0",
+        "payout": "1999399999",
+        "reason": "VOLUNTARY"
+      }
+    },
+    {
+      "name": "10x long",
+      "input": {
+        "margin": "1000000000",
+        "leverage": "10",
+        "entry": "100000000000",
+        "mark": "102000000000",
+        "side": "long",
+        "permissionless": false,
+        "terms": {
+          "cap": "4",
+          "openBps": "6",
+          "closeBps": "6",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "notional": "10000000000",
+        "reserve": "4000000000",
+        "openFee": "6000000",
+        "pnl": "200000000",
+        "gross": "1200000000",
+        "closeFee": "6000000",
+        "reward": "0",
+        "payout": "1194000000",
+        "reason": "VOLUNTARY"
+      }
+    },
+    {
+      "name": "25x short",
+      "input": {
+        "margin": "1000000000",
+        "leverage": "25",
+        "entry": "100000000000",
+        "mark": "98000000000",
+        "side": "short",
+        "permissionless": false,
+        "terms": {
+          "cap": "4",
+          "openBps": "6",
+          "closeBps": "6",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "notional": "25000000000",
+        "reserve": "4000000000",
+        "openFee": "15000000",
+        "pnl": "500000000",
+        "gross": "1500000000",
+        "closeFee": "15000000",
+        "reward": "0",
+        "payout": "1485000000",
+        "reason": "VOLUNTARY"
+      }
+    },
+    {
+      "name": "50x long gap drains margin",
+      "input": {
+        "margin": "1000000000",
+        "leverage": "50",
+        "entry": "100000000000",
+        "mark": "98000000000",
+        "side": "long",
+        "permissionless": false,
+        "terms": {
+          "cap": "4",
+          "openBps": "6",
+          "closeBps": "6",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "notional": "50000000000",
+        "reserve": "4000000000",
+        "openFee": "30000000",
+        "pnl": "-1000000000",
+        "gross": "0",
+        "closeFee": "0",
+        "reward": "0",
+        "payout": "0",
+        "reason": "KO"
+      }
+    },
+    {
+      "name": "fractional profit rounds down",
+      "input": {
+        "margin": "10000",
+        "leverage": "1",
+        "entry": "3",
+        "mark": "4",
+        "side": "long",
+        "permissionless": false,
+        "terms": {
+          "cap": "4",
+          "openBps": "0",
+          "closeBps": "0",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "notional": "10000",
+        "reserve": "40000",
+        "openFee": "0",
+        "pnl": "3333",
+        "gross": "13333",
+        "closeFee": "0",
+        "reward": "0",
+        "payout": "13333",
+        "reason": "VOLUNTARY"
+      }
+    },
+    {
+      "name": "fractional loss rounds up",
+      "input": {
+        "margin": "10000",
+        "leverage": "1",
+        "entry": "3",
+        "mark": "2",
+        "side": "long",
+        "permissionless": false,
+        "terms": {
+          "cap": "4",
+          "openBps": "0",
+          "closeBps": "0",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "notional": "10000",
+        "reserve": "40000",
+        "openFee": "0",
+        "pnl": "-3334",
+        "gross": "6666",
+        "closeFee": "0",
+        "reward": "0",
+        "payout": "6666",
+        "reason": "VOLUNTARY"
+      }
+    },
+    {
+      "name": "fractional fee rounds up",
+      "input": {
+        "margin": "10001",
+        "leverage": "1",
+        "entry": "3",
+        "mark": "3",
+        "side": "long",
+        "permissionless": false,
+        "terms": {
+          "cap": "4",
+          "openBps": "6",
+          "closeBps": "6",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "notional": "10001",
+        "reserve": "40004",
+        "openFee": "7",
+        "pnl": "0",
+        "gross": "10001",
+        "closeFee": "7",
+        "reward": "0",
+        "payout": "9994",
+        "reason": "VOLUNTARY"
+      }
+    },
+    {
+      "name": "maximum price and notional",
+      "input": {
+        "margin": "1000000000000000",
+        "leverage": "1",
+        "entry": "1",
+        "mark": "100000000000000000000000",
+        "side": "long",
+        "permissionless": false,
+        "terms": {
+          "cap": "4",
+          "openBps": "0",
+          "closeBps": "0",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "notional": "1000000000000000",
+        "reserve": "4000000000000000",
+        "openFee": "0",
+        "pnl": "4000000000000000",
+        "gross": "5000000000000000",
+        "closeFee": "0",
+        "reward": "0",
+        "payout": "5000000000000000",
+        "reason": "CAP"
+      }
+    },
+    {
+      "name": "mark out of domain",
+      "input": {
+        "margin": "1000000000",
+        "leverage": "100",
+        "entry": "100000000000",
+        "mark": "100000000000000000000001",
+        "side": "long",
+        "permissionless": false,
+        "terms": {
+          "cap": "4",
+          "openBps": "0",
+          "closeBps": "0",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "error": "InvalidInput"
+      }
+    },
+    {
+      "name": "zero mark",
+      "input": {
+        "margin": "1000000000",
+        "leverage": "100",
+        "entry": "100000000000",
+        "mark": "0",
+        "side": "long",
+        "permissionless": false,
+        "terms": {
+          "cap": "4",
+          "openBps": "0",
+          "closeBps": "0",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "error": "InvalidInput"
+      }
+    },
+    {
+      "name": "zero margin",
+      "input": {
+        "margin": "0",
+        "leverage": "100",
+        "entry": "100000000000",
+        "mark": "100000000000",
+        "side": "long",
+        "permissionless": false,
+        "terms": {
+          "cap": "4",
+          "openBps": "0",
+          "closeBps": "0",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "error": "InvalidInput"
+      }
+    },
+    {
+      "name": "notional above configured maximum",
+      "input": {
+        "margin": "1000000000000001",
+        "leverage": "1",
+        "entry": "100000000000",
+        "mark": "100000000000",
+        "side": "long",
+        "permissionless": false,
+        "terms": {
+          "cap": "4",
+          "openBps": "0",
+          "closeBps": "0",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "error": "InvalidInput"
+      }
+    },
+    {
+      "name": "notional overflow",
+      "input": {
+        "margin": "18446744073709551615",
+        "leverage": "100",
+        "entry": "100000000000",
+        "mark": "100000000000",
+        "side": "long",
+        "permissionless": false,
+        "terms": {
+          "cap": "4",
+          "openBps": "0",
+          "closeBps": "0",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "error": "Overflow"
+      }
+    },
+    {
+      "name": "close fee hits KO at entry",
+      "input": {
+        "margin": "1000000000",
+        "leverage": "100",
+        "entry": "100000000000",
+        "mark": "100000000000",
+        "side": "long",
+        "permissionless": false,
+        "terms": {
+          "cap": "4",
+          "openBps": "85",
+          "closeBps": "85",
+          "koBps": "8500",
+          "rewardCap": "10000000"
+        }
+      },
+      "expected": {
+        "error": "UnviablePosition"
+      }
+    }
+  ],
+  "shares": [
+    {
+      "name": "initial issue",
+      "capital": "0",
+      "shares": "0",
+      "reserve": "0",
+      "oi": "0",
+      "op": "mint",
+      "amount": "100",
+      "min": "100",
+      "expected": "100"
+    },
+    {
+      "name": "issue rounds down",
+      "capital": "101",
+      "shares": "100",
+      "reserve": "0",
+      "oi": "0",
+      "op": "mint",
+      "amount": "2",
+      "min": "1",
+      "expected": "1"
+    },
+    {
+      "name": "min shares protection",
+      "capital": "101",
+      "shares": "100",
+      "reserve": "0",
+      "oi": "0",
+      "op": "mint",
+      "amount": "2",
+      "min": "2",
+      "error": "Slippage"
+    },
+    {
+      "name": "redeem leaves rounding residual",
+      "capital": "101",
+      "shares": "100",
+      "reserve": "0",
+      "oi": "0",
+      "op": "redeem",
+      "amount": "50",
+      "min": "50",
+      "expected": "50"
+    },
+    {
+      "name": "last share gets residual",
+      "capital": "51",
+      "shares": "50",
+      "reserve": "0",
+      "oi": "0",
+      "op": "redeem",
+      "amount": "50",
+      "min": "51",
+      "expected": "51"
+    },
+    {
+      "name": "locked by reserve",
+      "capital": "101",
+      "shares": "100",
+      "reserve": "1",
+      "oi": "0",
+      "op": "redeem",
+      "amount": "50",
+      "min": "0",
+      "error": "LockedLiquidity"
+    },
+    {
+      "name": "locked by OI",
+      "capital": "101",
+      "shares": "100",
+      "reserve": "0",
+      "oi": "1",
+      "op": "mint",
+      "amount": "50",
+      "min": "0",
+      "error": "LockedLiquidity"
+    },
+    {
+      "name": "capital would overflow",
+      "capital": "18446744073709551615",
+      "shares": "18446744073709551615",
+      "reserve": "0",
+      "oi": "0",
+      "op": "mint",
+      "amount": "1",
+      "min": "1",
+      "error": "Overflow"
+    }
+  ],
+  "twap": [
+    {
+      "name": "time weighted and left clipped",
+      "observations": [
+        [
+          "90",
+          "20"
+        ],
+        [
+          "95",
+          "40"
+        ],
+        [
+          "107",
+          "70"
+        ]
+      ],
+      "end": "110",
+      "window": "18",
+      "max_gap": "12",
+      "expected": "41"
+    },
+    {
+      "name": "floor remainder",
+      "observations": [
+        [
+          "100",
+          "7"
+        ],
+        [
+          "101",
+          "9"
+        ]
+      ],
+      "end": "103",
+      "window": "3",
+      "max_gap": "2",
+      "expected": "8"
+    },
+    {
+      "name": "gap into right endpoint",
+      "observations": [
+        [
+          "100",
+          "20"
+        ],
+        [
+          "101",
+          "40"
+        ]
+      ],
+      "end": "110",
+      "window": "10",
+      "max_gap": "8",
+      "error": "InsufficientCoverage"
+    },
+    {
+      "name": "missing left boundary",
+      "observations": [
+        [
+          "101",
+          "20"
+        ],
+        [
+          "105",
+          "40"
+        ]
+      ],
+      "end": "110",
+      "window": "10",
+      "max_gap": "6",
+      "error": "InsufficientCoverage"
+    },
+    {
+      "name": "duplicate timestamp",
+      "observations": [
+        [
+          "100",
+          "20"
+        ],
+        [
+          "100",
+          "40"
+        ]
+      ],
+      "end": "110",
+      "window": "10",
+      "max_gap": "10",
+      "error": "InvalidInput"
+    }
+  ]
+}

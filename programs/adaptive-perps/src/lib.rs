@@ -1,5 +1,7 @@
 use anchor_lang::prelude::*;
 
+pub mod math;
+pub mod risk;
 declare_id!("GvLxkeuVj4ytT7YQEmRuAJqERcFqKmVWjiGKTk7oXEJM");
 
 #[program]
