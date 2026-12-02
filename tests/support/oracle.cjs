@@ -5,9 +5,11 @@ const bn = x => new BN(String(x));
 const SOL = 1_000_000_000n;
 const MARK = 1_000_000_000_000_000_000n;
 
-async function checkLiveOracle({ program, send, reject, read, fund, config, admin, risk, setClock, time }) {
+async function checkLiveOracle({ program, send, reject, read, fund, config, admin, risk, setClock, time, readMany, preflight }) {
   const publisher = Keypair.generate();
   const trader = Keypair.generate();
+  const liquidator = Keypair.generate();
+  await fund(liquidator, 2n * SOL);
   await fund(publisher, 2n * SOL);
   await fund(trader, 120n * SOL);
   if (setClock) await setClock(2_000_000_000n);
@@ -38,6 +40,9 @@ async function checkLiveOracle({ program, send, reject, read, fund, config, admi
     admin: admin.publicKey, riskAuthority: risk.publicKey, systemProgram };
   const newMarket = (cap, oracle = publisher.publicKey) =>
     ix("initializeLiveMarket", [cap, pool, sourceProgram, oracle, bn(now - 2_592_000n), network], init);
+  await reject(admin, await ix("initializeLiveMarket",
+    [10, pool, sourceProgram, publisher.publicKey, bn(now - 2_592_000n), network],
+    { ...init, riskAuthority: trader.publicKey }), /ConstraintHasOne/, [trader]);
   await reject(admin, await newMarket(11), /RiskLimit/, [risk]);
   assert.equal(await read(book), null);
   await reject(admin, await newMarket(10, risk.publicKey), /WrongSource/, [risk]);
@@ -50,6 +55,9 @@ async function checkLiveOracle({ program, send, reject, read, fund, config, admi
   await call(trader, "depositLp", [bn(80n * SOL), bn(80n * SOL)], { book, lpVault, lpPosition, owner, systemProgram });
   await call(trader, "initializeUserMargin", [], { book, userMargin, owner, systemProgram });
   await call(trader, "depositMargin", [bn(10n * SOL)], { book, marginVault, userMargin, owner, systemProgram });
+  await fail(publisher, "withdrawMargin", [bn(1)], {
+    book, marginVault, userMargin, owner: publisher.publicKey, systemProgram,
+  }, /ConstraintSeeds|ConstraintHasOne/);
   const activation = { config, book, lpVault, feed, admin: admin.publicKey };
   await fail(admin, "activateMarket", [], activation, /Warmup/);
 
@@ -78,8 +86,9 @@ async function checkLiveOracle({ program, send, reject, read, fund, config, admi
   assert.deepEqual((await publish(stamp)).status, { warmup: {} });
   await fail(publisher, "updatePrice", [payload(stamp, MARK, { sequence: bn(1) })], accounts, /InvalidSequence/);
   await fail(publisher, "updatePrice", [payload(stamp, MARK)], accounts, /InvalidTimestamp/);
+  await fail(publisher, "updatePrice", [payload(stamp + 5n, MARK, { sourceSlot: bn(1001) })], accounts, /InvalidSequence/);
   await fail(admin, "activateMarket", [], activation, /Warmup/);
-  assert.equal((await read(feed)).data.length, 2224);
+  assert.equal((await read(feed)).data.length, 2256);
   if (!setClock) return;
 
   // The second observation lasts ten seconds instead of five. The clipped
@@ -117,20 +126,87 @@ async function checkLiveOracle({ program, send, reject, read, fund, config, admi
   await publish(stamp += 5n);
   const capital = await Promise.all([lpVault, marginVault, feeVault].map(key => Promise.resolve(read(key)).then(a => BigInt(a.lamports))));
   await call(trader, "openPosition", order(0, 10), open(0));
+  await call(trader, "openPosition", order(1, 10), open(1));
+  const { dardoInstructions } = await import("../../packages/sdk/instructions.ts");
+  const { runKeeper } = await import("../../packages/sdk/keeper.ts");
+  const keeper = () => runKeeper({
+    client: dardoInstructions(program.provider), actor: liquidator.publicKey, mode: "live",
+    candidates: [{ market, owner, nonce: 1n }], snapshot: readMany,
+    preflight: async () => assert.fail("Keeper should skip this mark"),
+    submit: async () => assert.fail("Unexpected keeper transaction"),
+  });
+  assert.deepEqual(await keeper(), ["no-knockout"]);
   assert.deepEqual((await publish(stamp += 5n, MARK * 102n / 100n)).status, { reduceOnly: {} });
-  await fail(trader, "openPosition", order(1, 10), open(1), /ReduceOnly/);
+  await fail(trader, "openPosition", order(2, 10), open(2), /ReduceOnly/);
   await call(trader, "closePosition", close(0), finish(0));
   const cash = await Promise.all([lpVault, marginVault, feeVault].map(key => Promise.resolve(read(key)).then(a => BigInt(a.lamports))));
   assert.equal(cash.reduce((a, b) => a + b), capital.reduce((a, b) => a + b));
 
   assert.deepEqual((await publish(stamp += 5n, MARK * 110n / 100n)).status, { halted: {} });
-  await fail(trader, "openPosition", order(1, 5), open(1), /Halted/);
+  await fail(trader, "openPosition", order(2, 5), open(2), /Halted/);
+  await fail(trader, "closePosition", close(1), finish(1), /Halted/);
+  await fail(publisher, "settlePosition", [bn(1)], { ...finish(1), actor: publisher.publicKey }, /Halted/);
+  assert.deepEqual(await keeper(), ["stale"]);
+
+  let recovered = false;
+  const state = async () => program.coder.accounts.decode("priceFeed", Buffer.from((await read(feed)).data));
+  for (let i = 0; i < 12; i++) {
+    const prior = (await state()).coherent;
+    const next = await publish(stamp += 5n);
+    if ("active" in next.status) {
+      assert.equal(prior, 2);
+      recovered = true;
+      break;
+    }
+    assert.deepEqual(next.status, { halted: {} });
+    await fail(trader, "closePosition", close(1), finish(1), /Halted/);
+  }
+  assert.ok(recovered);
+  await call(trader, "closePosition", close(1), finish(1));
+
   // A broken source persists HALTED and invalidates its history.
   assert.deepEqual((await publish(stamp += 5n, MARK, { sourceValid: false })).status, { halted: {} });
   assert.deepEqual((await publish(stamp += 5n)).status, { warmup: {} });
   await setClock(stamp + 16n);
-  await fail(trader, "openPosition", order(1, 5), open(1), /Halted/);
+  await fail(trader, "openPosition", order(2, 5), open(2), /Halted/);
   await call(trader, "withdrawMargin", [bn(1)], { book, marginVault, userMargin, owner, systemProgram });
+
+  // Use the LiteSVM clock to rebuild complete coverage and move gradually.
+  // The latest mark can reach the short KO without a disallowed jump.
+  assert.deepEqual((await publish(stamp += 20n)).status, { warmup: {} });
+  for (let i = 0; i < 62; i++) event = await publish(stamp += 5n);
+  assert.deepEqual(event.status, { active: {} });
+  const shortArgs = order(2, 10);
+  shortArgs[0] = { short: {} };
+  shortArgs[3].limitPrice = bn(MARK);
+  const ledgerSum = async () => (await Promise.all([lpVault, marginVault, feeVault]
+    .map(async key => BigInt((await read(key)).lamports)))).reduce((a, b) => a + b);
+  const beforeShort = await ledgerSum();
+  const opened = await call(trader, "openPosition", shortArgs, open(2));
+  const { keeperIndex } = await import("../../packages/sdk/keeper-index.ts");
+  const index = keeperIndex(dardoInstructions(program.provider), []);
+  index.ingest(1, "confirmed-short-fixture", opened.logs);
+  index.ingest(1, "confirmed-short-fixture", opened.logs);
+  assert.equal(index.status().pending, 1);
+  for (let i = 1; i <= 85; i++) event = await publish(stamp += 5n, MARK * BigInt(1000 + i) / 1000n);
+  assert.deepEqual(event.status, { reduceOnly: {} });
+  const beforeConflict = await read(position(2));
+  await fail(publisher, "settlePosition", [bn(2)], { ...finish(2), actor: publisher.publicKey }, /PublisherConflict/);
+  assert.deepEqual(await read(position(2)), beforeConflict);
+  let settled;
+  await index.reconcile(100_000, (candidates) => runKeeper({
+    client: dardoInstructions(program.provider), actor: liquidator.publicKey, mode: "live",
+    candidates, snapshot: readMany,
+    preflight: async instruction => preflight(liquidator, instruction),
+    submit: async instruction => {
+      const result = await send(liquidator, instruction);
+      settled = [...parser.parseLogs(result.logs)].find(event => event.name === "tradeSettled").data;
+    },
+  }));
+  assert.deepEqual(index.status(), { pending: 0, lastPass: 100_000, confirmed: 1, failures: 0 });
+  assert.deepEqual(settled.reason, { knockout: {} });
+  assert.equal(beforeShort, await ledgerSum() + BigInt(settled.keeperReward.toString()));
+  assert.equal(await read(position(2)), null);
 }
 
 module.exports = { checkLiveOracle };

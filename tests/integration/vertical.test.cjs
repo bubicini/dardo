@@ -29,22 +29,25 @@ for (const kind of ["fixture", "default", "oracle"]) {
       lamports: Number(svm.minimumBalanceForRentExemption(BigInt(data.length))),
       data, owner: program.programId, executable: false, rentEpoch: 0,
     });
-    let maxUnits = 0n;
-    function transact(signer, instructions, extra = []) {
+    const units = new Map();
+    function transaction(signer, instructions, extra = []) {
       svm.expireBlockhash();
       const tx = new Transaction({
         feePayer: signer.publicKey, recentBlockhash: svm.latestBlockhash(),
       }).add(...instructions);
       tx.sign(signer, ...extra);
-      return svm.sendTransaction(tx);
+      return tx;
     }
-
+    const transact = (signer, instructions, extra) => svm.sendTransaction(transaction(signer, instructions, extra));
     const harness = {
       program, config, admin, risk, fixtureDisabled: !fixtures,
       send: (signer, instruction, extra = []) => {
         const result = transact(signer, [instruction], extra);
         assert.ok(result instanceof TransactionMetadata, result.meta?.().logs().join("\n"));
-        if (result.computeUnitsConsumed() > maxUnits) maxUnits = result.computeUnitsConsumed();
+        const instructionName = result.logs().find(line => line.startsWith("Program log: Instruction: "))?.split(": ").at(-1);
+        if (instructionName && result.computeUnitsConsumed() > (units.get(instructionName) ?? 0n)) {
+          units.set(instructionName, result.computeUnitsConsumed());
+        }
         return { logs: result.logs() };
       },
       reject: (signer, instructions, pattern, extra = []) => {
@@ -64,6 +67,8 @@ for (const kind of ["fixture", "default", "oracle"]) {
         clock.unixTimestamp += 16n;
         svm.setClock(clock);
       },
+      preflight: (signer, instruction) =>
+        !(svm.simulateTransaction(transaction(signer, [instruction])) instanceof FailedTransactionMetadata),
       time: () => svm.getClock().unixTimestamp,
       setClock: (timestamp) => {
         const clock = svm.getClock();
@@ -79,6 +84,6 @@ for (const kind of ["fixture", "default", "oracle"]) {
     } else {
       await runVertical(harness);
     }
-    t.diagnostic(`Maximum CU in successful fixture instructions: ${maxUnits}`);
+    t.diagnostic(`Peak CU by instruction: ${Array.from(units, ([name, count]) => `${name}=${count}`).join(", ")}`);
   });
 }

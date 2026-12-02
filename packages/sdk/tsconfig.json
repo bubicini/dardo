@@ -15,6 +15,8 @@
     "instructions.ts",
     "replay.ts",
     "keeper.ts",
-    "fixture-oracle.ts"
+    "fixture-oracle.ts",
+    "local-session.ts",
+    "keeper-index.ts"
   ]
 }

@@ -1,4 +1,5 @@
 import { readLocalBalances } from "@adaptive-perps/sdk/local-balances";
+import { SessionRevoke } from "./components/session-revoke";
 
 export const metadata = { title: "Dardo" };
 
@@ -25,7 +26,7 @@ export default async function Home({
       <h1>Dardo</h1>
       {local ? (
         <>
-          <p>Localnet · TEST FIXTURE</p>
+          <p>{balances && !balances.fixture ? "Localnet · Registered source" : "Localnet · TEST FIXTURE"}</p>
           <form action="/">
             <label>Market address <input name="market" required defaultValue={market} /></label>{" "}
             <label>Trader address <input name="owner" required defaultValue={owner} /></label>{" "}
@@ -35,6 +36,7 @@ export default async function Home({
           {balances && (
             <section aria-label="Confirmed balances">
               <p>Confirmed at slot {balances.slot}</p>
+              <p>Oracle reported status {balances.status}</p>
               <dl>
                 <dt>LP capital</dt><dd>{formatSol(balances.capital)}</dd>
                 <dt>Reserved maximum profit</dt><dd>{formatSol(balances.reserved)}</dd>
@@ -43,6 +45,20 @@ export default async function Home({
                 <dt>Locked margin</dt><dd>{formatSol(balances.marginLocked)}</dd>
                 <dt>Protocol fees</dt><dd>{formatSol(balances.fees)}</dd>
               </dl>
+              {balances.grant && (
+                <section aria-label="Session permissions">
+                  <h2>Session permissions</h2>
+                  <p>{!balances.grant.active ? "Revoked" : balances.grant.expired ? "Expired" : "Authorized"}</p>
+                  <dl>
+                    <dt>Delegate</dt><dd>{balances.grant.delegate}</dd>
+                    <dt>Expiry slot</dt><dd>{balances.grant.expiry.toString()}</dd>
+                    <dt>Spending</dt><dd>{formatSol(balances.grant.spent)} / {formatSol(balances.grant.budget)}</dd>
+                    <dt>Orders</dt><dd>{balances.grant.orders} / {balances.grant.maxOrders}</dd>
+                    <dt>Actions</dt><dd>{[balances.grant.allowOpen && "Open", balances.grant.allowClose && "Close"].filter(Boolean).join(", ")}</dd>
+                  </dl>
+                  {balances.grant.active && <SessionRevoke market={market} owner={owner} generation={balances.grant.generation.toString()} />}
+                </section>
+              )}
               {balances.lpLocked && <p>LP deposits and withdrawals are locked while positions remain open.</p>}
             </section>
           )}

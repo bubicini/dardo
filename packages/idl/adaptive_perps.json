@@ -3485,6 +3485,11 @@
       "code": 6007,
       "name": "InvalidFeed",
       "msg": "Feed address or ownership does not match its market"
+    },
+    {
+      "code": 6008,
+      "name": "PublisherConflict",
+      "msg": "The registered price publisher cannot act on positions in this market"
     }
   ],
   "types": [
@@ -3816,6 +3821,10 @@
           },
           {
             "name": "source",
+            "type": "pubkey"
+          },
+          {
+            "name": "publisher",
             "type": "pubkey"
           },
           {

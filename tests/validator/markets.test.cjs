@@ -85,15 +85,63 @@ test("Agave validates configuration and executes the native SOL trading vertical
 
   const harness = {
     program, config, admin, risk,
-    view: process.env.DARDO_VERIFY_UI === "1" ? async (_book, market, owner) => {
+    view: process.env.DARDO_VERIFY_UI === "1" ? async (_book, market, owner, view, signer) => {
       const url = new URL("http://127.0.0.1:3101");
       url.searchParams.set("market", market.toBase58());
       url.searchParams.set("owner", owner.toBase58());
+      if (view === "revoke") {
+        const { chromium } = require("@playwright/test");
+        const browser = await chromium.launch({
+          executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
+        });
+        try {
+          const page = await browser.newPage();
+          const errors = [];
+          page.on("pageerror", error => errors.push(error.message));
+          page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+          // The injected wallet is a test adapter. The real ephemeral owner
+          // signature is made by Node and no private key enters the page.
+          await page.exposeFunction("signLocalOwner", (bytes) => {
+            const transaction = Transaction.from(Uint8Array.from(bytes));
+            transaction.partialSign(signer);
+            return Array.from(transaction.serialize());
+          });
+          await page.addInitScript((ownerAddress) => {
+            window.solana = {
+              connect: async () => ({ publicKey: { toBase58: () => ownerAddress } }),
+              signTransaction: async transaction => transaction.constructor.from(
+                Uint8Array.from(await window.signLocalOwner(
+                  Array.from(transaction.serialize({ requireAllSignatures: false })),
+                )),
+              ),
+            };
+          }, owner.toBase58());
+          await page.goto(url.href);
+          await page.getByText("Expired", { exact: true }).waitFor();
+          try {
+            await page.getByRole("button", { name: "Revoke session" }).click({ timeout: 12_000 });
+            await page.getByText("Revoked", { exact: true }).waitFor({ timeout: 12_000 });
+          } catch (error) {
+            throw new Error(`Revocation UI did not confirm: ${await page.locator("[role=status]").allTextContents()} / ${errors.join(" | ")}`, { cause: error });
+          }
+          return;
+        } finally {
+          await browser.close();
+        }
+      }
       const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
       assert.equal(response.status, 200);
+      const head = response.headers.get("content-security-policy");
+      assert.match(head, /script-src 'self' 'nonce-[0-9a-f]{32}'/);
       const html = await response.text();
       assert.match(html, /Localnet · TEST FIXTURE/);
       assert.match(html, /Confirmed at slot/);
+      if (view === "session") {
+        assert.match(html, /Session permissions/);
+        assert.match(html, /Authorized/);
+        assert.match(html, /Revoke session/);
+        return;
+      }
       assert.match(html, /<dt>Reserved maximum profit<\/dt><dd>8 SOL<\/dd>/);
       assert.match(html, /<dt>Available margin<\/dt><dd>7.988 SOL<\/dd>/);
       assert.match(html, /<dt>Locked margin<\/dt><dd>2 SOL<\/dd>/);

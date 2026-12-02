@@ -115,3 +115,28 @@ sequence, deadline and minimum payout. The same settlement logic evaluates
 the on-chain mark for third-party settlement. The protocol checks spendable
 balances after transfers, with rent excluded and unsolicited donations left
 outside accounted balances.
+
+## Gate 3B registered markets and delegated orders
+
+A registered market reuses the proposal, book, vaults and trading math. The
+program creates either a fixture feed or a registered feed with that book.
+The default program rejects fixture creation and pricing. The registered publisher cannot act on positions in that market, including through the keeper or a delegated session. The registered
+feed uses the zero-copy layout to keep the full ring below the BPF stack
+limit. The [risk model](RISK_MODEL.md) documents the source trust boundary
+and breaker thresholds.
+
+A persistent `session` PDA is derived from the owner's `user-margin` PDA.
+Authorization and revocation both advance the generation. Management and
+delegate trades bind the expected generation. A grant expires at an
+exclusive slot boundary within 216,000 slots of authorization. It controls
+open and close independently and limits margin, notional, leverage and
+order count. Opening charges margin plus opening fee to the cumulative
+budget. Closing consumes an order and preserves spend. The account has no
+close or reset instruction. The owner remains able to trade and revoke.
+
+The delegated signer authorizes the trade. The position rent payer must
+sign its funding, and the transaction fee payer is a separate Solana
+transaction role. On settlement, the owner ledger receives the payout and
+the position rent goes to the owner. Delegates cannot call owner-only
+funding or withdrawal paths. The loopback UI can show permissions and
+prepare a revocation signed by the owner wallet. It holds no session keys.

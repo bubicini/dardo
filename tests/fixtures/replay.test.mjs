@@ -53,3 +53,17 @@ test("SDK decodes Anchor errors with program code and numeric identifier", () =>
   ]), { name: "WrongUpgradeAuthority", number: 6004, message: "Only the program upgrade authority can initialize configuration" });
   assert.equal(decodeDardoError(["Program failed: opaque transport error"]), null);
 });
+
+test("keeper reconciliation tracks retries without an unbounded or busy queue", async () => {
+  const { keeperIndex } = await import("../../packages/sdk/keeper-index.ts");
+  const { dardoInstructions } = await import("../../packages/sdk/instructions.ts");
+  const { PublicKey } = await import("@solana/web3.js");
+  const key = new PublicKey(new Uint8Array(32).fill(8));
+  const candidate = { market: key, owner: key, nonce: 1n };
+  const index = keeperIndex(dardoInstructions({}), [candidate, candidate]);
+  await index.reconcile(0, async () => ["submit-failed"]);
+  await index.reconcile(9999, async () => assert.fail("Candidate must back off"));
+  assert.deepEqual(index.status(), { pending: 1, lastPass: 0, confirmed: 0, failures: 1 });
+  await index.reconcile(10000, async () => ["submitted"]);
+  assert.deepEqual(index.status(), { pending: 0, lastPass: 10000, confirmed: 1, failures: 1 });
+});

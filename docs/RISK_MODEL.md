@@ -27,4 +27,19 @@ fast/slow bounds for ACTIVE, increasing to 300/400 bps as the HALTED boundary.
 Above an ACTIVE bound with a still fresh usable mark, allow REDUCE_ONLY.
 HALTED blocks price-dependent instructions. WARMUP awaits adequate history.
 Recovery checks source ordering, coverage, divergence and freshness every
-time. Pending Gate 3 implementation and boundary tests.
+time. The Gate 3B ring integrates both windows to the execution clock. Samples
+must advance by at least five seconds. A gap above ten seconds clears
+coverage. The latest covered interval may extend to the freshness limit
+of fifteen seconds. Coherent updates count toward recovery only with both
+windows covered and divergences within ACTIVE bounds. A false source
+validity attestation or zero depth clears the history and halts pricing.
+Observed five-minute volatility is the higher of the publisher's value and
+the measured peak between consecutive observations. A halt can leave
+positions open and LP shares locked. Free margin remains withdrawable.
+
+Source registration requires both the market admin and risk authority.
+It binds the market, pool, program, network, version, creation time and
+distinct publisher. Cross-chain source slots are ordered within the
+registered network. Price updates attest the off-chain snapshot. The
+program enforces the identity and risk bounds, while external verification
+of pool layout and data provenance belongs to the Gate 4 integration.

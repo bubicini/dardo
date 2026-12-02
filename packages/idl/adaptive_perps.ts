@@ -3491,6 +3491,11 @@ export type AdaptivePerps = {
       "code": 6007,
       "name": "invalidFeed",
       "msg": "Feed address or ownership does not match its market"
+    },
+    {
+      "code": 6008,
+      "name": "publisherConflict",
+      "msg": "The registered price publisher cannot act on positions in this market"
     }
   ],
   "types": [
@@ -3822,6 +3827,10 @@ export type AdaptivePerps = {
           },
           {
             "name": "source",
+            "type": "pubkey"
+          },
+          {
+            "name": "publisher",
             "type": "pubkey"
           },
           {

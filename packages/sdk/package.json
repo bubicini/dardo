@@ -15,7 +15,9 @@
     "./instructions": "./instructions.ts",
     "./replay": "./replay.ts",
     "./keeper": "./keeper.ts",
-    "./fixture-oracle": "./fixture-oracle.ts"
+    "./fixture-oracle": "./fixture-oracle.ts",
+    "./local-session": "./local-session.ts",
+    "./keeper-index": "./keeper-index.ts"
   },
   "dependencies": {
     "@coral-xyz/anchor": "0.32.1",

@@ -17,3 +17,27 @@ No upstream application or risk-engine source was imported. Standard SDK and tes
 | Percolator Match (Apache-2.0) | README and bid/ask rounding | Consult directional rounding. Matcher CPI and spread are outside P0. |
 | Percolator CLI (license unconfirmed) | README and deployment-oriented tooling | Do not reuse its client or config. |
 | Percolator Launch (Apache-2.0) and Perk (MIT) | Launch README, Perk proof specification | Consult UX and proof coverage. Do not import UI, program IDs, protocol SDK or wallet flow. |
+
+## Gate 3B registered-source boundary
+
+A registered source requires the admin and risk authority to authorize one
+pool, program, network and creation time for a proposed market. A distinct
+publisher signs subsequent observations. An external chain's source slots
+are ordered only against that same registered source. The publisher trusts
+and attests the source snapshot. Gate 4 will validate the external adapter
+and real market data. A registered publisher cannot act on the market's
+positions. This gate enables the single-source cap of 10x. Higher eligible
+tiers remain covered in pure risk and fixture tests.
+
+The zero-copy ring preserves bounded execution cost. Trading evaluates
+freshness and both TWAP windows against the current Clock. Expired or
+unusable observations block pricing. Free margin remains available.
+Separate fixture and default SBF builds preserve the existing test market
+boundary. Custody, payoff and fee calculation remain shared.
+
+Delegation uses a persistent PDA per trader and market. Signed expected
+generations invalidate earlier permissions, including after reauthorizing
+the same signer. The owner remains the settlement and position-rent
+beneficiary. The owner, delegate, transaction fee payer and rent sponsor
+each have explicit roles. The SDK and loopback UI keep no session private
+keys in client storage.

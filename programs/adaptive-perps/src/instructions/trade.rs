@@ -78,6 +78,11 @@ fn process_open(
         intent.expires_at_slot,
         true,
     )?;
+    priced.require_independent_actor(
+        delegated
+            .as_ref()
+            .map_or(owner.key(), |(_, _, actor)| *actor),
+    )?;
     let mark = priced.mark;
     require!(
         math::valid_price(intent.limit_price)
@@ -239,6 +244,7 @@ fn finish(
         actor,
         owner,
     } = accounts;
+    priced.require_independent_actor(actor.key())?;
     verify_vaults(book, lp_vault, margin_vault, fee_vault)?;
     let original = Position::new(
         position.margin,

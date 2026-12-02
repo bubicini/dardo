@@ -60,6 +60,7 @@ pub fn initialize_live_market(
     let mut feed = feed.load_init()?;
     feed.market = market.key();
     feed.source = source.key();
+    feed.publisher = publisher;
     feed.source_created_at = created_at;
     feed.status = OracleStatus::Warmup as u8;
     Ok(())
@@ -75,6 +76,11 @@ pub fn update_price(ctx: Context<UpdatePrice>, update: PriceUpdate) -> Result<()
     require_keys_eq!(
         feed.market,
         ctx.accounts.source.market,
+        OracleError::WrongSource
+    );
+    require_keys_eq!(
+        feed.publisher,
+        ctx.accounts.publisher.key(),
         OracleError::WrongSource
     );
     let assessment = feed.record(&ctx.accounts.source, update, Clock::get()?.unix_timestamp)?;
@@ -96,6 +102,17 @@ pub struct UsableMark {
     pub age: u64,
     pub volatility_bps: u16,
     pub source_cap: u8,
+    publisher: Option<Pubkey>,
+}
+
+impl UsableMark {
+    pub fn require_independent_actor(&self, actor: Pubkey) -> Result<()> {
+        require!(
+            self.publisher != Some(actor),
+            OracleError::PublisherConflict
+        );
+        Ok(())
+    }
 }
 
 pub fn read_mark(
@@ -135,6 +152,7 @@ pub fn read_mark(
             age,
             volatility_bps: assessment.volatility_bps,
             source_cap: 10,
+            publisher: Some(feed.publisher),
         });
     }
 
@@ -149,6 +167,7 @@ pub fn read_mark(
         age: 2_592_000,
         volatility_bps: 0,
         source_cap: 100,
+        publisher: None,
     })
 }
 

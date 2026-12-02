@@ -231,7 +231,7 @@ async function runVertical({ program, send, reject, read, fund, config, admin, r
   assert.equal((await decode("lpPosition", lpPosition)).shares.toString(), "0");
   await checkSessions({
     program, send, reject, read, fund, rent, currentSlot, advanceSlot,
-    owner, lp, marginAccounts, lpAccounts, primary, config, oracle, other,
+    owner, lp, marginAccounts, lpAccounts, primary, config, oracle, other, view,
   });
 }
 

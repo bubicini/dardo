@@ -72,6 +72,7 @@ pub struct PriceUpdate {
 pub struct PriceFeed {
     pub market: Pubkey,
     pub source: Pubkey,
+    pub publisher: Pubkey,
     pub source_created_at: i64,
     pub latest: Observation,
     pub source_slot: u64,
@@ -324,4 +325,6 @@ pub enum OracleError {
     Halted,
     #[msg("Feed address or ownership does not match its market")]
     InvalidFeed,
+    #[msg("The registered price publisher cannot act on positions in this market")]
+    PublisherConflict,
 }
