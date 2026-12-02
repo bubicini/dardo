@@ -6,6 +6,8 @@ pub mod risk;
 pub mod state;
 
 use instructions::markets::*;
+use instructions::{custody::*, trade::*};
+use state::custody::{CloseIntent, OpenIntent, TradeSide};
 
 declare_id!("GvLxkeuVj4ytT7YQEmRuAJqERcFqKmVWjiGKTk7oXEJM");
 
@@ -28,6 +30,76 @@ pub mod adaptive_perps {
         version: u16,
     ) -> Result<()> {
         instructions::markets::propose_market(ctx, base_mint, version)
+    }
+
+    pub fn initialize_market_vaults(
+        ctx: Context<InitializeMarketVaults>,
+        max_leverage: u8,
+        oracle: Pubkey,
+    ) -> Result<()> {
+        instructions::custody::initialize_market_vaults(ctx, max_leverage, oracle)
+    }
+
+    pub fn publish_fixture_price(
+        ctx: Context<PublishFixturePrice>,
+        sequence: u64,
+        mark: u128,
+    ) -> Result<()> {
+        instructions::custody::publish_fixture_price(ctx, sequence, mark)
+    }
+
+    pub fn activate_market(ctx: Context<ActivateMarket>) -> Result<()> {
+        instructions::custody::activate_market(ctx)
+    }
+
+    pub fn pause_market(ctx: Context<PauseMarket>) -> Result<()> {
+        instructions::custody::pause_market(ctx)
+    }
+
+    pub fn initialize_user_margin(ctx: Context<InitializeUserMargin>) -> Result<()> {
+        instructions::custody::initialize_user_margin(ctx)
+    }
+
+    pub fn initialize_lp_position(ctx: Context<InitializeLpPosition>) -> Result<()> {
+        instructions::custody::initialize_lp_position(ctx)
+    }
+
+    pub fn deposit_margin(ctx: Context<ChangeMargin>, amount: u64) -> Result<()> {
+        instructions::custody::deposit_margin(ctx, amount)
+    }
+
+    pub fn withdraw_margin(ctx: Context<ChangeMargin>, amount: u64) -> Result<()> {
+        instructions::custody::withdraw_margin(ctx, amount)
+    }
+
+    pub fn deposit_lp(ctx: Context<ChangeLp>, amount: u64, min_shares: u64) -> Result<()> {
+        instructions::custody::deposit_lp(ctx, amount, min_shares)
+    }
+
+    pub fn withdraw_lp(ctx: Context<ChangeLp>, shares: u64, min_assets: u64) -> Result<()> {
+        instructions::custody::withdraw_lp(ctx, shares, min_assets)
+    }
+
+    pub fn open_position(
+        ctx: Context<OpenPosition>,
+        side: TradeSide,
+        margin: u64,
+        leverage: u8,
+        intent: OpenIntent,
+    ) -> Result<()> {
+        instructions::trade::open_position(ctx, side, margin, leverage, intent)
+    }
+
+    pub fn close_position(
+        ctx: Context<FinishPosition>,
+        nonce: u64,
+        intent: CloseIntent,
+    ) -> Result<()> {
+        instructions::trade::close_position(ctx, nonce, intent)
+    }
+
+    pub fn settle_position(ctx: Context<FinishPosition>, nonce: u64) -> Result<()> {
+        instructions::trade::settle_position(ctx, nonce)
     }
 
     pub fn initialize_probe(ctx: Context<InitializeProbe>) -> Result<()> {

@@ -74,3 +74,44 @@ payer and close recipient in the Gate 2 IDL; owner association must survive
 session changes. Cancellations, substituted accounts or nonce reuse must fail
 before protocol state changes. Every price-dependent instruction validates the
 feed and applicable quote limits on-chain.
+
+## Gate 2 account layout and fixture boundary
+
+The existing `market` proposal PDA holds market identity. The `market-book`
+PDA keyed by that proposal holds custody and risk aggregates. The program
+creates three distinct program-owned vaults per market. Addresses use
+`lp-vault`, `margin-vault` and `fee-vault` with the proposal public key.
+`user-margin` and `lp-position` add the owner public key. A `position`
+adds its little-endian nonce to the user-margin public key. Its rent returns
+to the ledger owner, including during permissionless settlement. The
+user-margin account persists with its next unused nonce.
+
+| Account | Bytes including discriminator |
+|---|---:|
+| MarketBook | 153 |
+| NativeVault | 40 |
+| UserMargin | 96 |
+| LpPosition | 80 |
+| TradePosition | 137 |
+| FixtureFeed | 104 |
+
+Create vaults with the configured admin, then fund the LP vault and publish
+the first price before activating trading. The admin activates. The admin or
+risk authority may pause new positions. The owner can withdraw free margin
+while paused. Closures still require a valid fresh mark.
+
+The separate SBF file under `target/fixtures/` enables `gate2-fixtures`.
+Market vault initialization and fixture publishing require that feature.
+Each market has its own `fixture-feed` PDA and a publisher set at market
+initialization. Updates require that signer, a positive bounded price and
+the next sequence. Price-dependent instructions compare the reception time
+against the on-chain clock and accept a mark up to 15 seconds old. The fixed
+depth, age and volatility inputs are deterministic fixture parameters.
+Live trading requires the oracle integration and risk controls in Gate 3.
+
+An open intent binds the nonce, feed sequence, deadline slot, side-specific
+price limit and maximum opening fee. A voluntary close binds the feed
+sequence, deadline and minimum payout. The same settlement logic evaluates
+the on-chain mark for third-party settlement. The protocol checks spendable
+balances after transfers, with rent excluded and unsolicited donations left
+outside accounted balances.

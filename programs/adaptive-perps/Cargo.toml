@@ -10,6 +10,7 @@ name = "adaptive_perps"
 
 [features]
 default = []
+gate2-fixtures = []
 cpi = ["no-entrypoint"]
 no-entrypoint = []
 no-idl = []

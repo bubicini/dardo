@@ -8,6 +8,7 @@
   "scripts": {
     "setup:check": "bash scripts/check-toolchain.sh",
     "build:program": "bash scripts/build-program.sh",
+    "build:fixture": "bash scripts/build-fixture.sh",
     "generate:idl": "pnpm build:program",
     "test:reference": "python3 -m unittest discover -s reference -v",
     "test:local": "node --test tests/integration/*.test.cjs",
@@ -16,7 +17,7 @@
     "build:web": "pnpm --filter @adaptive-perps/web build",
     "typecheck": "pnpm --filter @adaptive-perps/web typecheck",
     "dev": "pnpm --filter @adaptive-perps/web dev",
-    "verify": "pnpm test:math && pnpm build:program && pnpm test:local && pnpm test:validator && pnpm -r typecheck && pnpm build:web && pnpm test:browser",
+    "verify": "pnpm test:math && pnpm build:program && pnpm build:fixture && pnpm test:local && pnpm -r typecheck && pnpm build:web && DARDO_VERIFY_UI=1 pnpm test:validator && pnpm test:browser",
     "test:math": "pnpm test:reference && cargo test --locked -p adaptive-perps && node --test tests/fixtures/golden.test.mjs",
     "test:validator": "bash scripts/test-validator.sh"
   },

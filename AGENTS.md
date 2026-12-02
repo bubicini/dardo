@@ -1,7 +1,7 @@
-# Repository instructions — Adaptive Perps (provisional slug)
+# Repository instructions — Dardo (technical slug: adaptive-perps)
 
 - Before starting a task, read `MASTER_PROMPT_V2_CODEX.md` (normative), `PLAN_EJECUCION.md` and `STATUS.md`. Resume the first unblocked task on the critical path. Do not restart completed work.
-- Product: bounded-payoff synthetic perpetual markets, isolated native SOL vaults, maximum-profit reservations, adaptive leverage, restricted session keys. Devnet/localnet only; Mainnet public reads only. Commercial name pending. Do not replace the engine with Percolator or change economics without an ADR and explicit approval where needed.
+- Product: bounded-payoff synthetic perpetual markets, isolated native SOL vaults, maximum-profit reservations, adaptive leverage, restricted session keys. Devnet/localnet only; Mainnet public reads only. Commercial name: Dardo. Do not replace the engine with Percolator or change economics without an ADR and explicit approval where needed.
 - Preserve checked integer math, strict account authorization, reserve solvency, separate margin/LP/fees, and atomic settlement. Keep quotes and golden vectors consistent across Rust, Python and TypeScript BigInt. Do not bypass price or authority checks for demos.
 - Reuse isolated OSS components only after license, pinned commit, compatibility and own tests. Record attribution. Total initial reuse spike ≤2h active work; no full upstream fork.
 - Write and edit actual files; test changes; inspect diffs. Preserve user changes. Never expose secrets, spend funds, perform Mainnet writes or claim execution without observed evidence. Deployment/publication/submission require appropriate user authorization and access.

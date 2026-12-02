@@ -5,13 +5,14 @@ const { EventParser, Program } = require("@coral-xyz/anchor");
 const {
   Connection, Keypair, PublicKey, sendAndConfirmTransaction, SystemProgram, Transaction,
 } = require("@solana/web3.js");
+const { runVertical } = require("../support/vertical.cjs");
 const idl = require("../../target/idl/adaptive_perps.json");
 
 const rpc = "http://127.0.0.1:3899";
 const loader = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
 const solQuote = new PublicKey("So11111111111111111111111111111111111111112");
 
-test("only the local upgrade authority initializes config and markets stay unique", async () => {
+test("Agave validates configuration and executes the native SOL trading vertical", async () => {
   const connection = new Connection(rpc, "confirmed");
   const program = new Program(idl, { connection });
   const upgradeAuthority = Keypair.fromSecretKey(
@@ -80,4 +81,33 @@ test("only the local upgrade authority initializes config and markets stay uniqu
   const duplicate = proposal(baseMint, 1, upgradeAuthority);
   await assert.rejects(send(upgradeAuthority, await duplicate.instruction), /already in use|already initialized/i);
   assert.ok((await program.account.market.fetch(valid.market)).proposer.equals(proposer.publicKey));
+
+  await runVertical({
+    program, config, admin, risk,
+    view: process.env.DARDO_VERIFY_UI === "1" ? async (_book, market, owner) => {
+      const url = new URL("http://127.0.0.1:3101");
+      url.searchParams.set("market", market.toBase58());
+      url.searchParams.set("owner", owner.toBase58());
+      const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
+      assert.equal(response.status, 200);
+      const html = await response.text();
+      assert.match(html, /Localnet · TEST FIXTURE/);
+      assert.match(html, /Confirmed at slot/);
+      assert.match(html, /<dt>Reserved maximum profit<\/dt><dd>8 SOL<\/dd>/);
+      assert.match(html, /<dt>Available margin<\/dt><dd>7.988 SOL<\/dd>/);
+      assert.match(html, /<dt>Locked margin<\/dt><dd>2 SOL<\/dd>/);
+      assert.match(html, /LP deposits and withdrawals are locked/);
+    } : undefined,
+    send: async (signer, ...instructions) => {
+      const signature = await send(signer, ...instructions);
+      const result = await connection.getTransaction(signature, { commitment: "confirmed" });
+      return { logs: result.meta.logMessages };
+    },
+    reject: (signer, instructions, pattern) => assert.rejects(send(signer, ...[instructions].flat()), pattern),
+    read: (key) => connection.getAccountInfo(key),
+    rent: (size) => connection.getMinimumBalanceForRentExemption(size),
+    fund: (signer, amount) => send(upgradeAuthority, SystemProgram.transfer({
+      fromPubkey: upgradeAuthority.publicKey, toPubkey: signer.publicKey, lamports: amount,
+    })),
+  });
 });
