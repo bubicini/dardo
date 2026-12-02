@@ -1,4 +1,4 @@
-# Adaptive Perps
+# Dardo
 
 Experimental bounded-payoff perpetual markets for Solana. V2 uses isolated
 native SOL vaults and reserves each position's maximum profit at entry.
