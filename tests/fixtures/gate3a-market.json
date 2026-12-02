@@ -1,0 +1,10 @@
+{
+  "mode": "TEST FIXTURE",
+  "scenario": "long-cap-short-ko",
+  "prices": [
+    { "sequence": "1", "offsetSeconds": "0", "mark": "1000000000000000000" },
+    { "sequence": "2", "offsetSeconds": "5", "mark": "1500000000000000000" },
+    { "sequence": "3", "offsetSeconds": "10", "mark": "1085000000000000000" },
+    { "sequence": "4", "offsetSeconds": "15", "mark": "1000000000000000000" }
+  ]
+}

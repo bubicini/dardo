@@ -6,10 +6,15 @@
     "moduleResolution": "Bundler",
     "resolveJsonModule": true,
     "esModuleInterop": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true
   },
   "include": [
     "quote.ts",
-    "local-balances.ts"
+    "local-balances.ts",
+    "instructions.ts",
+    "replay.ts",
+    "keeper.ts",
+    "fixture-oracle.ts"
   ]
 }

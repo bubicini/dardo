@@ -7,7 +7,8 @@ Source of truth: `MASTER_PROMPT_V2_CODEX.md`, especially sections 10–16. This 
 | 0 | Dec 2 | Pinned scaffold + minimal SBF/LiteSVM test + OSS decision | PASS (local) | [Checkpoint](docs/checkpoints/gate-0.md) |
 | 1 | Dec 2 | Financial spec, pure Rust math, golden vectors | PASS | [Checkpoint](docs/checkpoints/gate-1.md) |
 | 2 | Dec 3 | Native SOL vaults + atomic open/close/settlement vertical | PASS (local) | [Checkpoint](docs/checkpoints/gate-2.md) |
-| 3 | Dec 4 | Oracle/risk/session/keeper + adversarial tests | NOT RUN | — |
+| 3A | Dec 4 | Local replay, fixture oracle integration, keeper and SDK | PASS (local) | [Checkpoint](docs/checkpoints/gate-3a.md) |
+| 3B | Dec 4 | Authenticated oracle, market initialization, risk, sessions and adversarial tests | NOT RUN | Awaits High authorization |
 | 4 | Dec 5 | Devnet smoke + PumpSwap adapter if verified | NOT RUN | — |
 | 5 | Dec 6 | Polished terminal + feature freeze | NOT RUN | — |
 | 6 | Dec 7 | Reproducible release, video, docs and submission packet | NOT RUN | — |
@@ -15,8 +16,17 @@ Source of truth: `MASTER_PROMPT_V2_CODEX.md`, especially sections 10–16. This 
 
 Critical path: Gate 0 → math → on-chain core → safe risk/oracle → SDK integration → deploy/smoke → release → submission. UI shell/docs may progress independently. No feature may be enabled before its dependencies pass. Detailed per-gate checklists, acceptance criteria and contingency cuts are in master §14.
 
+## Gate 3 operating blocks
+
+Gate 3A runs at Medium and integrates the existing local fixture market through
+the SDK. Gate 3B requires explicit approval to switch to High. It owns
+the authenticated oracle, non-experimental market initialization, breakers,
+adaptive admission, delegated sessions and their adversarial tests. All
+original Gate 3 acceptance criteria still apply to the combined gate.
+
 ## Next concrete action
-Await the requested quota review. Gate 3 is next. Helius is a deferred external integration and does not block local development.
+Pause for the user's quota review. Helius and OrbitFlare remain deferred
+external integrations.
 
 ## Decision log
-Record ADRs in `docs/DECISIONS.md`. No economic redesign approved beyond V2. Name pending. P0 maintenance = zero until an index is implemented and validated; no bilateral funding. Live single-source leverage cap 10x; 100x experimental fixtures/eligible sources only. LP shares flat-state only. Mark-at-settlement, not continuous first-touch.
+Record ADRs in `docs/DECISIONS.md`. No economic redesign approved beyond V2. Protocol name: Dardo. P0 maintenance = zero until an index is implemented and validated; no bilateral funding. Live single-source leverage cap 10x; 100x experimental fixtures/eligible sources only. LP shares flat-state only. Mark-at-settlement, not continuous first-touch.

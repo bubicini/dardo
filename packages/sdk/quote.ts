@@ -1,6 +1,6 @@
 const BPS = 10_000n;
-const U64_MAX = (1n << 64n) - 1n;
-const PRICE_MAX = 100_000_000_000_000_000_000_000n;
+export const U64_MAX = (1n << 64n) - 1n;
+export const PRICE_MAX = 100_000_000_000_000_000_000_000n;
 const MAX_NOTIONAL = 1_000_000_000_000_000n;
 
 export type Side = "long" | "short";

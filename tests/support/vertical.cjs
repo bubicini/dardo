@@ -1,16 +1,23 @@
 const assert = require("node:assert/strict");
-const { BN, EventParser } = require("@coral-xyz/anchor");
+const { BN } = require("@coral-xyz/anchor");
 const { Keypair, PublicKey, SystemProgram } = require("@solana/web3.js");
 
 const SOL = 1_000_000_000n;
 const QUOTE = new PublicKey("So11111111111111111111111111111111111111112");
-const FIXTURE_ENTRY = "1000000000000000000";
+const fixture = require("../fixtures/gate3a-market.json");
+const FIXTURE_ENTRY = fixture.prices[0].mark;
 const bn = (value) => new BN(value.toString());
 const unsigned = (amount) => BigInt(`0x${amount.toString(16)}`);
 const long = { long: {} };
 const short = { short: {} };
 
-async function runVertical({ program, send, reject, read, fund, config, admin, risk, rent, setStale, view, fixtureDisabled = false }) {
+async function runVertical({ program, send, reject, read, fund, config, admin, risk, rent, setStale, view, readMany, fixtureDisabled = false }) {
+  const { dardoInstructions, dardoEvents } = await import("../../packages/sdk/instructions.ts");
+  const { fixtureOracle } = await import("../../packages/sdk/fixture-oracle.ts");
+  const { parsePriceReplay } = await import("../../packages/sdk/replay.ts");
+  const { runFixtureKeeper } = await import("../../packages/sdk/keeper.ts");
+  const client = dardoInstructions(program.provider);
+  const replay = parsePriceReplay(fixture);
   const lp = Keypair.generate();
   const owner = Keypair.generate();
   const keeper = Keypair.generate();
@@ -94,10 +101,14 @@ async function runVertical({ program, send, reject, read, fund, config, admin, r
     assert.deepEqual(await snapshot(...Object.values(other)), isolated);
   }
 
-  const publish = (seq, mark) => call(oracle, "publishFixturePrice", [bn(seq), bn(mark)], { feed, authority: oracle.publicKey });
+  const publisher = fixtureOracle({
+    client, market, authority: oracle.publicKey,
+    submitConfirmed: async (instruction) => { await send(oracle, instruction); },
+  });
+  const publish = index => publisher.publish(replay[index]);
   await fail(lp, "publishFixturePrice", [bn(1), bn(FIXTURE_ENTRY)], { feed, authority: lp.publicKey }, /ConstraintHasOne/);
   await fail(oracle, "publishFixturePrice", [bn(1), bn(0)], { feed, authority: oracle.publicKey }, /InvalidPrice/);
-  await publish(1, FIXTURE_ENTRY);
+  await publish(0);
   await fail(oracle, "publishFixturePrice", [bn(1), bn(FIXTURE_ENTRY)], { feed, authority: oracle.publicKey }, /WrongSequence/);
   await fail(admin, "activateMarket", [], governance, /RiskLimit/);
   await call(lp, "depositLp", [bn(100n * SOL), bn(100n * SOL)], lpAccounts);
@@ -129,14 +140,30 @@ async function runVertical({ program, send, reject, read, fund, config, admin, r
   assert.equal(await read(position(0)), null);
   assert.deepEqual(await changed(), initial);
 
-  await call(owner, "openPosition", [long, bn(SOL), 10, intent(0, 1)], openAccounts(0));
-  await call(owner, "openPosition", [short, bn(SOL), 10, intent(1, 1)], openAccounts(1));
+  const openFromSdk = (side, nonce, sequence) => client.open(market, owner.publicKey, side, SOL, 10, {
+    nonce, sequence, expiresAtSlot: 18446744073709551615n, limitPrice: BigInt(FIXTURE_ENTRY), maxOpenFee: 6_000_000n,
+  });
+  await send(owner, await openFromSdk("long", 0n, 1n));
+  await send(owner, await openFromSdk("short", 1n, 1n));
   await check({ capital: 100n * SOL, reserved: 8n * SOL, free: 7_988_000_000n, locked: 2n * SOL,
     fees: 12_000_000n, longOi: 10n * SOL, shortOi: 10n * SOL, donation });
   assert.equal(await cash(), 110n * SOL + donation);
   if (view) await view(book, market, owner.publicKey);
 
   const opened = await changed();
+  const candidate = nonce => ({ market, owner: owner.publicKey, nonce });
+  const keeperCycle = (nonces, onSend, snapshot = readMany) => runFixtureKeeper({
+    client, actor: keeper.publicKey, candidates: nonces.map(candidate),
+    snapshot, submit: async (instruction) => onSend(await send(keeper, instruction)),
+  });
+  const unexpected = () => assert.fail("Keeper should not have submitted");
+  assert.deepEqual(await keeperCycle([0n, 0n, 1n], unexpected), ["no-knockout", "no-knockout"]);
+  assert.deepEqual(await keeperCycle([0n], unexpected, async (keys) => {
+    const accounts = await readMany(keys);
+    accounts[1] = await read(other.feed);
+    if (accounts[1]) accounts[1] = { ...accounts[1], data: Buffer.from(accounts[1].data) };
+    return accounts;
+  }), ["invalid"]);
   await fail(lp, "withdrawLp", [bn(1), bn(0)], lpAccounts, /LiquidityLocked/);
   await fail(lp, "depositLp", [bn(SOL), bn(0)], lpAccounts, /LiquidityLocked/);
   await fail(owner, "withdrawMargin", [bn(8n * SOL)], marginAccounts, /InsufficientBalance/);
@@ -148,6 +175,7 @@ async function runVertical({ program, send, reject, read, fund, config, admin, r
 
   if (setStale) {
     await setStale();
+    assert.deepEqual(await keeperCycle([0n], unexpected), ["stale"]);
     await fail(keeper, "settlePosition", [bn(0)], finishAccounts(0, keeper), /StalePrice/);
     assert.deepEqual(await changed(), opened);
   }
@@ -155,12 +183,13 @@ async function runVertical({ program, send, reject, read, fund, config, admin, r
   await fail(owner, "openPosition", [long, bn(SOL), 10, intent(2, 1)], openAccounts(2), /MarketPaused/);
 
   // Fixed fixture prices: +50% caps the long, +8.5% triggers fee-adjusted short KO.
-  await publish(2, "1500000000000000000");
+  await publish(1);
   const ownerBefore = BigInt((await read(owner.publicKey)).lamports);
   const positionRent = BigInt((await read(position(0))).lamports);
-  const longResult = await call(keeper, "settlePosition", [bn(0)], finishAccounts(0, keeper));
-  const parser = new EventParser(program.programId, program.coder);
-  const longEvent = [...parser.parseLogs(longResult.logs)].find(event => event.name === "tradeSettled").data;
+  let longEvent;
+  assert.deepEqual(await keeperCycle([0n, 0n], (result) => {
+    longEvent = [...dardoEvents(result.logs, client)].find(event => event.name === "tradeSettled").data;
+  }), ["submitted"]);
   assert.deepEqual(longEvent.reason, { cap: {} });
   assert.equal(longEvent.pnl.toString(), "4000000000");
   assert.equal(longEvent.keeperReward.toString(), "0");
@@ -168,9 +197,11 @@ async function runVertical({ program, send, reject, read, fund, config, admin, r
   assert.equal(await read(position(0)), null);
   assert.equal(BigInt((await read(owner.publicKey)).lamports), ownerBefore + positionRent);
   await fail(keeper, "settlePosition", [bn(0)], finishAccounts(0, keeper), /AccountNotInitialized/);
-  await publish(3, "1085000000000000000");
-  const shortResult = await call(keeper, "settlePosition", [bn(1)], finishAccounts(1, keeper));
-  const shortEvent = [...parser.parseLogs(shortResult.logs)].find(event => event.name === "tradeSettled").data;
+  await publish(2);
+  let shortEvent;
+  assert.deepEqual(await keeperCycle([0n, 1n], (result) => {
+    shortEvent = [...dardoEvents(result.logs, client)].find(event => event.name === "tradeSettled").data;
+  }), ["missing", "submitted"]);
   assert.deepEqual(shortEvent.reason, { knockout: {} });
   assert.equal(shortEvent.pnl.toString(), "-850000000");
   assert.equal(shortEvent.keeperReward.toString(), "10000000");
@@ -180,7 +211,7 @@ async function runVertical({ program, send, reject, read, fund, config, admin, r
     fees: 24_000_000n, donation });
   assert.equal(await cash() + 10_000_000n, 110n * SOL + donation);
 
-  await publish(4, FIXTURE_ENTRY);
+  await publish(3);
   await call(admin, "activateMarket", [], governance);
   await fail(owner, "openPosition", [short, bn(SOL), 10, intent(0, 4)], openAccounts(0), /WrongNonce/);
   await call(owner, "openPosition", [short, bn(SOL), 10, intent(2, 4)], openAccounts(2));
@@ -188,7 +219,9 @@ async function runVertical({ program, send, reject, read, fund, config, admin, r
   const beforeClose = await changed();
   await fail(owner, "closePosition", [bn(2), voluntary], finishAccounts(2, owner), /QuoteLimit/);
   assert.deepEqual(await changed(), beforeClose);
-  await call(owner, "closePosition", [bn(2), { ...voluntary, minPayout: bn(994_000_000) }], finishAccounts(2, owner));
+  await send(owner, await client.close(market, owner.publicKey, 2n, {
+    sequence: 4n, expiresAtSlot: 18446744073709551615n, minPayout: 994_000_000n,
+  }));
 
   await call(owner, "withdrawMargin", [bn(13_104_000_000n)], marginAccounts);
   await call(lp, "withdrawLp", [bn(100n * SOL), bn(96_850_000_000n)], lpAccounts);

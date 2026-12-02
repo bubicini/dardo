@@ -48,6 +48,10 @@ for (const fixtures of [true, false]) {
         assert.match(result.meta().logs().join("\n"), pattern);
       },
       read: (key) => svm.getAccount(key),
+      readMany: async (keys) => keys.map((key) => {
+        const account = svm.getAccount(key);
+        return account && { ...account, data: Buffer.from(account.data) };
+      }),
       fund: (signer, amount) => assert.ok(svm.airdrop(signer.publicKey, amount) instanceof TransactionMetadata),
       rent: (bytes) => svm.minimumBalanceForRentExemption(BigInt(bytes)),
       setStale: () => {

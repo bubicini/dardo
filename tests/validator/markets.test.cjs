@@ -105,6 +105,7 @@ test("Agave validates configuration and executes the native SOL trading vertical
     },
     reject: (signer, instructions, pattern) => assert.rejects(send(signer, ...[instructions].flat()), pattern),
     read: (key) => connection.getAccountInfo(key),
+    readMany: (keys) => connection.getMultipleAccountsInfo(keys, "confirmed"),
     rent: (size) => connection.getMinimumBalanceForRentExemption(size),
     fund: (signer, amount) => send(upgradeAuthority, SystemProgram.transfer({
       fromPubkey: upgradeAuthority.publicKey, toPubkey: signer.publicKey, lamports: amount,

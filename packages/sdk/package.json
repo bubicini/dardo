@@ -11,7 +11,11 @@
   },
   "exports": {
     "./quote": "./quote.ts",
-    "./local-balances": "./local-balances.ts"
+    "./local-balances": "./local-balances.ts",
+    "./instructions": "./instructions.ts",
+    "./replay": "./replay.ts",
+    "./keeper": "./keeper.ts",
+    "./fixture-oracle": "./fixture-oracle.ts"
   },
   "dependencies": {
     "@coral-xyz/anchor": "0.32.1",
