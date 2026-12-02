@@ -71,7 +71,7 @@ export async function devnetSender(rpc, key) {
       for (let i = 0; i < 8; i++) {
         const status = (await c.getSignatureStatuses([signature])).value[0];
         if (status?.err) throw new Error("Transaction rejected");
-        if (status?.confirmationStatus === "confirmed" || status?.confirmationStatus === "finalized") return;
+        if (status?.confirmationStatus === "confirmed" || status?.confirmationStatus === "finalized") return { signature, slot: status.slot };
         await pause(500);
       }
       throw new Error("Confirmation pending; reconcile before retry");

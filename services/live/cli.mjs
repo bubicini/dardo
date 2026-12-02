@@ -71,7 +71,12 @@ async function main() {
     if (!registered?.owner.equals(DARDO_PROGRAM_ID)) throw new Error("Missing registered Devnet market");
     const feed = dardoInstructions(target).program.coder.accounts.decode("priceFeed", registered.data);
     if (!feed.market.equals(market) || feed.publisher.equals(actor.publicKey)) throw new Error("Keeper authority conflict");
-    const keeper = liveKeeper(dardoInstructions(target), target.connection, market, actor.publicKey, sender);
+    const keeper = liveKeeper(dardoInstructions(target), target.connection, market, actor.publicKey, {
+      ...sender, submit: async ix => {
+        const receipt = await sender.submit(ix);
+        log("keeper", "settled", { ...receipt, explorer: `https://explorer.solana.com/tx/${receipt.signature}?cluster=devnet` });
+      },
+    });
     await cycle(mode, () => keeper.tick(Date.now()), () => false);
     return;
   }
@@ -122,7 +127,11 @@ async function main() {
         reader: { ...reader, snapshot: (keys, slot) => reader.snapshot(keys, Math.max(slot ?? 0, hint ?? 0)) },
         expected, createdAt, readFeed,
         readClock: async () => (await target.connection.getAccountInfo(SYSVAR_CLOCK_PUBKEY)).data.readBigInt64LE(32),
-        publish: async observation => sender.submit(await client.updatePrice(market, actor.publicKey, observation)),
+        publish: async observation => {
+          const receipt = await sender.submit(await client.updatePrice(market, actor.publicKey, observation));
+          log("relay", "published", { ...receipt, sequence: observation.sequence.toString(),
+            explorer: `https://explorer.solana.com/tx/${receipt.signature}?cluster=devnet` });
+        },
       });
       return { published };
     }, () => wss);

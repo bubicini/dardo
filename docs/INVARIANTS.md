@@ -17,7 +17,7 @@
 | INV-013 | Signed quote bounds | Both SBF suites exercise fee, side-price, sequence, expiry and payout limits. Delegated transactions bind a generation independent of position nonce. |
 | INV-014 | Fixed-point parity and overflow | Settlement vectors Rust/Python/TS, Rust mul-div edges. |
 | INV-015 | Compute and space limits | Rust layout checks assert the 2,256 B feed, 147 B source and 132 B session. LiteSVM reports per-instruction peaks with a full oracle ring. |
-| INV-016 | Credential and cluster guard | Tests run against LiteSVM and loopback Agave. The local revoke control checks the owner wallet and holds public identifiers only. Fixture initialization fails in the default SBF. Gate 4B tests reject Mainnet and wrong-genesis write transports. Operational keys remain in Codespaces custody according to the owner. |
+| INV-016 | Credential and cluster guard | Tests run against LiteSVM and loopback Agave. The local revoke control checks the owner wallet. Fixture initialization fails in the default SBF. Gate 4B tests reject Mainnet and wrong-genesis writes. Gate 4C unit tests reject a fixture binary, mismatched upgrade authority and partial loader state. Operational custody is reported by the owner. Authenticated Gate 4C preflight remains pending. |
 
 Run `pnpm test:math` for the pure suite. Its decimal-string corpus lives in
 `tests/fixtures/golden_vectors.json`. Run `pnpm verify` for both SBF builds, LiteSVM, Agave with the confirmed-balance UI, and Playwright.

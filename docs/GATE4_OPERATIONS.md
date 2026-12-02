@@ -91,3 +91,26 @@ live leverage is capped at 10x.
 | Risk | `HzTX6vASV7fDxco7Xao6uvcCQszApWtnGXGZbYAadJmx` |
 | Oracle | `d3at7TwCocq3EnkvERgoSpxwZUiQUwuXSnNaZx6HWKh` |
 | Keeper | `C5WZ4RBfiAxQPBfFZmv7yXPPAV19FqXUjHErVwg4PSXZ` |
+## Gate 4C desde Codespaces
+
+En la terminal del repositorio, sincroniza y ejecuta el preflight. Puede tardar varios minutos por la ventana continua de 300 s. Imprime costes, saldos, hashes y cobertura. La ejecución correcta termina con `"preflight":"pass"`.
+
+```bash
+git pull --ff-only && bash scripts/gate4c.sh preflight
+```
+
+Se usan Node.js 24, pnpm 10.33.0, Rust y age. Si falta el binario, el script instala el toolchain de Solana fijado y compila el binario predeterminado. Exige los checksums revisados y los seis keypairs ya custodiados. El directorio de custodia debe tener permiso 700 y los archivos de claves permiso 600. La clave de programa recuperada se usa solo dentro de un directorio temporal privado.
+
+Tras aprobar el preflight, ejecuta el despliegue y guarda el comprobante público. El RPC de despliegue es el público de Devnet. Si interrumpe la carga, primero ejecuta el preflight y revisa el estado del buffer administrado. Conserva su keypair privado en la custodia para reintentar con el mismo buffer. El script bloquea cuentas existentes que difieran del artefacto o la autoridad revisados.
+
+```bash
+bash scripts/gate4c.sh deploy --confirm
+```
+
+Con el despliegue confirmado, ejecuta la inicialización y el smoke. El deployer actúa como LP y trader de demostración. Oracle y keeper mantienen sus propias autoridades. El smoke hace una apertura 5x y un cierre voluntario con reservas y payout verificados. El keeper se ejecuta por separado cuando corresponda y requiere un KO o CAP real para producir un comprobante de settlement.
+
+```bash
+bash scripts/gate4c.sh smoke --confirm
+```
+
+El smoke puede detenerse por pérdida de cobertura, discrepancia de precio, cambios de secuencia o restricciones de riesgo. Vuelve a ejecutarlo tras revisar las firmas confirmadas. El comando concilia el estado existente antes de continuar. Comparte únicamente las salidas públicas de preflight y transacciones. La publicación en Devnet conserva mark-at-settlement.

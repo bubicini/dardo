@@ -9,8 +9,8 @@
 - Gate 3A: PASS local. Replay determinista, SDK y keeper integrados en LiteSVM y Agave. [Checkpoint](docs/checkpoints/gate-3a.md).
 - Gate 3B: PASS local. Oráculo y riesgo autenticados, sesiones revocables, keeper y revocación desde UI verificados. `pnpm verify` PASS. [Checkpoint](docs/checkpoints/gate-3b.md).
 - Gate 4A: confirmado por el usuario. Codespaces en `/workspaces/dardo`, keypair original y respaldo cifrado verificados. Helius HTTPS y WSS en Devnet y Mainnet PASS según el usuario. Deployer 3 SOL y reserva ≈17 SOL Devnet. Coste adicional $0 USD.
-- Gate 4B: PASS local. Adaptador PumpSwap, relay y keeper verificados con `pnpm verify`. El RPC público permitió decodificar el pool oficial de ejemplo, que quedó bajo el mínimo de profundidad. Falta seleccionar un pool apto y correr la comprobación autenticada de los scripts en Codespaces. [Checkpoint](docs/checkpoints/gate-4b.md).
-- Gate 4C: NOT RUN. Pausa antes de autorización de deployment, registro y smoke de Devnet.
-- Devnet público: RPC de lectura PASS, faucet HTTP 410. Despliegue y smoke NOT RUN.
+- Gate 4B: PASS local. El Product Owner confirmó `git pull --ff-only` a `8f20caf`, setup con pnpm 10.33.0 y Helius HTTPS/WSS en Mainnet y Devnet desde Codespaces. [Checkpoint](docs/checkpoints/gate-4b.md).
+- Gate 4C: scripts preparados y verificados en local. TROLL/SOL cumple edad, procedencia y profundidad en snapshots públicos. La cobertura continua de 300 s, el preflight autenticado, el despliegue y el smoke real siguen pendientes. [Checkpoint](docs/checkpoints/gate-4c-prepared.md).
+- Devnet público: el Program ID y su ProgramData estaban ausentes en la lectura confirmada del slot 528805463. Deployer con 3 SOL. Ninguna transacción enviada durante esta preparación.
 - Operación: Cloud para desarrollo. Codespaces para llaves, Helius, relay, keeper y deployment autorizado. GitHub para sincronización. Vercel para el futuro frontend público y Phantom para tesorería Devnet. OrbitFlare complementario.
 - Deadline interno: 8 dic., 12:00 Monterrey. Cierre oficial en la especificación: 15:00 Monterrey.
