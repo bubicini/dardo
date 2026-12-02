@@ -16,8 +16,9 @@
     "build:web": "pnpm --filter @adaptive-perps/web build",
     "typecheck": "pnpm --filter @adaptive-perps/web typecheck",
     "dev": "pnpm --filter @adaptive-perps/web dev",
-    "verify": "pnpm test:math && pnpm build:program && pnpm test:local && pnpm -r typecheck && pnpm build:web && pnpm test:browser",
-    "test:math": "pnpm test:reference && cargo test --locked -p adaptive-perps && node --test tests/fixtures/golden.test.mjs"
+    "verify": "pnpm test:math && pnpm build:program && pnpm test:local && pnpm test:validator && pnpm -r typecheck && pnpm build:web && pnpm test:browser",
+    "test:math": "pnpm test:reference && cargo test --locked -p adaptive-perps && node --test tests/fixtures/golden.test.mjs",
+    "test:validator": "bash scripts/test-validator.sh"
   },
   "devDependencies": {
     "@coral-xyz/anchor": "0.32.1",

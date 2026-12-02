@@ -9,7 +9,7 @@
 | INV-005 | Flat-state LP share fairness | Rust share vectors and Python LP baseline. Donations and physical redemption Gate 2. |
 | INV-006 | One-shot settlement and identity | Persistent nonce and retry tests Gate 2. |
 | INV-007 | Market isolation | Cross-market rejection Gate 2. |
-| INV-008 | Account authorization | Gate 0 probe checks its authority. Protocol roles Gates 2–3. |
+| INV-008 | Account authorization | The local validator verifies the upgrade authority on config initialization. Gate 0 probe checks its authority. Custody, oracle and session roles remain in Gates 2–3. |
 | INV-009 | Session scope and limits | Gate 3. |
 | INV-010 | Oracle freshness, order and coverage | Rust TWAP vectors cover window and gaps. Authenticated update Gate 3. |
 | INV-011 | Risk tier monotonicity and projected caps | Rust exact tier boundary, stale health and skew tests. Authenticated integration Gate 3. |

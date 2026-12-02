@@ -1,12 +1,34 @@
 use anchor_lang::prelude::*;
 
+pub mod instructions;
 pub mod math;
 pub mod risk;
+pub mod state;
+
+use instructions::markets::*;
+
 declare_id!("GvLxkeuVj4ytT7YQEmRuAJqERcFqKmVWjiGKTk7oXEJM");
 
 #[program]
 pub mod adaptive_perps {
     use super::*;
+
+    pub fn initialize_config(
+        ctx: Context<InitializeConfig>,
+        admin: Pubkey,
+        risk_authority: Pubkey,
+        max_leverage: u8,
+    ) -> Result<()> {
+        instructions::markets::initialize_config(ctx, admin, risk_authority, max_leverage)
+    }
+
+    pub fn propose_market(
+        ctx: Context<ProposeMarket>,
+        base_mint: Pubkey,
+        version: u16,
+    ) -> Result<()> {
+        instructions::markets::propose_market(ctx, base_mint, version)
+    }
 
     pub fn initialize_probe(ctx: Context<InitializeProbe>) -> Result<()> {
         ctx.accounts.probe.authority = ctx.accounts.authority.key();

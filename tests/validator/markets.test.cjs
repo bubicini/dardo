@@ -1,0 +1,83 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const { test } = require("node:test");
+const { EventParser, Program } = require("@coral-xyz/anchor");
+const {
+  Connection, Keypair, PublicKey, sendAndConfirmTransaction, SystemProgram, Transaction,
+} = require("@solana/web3.js");
+const idl = require("../../target/idl/adaptive_perps.json");
+
+const rpc = "http://127.0.0.1:3899";
+const loader = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
+const solQuote = new PublicKey("So11111111111111111111111111111111111111112");
+
+test("only the local upgrade authority initializes config and markets stay unique", async () => {
+  const connection = new Connection(rpc, "confirmed");
+  const program = new Program(idl, { connection });
+  const upgradeAuthority = Keypair.fromSecretKey(
+    Uint8Array.from(JSON.parse(fs.readFileSync(process.env.LOCAL_VALIDATOR_KEYPAIR, "utf8"))),
+  );
+  const admin = Keypair.generate();
+  const risk = Keypair.generate();
+  const proposer = Keypair.generate();
+  const send = (signer, ...instructions) => sendAndConfirmTransaction(
+    connection, new Transaction().add(...instructions), [signer],
+    { commitment: "confirmed" },
+  );
+
+  await send(upgradeAuthority, SystemProgram.transfer({
+    fromPubkey: upgradeAuthority.publicKey, toPubkey: proposer.publicKey, lamports: 100_000_000,
+  }));
+
+  const [config] = PublicKey.findProgramAddressSync([Buffer.from("config")], program.programId);
+  const [programData] = PublicKey.findProgramAddressSync([program.programId.toBuffer()], loader);
+  const initialize = (signer, adminKey = admin.publicKey) => program.methods
+    .initializeConfig(adminKey, risk.publicKey, 100)
+    .accountsStrict({
+      config, upgradeAuthority: signer.publicKey, program: program.programId, programData,
+      systemProgram: SystemProgram.programId,
+    }).instruction();
+  await assert.rejects(send(proposer, await initialize(proposer)), /WrongUpgradeAuthority/);
+  assert.equal(await connection.getAccountInfo(config), null);
+  await assert.rejects(send(upgradeAuthority, await initialize(upgradeAuthority, risk.publicKey)), /InvalidAuthorities/);
+  assert.equal(await connection.getAccountInfo(config), null);
+  await send(upgradeAuthority, await initialize(upgradeAuthority));
+
+  const configured = await program.account.globalConfig.fetch(config);
+  assert.ok(configured.admin.equals(admin.publicKey));
+  assert.ok(configured.riskAuthority.equals(risk.publicKey));
+  assert.equal(configured.maxLeverage, 100);
+
+  function proposal(mint, version, signer) {
+    const versionSeed = Buffer.alloc(2);
+    versionSeed.writeUInt16LE(version);
+    const [market] = PublicKey.findProgramAddressSync(
+      [Buffer.from("market"), mint.toBuffer(), solQuote.toBuffer(), versionSeed],
+      program.programId,
+    );
+    const instruction = program.methods.proposeMarket(mint, version).accountsStrict({
+      config, market, proposer: signer.publicKey, systemProgram: SystemProgram.programId,
+    }).instruction();
+    return { market, instruction };
+  }
+
+  const baseMint = Keypair.generate().publicKey;
+  const invalid = proposal(baseMint, 2, proposer);
+  await assert.rejects(send(proposer, await invalid.instruction), /InvalidMarketIdentity/);
+  assert.equal(await connection.getAccountInfo(invalid.market), null);
+
+  const valid = proposal(baseMint, 1, proposer);
+  const signature = await send(proposer, await valid.instruction);
+  const proposed = await program.account.market.fetch(valid.market);
+  assert.ok(proposed.config.equals(config));
+  assert.ok(proposed.baseMint.equals(baseMint));
+  assert.ok(proposed.proposer.equals(proposer.publicKey));
+  assert.equal(proposed.version, 1);
+  const tx = await connection.getTransaction(signature, { commitment: "confirmed" });
+  assert.ok(new EventParser(program.programId, program.coder)
+    .parseLogs(tx.meta.logMessages).next().value.data.market.equals(valid.market));
+
+  const duplicate = proposal(baseMint, 1, upgradeAuthority);
+  await assert.rejects(send(upgradeAuthority, await duplicate.instruction), /already in use|already initialized/i);
+  assert.ok((await program.account.market.fetch(valid.market)).proposer.equals(proposer.publicKey));
+});
