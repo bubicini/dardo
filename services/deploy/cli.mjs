@@ -5,6 +5,12 @@ import { smoke, sourceCandidate } from "./smoke.mjs";
 
 async function main() {
   const [command, flag, mint, proof] = process.argv.slice(2);
+  if (command === "status") {
+    // Read-only chain reconciliation; no CLI upload, backup decryption or market sampling.
+    const state = await inspect(false);
+    console.log(JSON.stringify({ status: "read-only", ...state.report }, null, 2));
+    return;
+  }
   if (command === "preflight") {
     const state = await inspect(true);
     console.log(JSON.stringify(state.report,null,2));
