@@ -27,3 +27,8 @@ Owner messaged Helius contact Brady; approval pending. OrbitFlare website unavai
 
 ## Resource ceiling and deliverable
 Use Medium + Standard once refreshed quota is sufficient. One bounded investigation; prefer existing SDK and deterministic tests, no full native CI, no dependency install merely to inspect an API. Return report and exact read-only command only if essential; report source coverage, test results, limitations, concrete next decision. Do not push changes to main, deploy, start hosted Actions, activate a subscription, or alter frontend. If actual source data is unavailable, stop with evidence instead of fabricating candidates. Keep the 5x working fallback.
+
+
+## Research result
+
+The confirmed study and proposed ADR are in [Gate 4D findings](GATE4D_FINDINGS.md). No screened market qualified at 25x, 50x or 100x. A 301-second joint Mainnet capture verified TROLL's two curves and a 3.922524859 SOL weaker depth with 19 bps disagreement. Additional independent or technically compatible coverage and validated aggregate loss controls are required. The next bounded activity is a shadow calibration for 25x on the unchanged Gate 4C baseline.
