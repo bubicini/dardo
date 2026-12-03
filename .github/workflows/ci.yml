@@ -1,6 +1,9 @@
 name: Local verification
 
-on: [push, pull_request]
+# Hosted compute is limited to explicitly authorized milestone verification.
+# Keep all verification steps; do not run expensive jobs for routine pushes.
+on:
+  workflow_dispatch:
 
 permissions:
   contents: read
