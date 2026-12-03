@@ -97,7 +97,8 @@ test("uses signed virtual reserves for spot and excludes accrued fees from physi
   const pool = data[0].data;
   pool.writeBigUInt64LE((1n << 64n) - 1_000_000_000_000n, 245);
   pool.writeBigInt64LE(-1n, 253);
-  pool.writeBigUInt64LE(2_000_000_000_000n, 269);
+  pool.writeBigUInt64LE(1_250_000_000_000n, 271);
+  pool.writeBigUInt64LE(750_000_000_000n, 279);
   const decoded = decodeSnapshot(canonical, data);
   assert.equal(decoded.mark, 9_205_000_000_000n * 10n ** 18n / 10_205_000_000_000n);
   assert.equal(decoded.depth, 8_205_000_000_000n * 49n / 10_000n);
@@ -140,4 +141,23 @@ test("discovery stops after a bounded history scan when migration proof is missi
   } };
   await assert.rejects(discover(reader, base), /confirmed Pump migrate/);
   assert.equal(calls, 3);
+});
+
+
+test("IDL fee offsets: both accrued fields are independent of fee-mode booleans", () => {
+  const data = syntheticAccounts(canonical);
+  data[0].data.writeBigUInt64LE(123_456_789n, 271);
+  data[0].data.writeBigUInt64LE(987_654_321n, 279);
+  const decoded = decodeSnapshot(canonical, data);
+  assert.equal(decoded.mark, 10n ** 18n);
+  assert.equal(decoded.depth, (10_205_000_000_000n - 1_111_111_110n) * 49n / 10_000n);
+  // Real fee modes remain unsupported; fee bytes must not be interpreted as flags.
+  for (const offset of [269, 270, 287]) {
+    const invalid = syntheticAccounts(canonical);
+    invalid[0].data[offset] = 1;
+    assert.throws(() => decodeSnapshot(canonical, invalid), /unsupported-pool-(mode|layout)/);
+  }
+  // Preserve conservative rejection of genuinely unbacked reserves.
+  data[0].data.writeBigUInt64LE(10_205_000_000_000n, 279);
+  assert.throws(() => decodeSnapshot(canonical, data), /unbacked-quote-reserve/);
 });
