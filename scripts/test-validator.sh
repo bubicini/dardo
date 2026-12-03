@@ -43,6 +43,8 @@ LOCAL_LEGACY_BUFFER=$(node tests/validator/seed-legacy-buffer.mjs "$test_dir/leg
 if [[ "${DARDO_RECOVERY_ONLY:-0}" == 1 ]]; then
   validator_args=(--ticks-per-slot 8)
   test_files=(tests/validator/recovery.test.mjs)
+elif [[ "${DARDO_MARKETS_ONLY:-0}" == 1 ]]; then
+  test_files=(tests/validator/markets.test.cjs)
 fi
 
 RAYON_NUM_THREADS=2 solana-test-validator \
