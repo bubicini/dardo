@@ -89,13 +89,14 @@ try {
     trader: demo.DEPOSIT + rents.userMargin + 3 * rents.tradePosition + 10 * units,
     publisher: (72 + 40 + 72) * units, keeper: 2 * units };
   const quotePath = async state => {
+    const { blockhash: quoteBlockhash } = await c.getLatestBlockhash({ commitment: "confirmed", minContextSlot: state.slot });
     const path = { baseline: ["pilot", "exit", "baseline"], pilot: ["exit", "baseline"], exit: ["baseline"] }[state.phase];
     const steps = {};
     let resizeRent = 0;
     for (const item of path) {
       const binary = artifacts[item];
       const plan = await bufferPlan(binary);
-      steps[item] = await quoteBinary(c, binary, plan, await c.getAccountInfo(plan.buffer), blockhash);
+      steps[item] = await quoteBinary(c, binary, plan, await c.getAccountInfo(plan.buffer), quoteBlockhash);
       const dataRent = await c.getMinimumBalanceForRentExemption(45 + binary.length);
       check(Number.isSafeInteger(dataRent) && dataRent > 0, "ProgramData rent unavailable");
       resizeRent = Math.max(resizeRent, dataRent - state.lamports);
@@ -166,6 +167,7 @@ try {
           return value;
         };
         await stageBinary(c, binary, plan, quote.steps[to].bufferRent, roles, readBuffer);
+        phase = "post-upload artifact and fresh funding reconciliation";
         state = await snapshot(slot);
         check(state.phase === from && !(await quotePath(state)).shortfall, "Starting artifact or payer changed");
         if (mode === "restore") await requireFlat(state);
