@@ -57,13 +57,15 @@ export function decodeSnapshot(expected, [poolInfo, baseInfo, quoteInfo, baseVau
       .every(([offset, key]) => data.subarray(offset, offset + 32).equals(key.toBuffer()))
     && data.readBigUInt64LE(203) > 0n, "noncanonical-pool");
   // Missing appended fields use the upstream zero defaults.
-  check(data.length <= 512 && data.subarray(285).every(byte => byte === 0), "unsupported-pool-layout");
-  const extended = Buffer.alloc(285);
-  data.copy(extended, 0, 0, 285);
+  // Pool IDL: creator_fee_bps ends at 269, then two bools at 269/270,
+  // protocol_fees at 271 and creator_fees at 279; known fields end at 287.
+  check(data.length <= 512 && data.subarray(287).every(byte => byte === 0), "unsupported-pool-layout");
+  const extended = Buffer.alloc(287);
+  data.copy(extended, 0, 0, 287);
   const virtual = (extended.readBigInt64LE(253) << 64n) | extended.readBigUInt64LE(245);
-  const accrued = extended.readBigUInt64LE(269) + extended.readBigUInt64LE(277);
+  const accrued = extended.readBigUInt64LE(271) + extended.readBigUInt64LE(279);
   check(virtual <= 0n && extended.subarray(243, 245).every(byte => byte === 0)
-    && extended.subarray(261, 269).every(byte => byte === 0), "unsupported-pool-mode");
+    && extended.subarray(261, 271).every(byte => byte === 0), "unsupported-pool-mode");
   check(config.subarray(0, 8).equals(Buffer.from([149,8,156,202,160,252,176,217]))
     && (config[56] & 24) === 0, "swaps-disabled");
   check(mint.length === 82 && quote.length === 82 && mint[45] === 1 && quote[45] === 1
