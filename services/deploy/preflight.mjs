@@ -22,9 +22,20 @@ const SOLANA_DEVNET_URL = "https://api.devnet.solana.com";
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 export function check(ok, message) { if (!ok) throw new Error(message); }
 function solana(args, timeout = 15_000) {
-  return execFileSync("solana", ["--url", SOLANA_DEVNET_URL, ...args], {
-    stdio: ["ignore", "pipe", "ignore"], timeout, maxBuffer: 256_000,
-  }).toString();
+  try {
+    return execFileSync("solana", ["--url", SOLANA_DEVNET_URL, ...args], {
+      stdio: ["ignore", "pipe", "ignore"], timeout, maxBuffer: 256_000,
+    }).toString();
+  } catch (error) {
+    if (error.code === "ETIMEDOUT") {
+      throw new Error(args[0] === "program"
+        ? "Devnet upload timed out. Run gate4c status before retrying"
+        : "Public Devnet RPC check timed out. Run gate4c status");
+    }
+    throw new Error(args[0] === "program"
+      ? "Solana CLI deploy stopped. Run gate4c status before retrying"
+      : "Solana CLI RPC check failed. Run gate4c status");
+  }
 }
 export async function secure(path, directory = false) {
   const label = basename(path);
@@ -167,6 +178,8 @@ export async function inspect(requireBackup) {
   return { rpc, client, roles, deployment, buffer, binary, report: {
     programId: PROGRAM_ID, binarySha256: BIN_SHA, idlSha256: IDL_SHA, upgrade: APPROVED.upgrade,
     binaryBytes: binary.length, deployment, managedBuffer: buffer.info ? "partial" : "unfunded",
+    bufferAddress: buffer.key?.publicKey.toBase58() ?? null,
+    bufferLamports: buffer.info?.lamports ?? 0,
     balances, programRent, dataRent, bufferRent, accountRent, topUps, sampleWriteFee, uploadFeeEstimate, feeReserve, needed,
     shortfall: Math.max(0, needed - balances.deployer),
   } };
@@ -183,10 +196,11 @@ export async function deploy(state) {
     });
   }
   // Public RPC keeps the Helius secret out of argv, child output and CLI config.
+  console.log("Uploading reviewed program to Devnet using the existing managed buffer. Timeout: 15 minutes.");
   return withProgramKey(async key => {
     const result = JSON.parse(solana(["program", "deploy", absolutePaths.binary,
       "--program-id", key, "--buffer", buffer.path, "--keypair", roles.deployer.path,
-      "--upgrade-authority", roles.upgrade.path, "--max-len", String(state.binary.length), "--use-rpc", "--output", "json"],300_000));
+      "--upgrade-authority", roles.upgrade.path, "--max-len", String(state.binary.length), "--use-rpc", "--output", "json"],900_000));
     const [program, data] = await state.rpc.connection.getMultipleAccountsInfo([ID, DATA], "confirmed");
     check(classify(program, data, state.binary) === "matching", "Deployment not confirmed");
     return { deployed: true, ...await deploymentReceipt(state.rpc.connection, result.signature) };
