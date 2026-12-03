@@ -21,3 +21,5 @@
 
 Run `pnpm test:math` for the pure suite. Its decimal-string corpus lives in
 `tests/fixtures/golden_vectors.json`. Run `pnpm verify` for both SBF builds, LiteSVM, Agave with the confirmed-balance UI, and Playwright.
+
+Gate 5B adds browser evidence for INV-001, INV-002, INV-005, INV-008, INV-009, INV-010, INV-011, INV-013 and INV-016. The tests check physical vault balances and reservations after signed trades, locked LP shares, owner-signed revocation, source-sequence changes during consent, Devnet genesis, wallet rejection and confirmed-state reconciliation. [Gate 5B checkpoint](checkpoints/gate-5b.md).
