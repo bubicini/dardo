@@ -6,6 +6,7 @@ import { helius } from "../live/runtime.mjs";
 import { ID, loadRoles, secure, withProgramKey } from "./preflight.mjs";
 import { APPROVED, CANDIDATE, RECOVERY_BUFFER } from "./manifest.mjs";
 import { requireCustodyLock, replacementCustody } from "./sbpfv3-custody.mjs";
+import { DEVNET_DEPLOYMENT_SIGNATURE } from "./sbpfv3-candidate.mjs";
 import { candidateOperations } from "./sbpfv3-operations.mjs";
 import { smoke } from "./smoke.mjs";
 
@@ -25,7 +26,7 @@ async function main() {
   const roleKeys = Object.fromEntries(Object.entries(APPROVED).map(([role, key]) => [role, new PublicKey(key)]));
   const operations = await candidateOperations({ rpc: helius("devnet"), binary, idl, program: ID,
     oldBuffer: new PublicKey(RECOVERY_BUFFER), roleKeys, roles: command === "status" ? null : await loadRoles(),
-    loadReplacement: replacementCustody(custody), withProgramKey });
+    loadReplacement: replacementCustody(custody), withProgramKey, deploymentHint: DEVNET_DEPLOYMENT_SIGNATURE });
   if (command === "smoke") {
     await smoke(await operations.smokeContext(), new PublicKey(CANDIDATE.mint), CANDIDATE.migration);
   } else {
