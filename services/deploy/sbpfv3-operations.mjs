@@ -40,7 +40,10 @@ export async function candidateOperations({ rpc, binary, idl, program, oldBuffer
 
   async function snapshot() {
     const addresses = [program, programData, oldBuffer, ...Object.values(roleKeys)];
-    if (replacement) addresses.push(replacement.key.publicKey);
+    if (replacement) {
+      check(!addresses.some(address => address.equals(replacement.key.publicKey)), "Replacement aliases a reserved identity");
+      addresses.push(replacement.key.publicKey);
+    }
     const { context, value } = await connection.getMultipleAccountsInfoAndContext(addresses,
       { commitment: "confirmed", minContextSlot: minSlot });
     minSlot = context.slot;
@@ -215,7 +218,7 @@ export async function candidateOperations({ rpc, binary, idl, program, oldBuffer
     const units = await simulate(unsignedFinalization({ payer, program, buffer: replacement.key.publicKey,
       authority, bytes: binary.length, rent: programRent, blockhash }), complete.slot, "Candidate finalization");
     const receipt = await withProgramKey(programKeyPath => finalizeBuffer({ rpc, programKeyPath, programId: program,
-      bufferPath: replacement.path, payerPath: roles.deployer.path, upgradePath: roles.upgrade.path,
+      bufferPath: replacement.key.publicKey.toBase58(), payerPath: roles.deployer.path, upgradePath: roles.upgrade.path,
       upgrade: authority.toBase58(), binary }));
     minSlot = Math.max(minSlot, receipt.slot);
     check((await snapshot()).phase === "deployed", "Candidate deployment state did not reconcile");

@@ -114,6 +114,8 @@ test("Agave rejects legacy deployment and atomically rotates, resumes and deploy
     const ready = await setup();
     await assert.rejects(ready.smokeContext(), /Verify candidate deployment/);
     await assert.rejects(ready.resume(), /Authorize atomic replacement/);
+    const aliased = await setup(connection, { loadReplacement: async () => ({ key: program }) });
+    await assert.rejects(aliased.status(), /Replacement aliases a reserved identity/);
     const wrongSigner = await setup(connection, { roles: { ...roles, deployer: { key: Keypair.generate() } } });
     await assert.rejects(wrongSigner.rotate(), /signer identity mismatch/);
     const emptyPayer = Keypair.generate();
