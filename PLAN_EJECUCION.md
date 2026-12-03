@@ -11,7 +11,7 @@ Source of truth: `MASTER_PROMPT_V2_CODEX.md`, especially sections 10–16. This 
 | 3B | Dec 4 | Authenticated oracle, market initialization, risk, sessions and adversarial tests | PASS (local) | [Checkpoint](docs/checkpoints/gate-3b.md) |
 | 4A | Dec 5 | Deployment custody and Codespaces RPC | VERIFIED BY OWNER | [Status](STATUS.md) |
 | 4B | Dec 5 | PumpSwap adapter, relay, keeper and local integration | PASS (local and owner RPC check) | [Checkpoint](docs/checkpoints/gate-4b.md) and [status](STATUS.md) |
-| 4C | Dec 5 | Eligible market, authorized Devnet deployment and smoke | SBPFv3 REVIEW (Devnet deployment and smoke pending) | [Review branch](https://github.com/bubicini/dardo/tree/review/gate4c-sbpfv3) |
+| 4C | Dec 5 | Eligible market, authorized Devnet deployment and smoke | SBPFv3 VERIFIED LOCALLY (Devnet approval and smoke pending) | [Review branch](https://github.com/bubicini/dardo/tree/review/gate4c-sbpfv3) |
 | 5 | Dec 6 | Polished terminal + feature freeze | NOT RUN | — |
 | 6 | Dec 7 | Reproducible release, video, docs and submission packet | NOT RUN | — |
 | 7 | Dec 8, 12:00 Monterrey target | Authorized submission and confirmation | NOT RUN | — |
