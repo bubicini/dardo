@@ -50,14 +50,34 @@ export function nextObservation(feed, sample, now, createdAt, pool) {
     mark: sample.mark, depth: sample.depth, volatilityBps: Number(bps > 65535n ? 65535n : bps), sourceValid: true };
 }
 
-export async function relayStep({ reader, expected, readFeed, readClock, createdAt, publish, report = () => {} }) {
-  const feed = await readFeed();
+export async function relayStep({ reader, expected, readFeed, readClock, createdAt, publish,
+  report = () => {}, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
+  let feed = await readFeed();
   const sample = await observe(reader, expected, Number(asBig(feed.sourceSlot)));
-  const now = await readClock();
-  const last = asBig(feed.latest.timestamp);
+  let now = await readClock();
+  let last = asBig(feed.latest.timestamp);
+  let clockWaits = 0;
+  // Keep the exact confirmed Mainnet sample if it is otherwise eligible but
+  // one or two seconds ahead of Devnet. Resampling Mainnet on each retry can
+  // chase a clock that remains one second ahead indefinitely. Never rewrite
+  // the source timestamp; bound waiting, and re-read confirmed feed and clock
+  // before publishing a retained sample.
+  if (sample.timestamp > now && sample.timestamp - now <= 2n
+      && sample.timestamp >= createdAt && sample.sourceSlot > asBig(feed.sourceSlot)
+      && (last === 0n || sample.timestamp - last >= 5n)) {
+    while (sample.timestamp > now && clockWaits < 4) {
+      await sleep(500);
+      clockWaits++;
+      now = await readClock();
+    }
+    feed = await readFeed();
+    now = await readClock();
+    last = asBig(feed.latest.timestamp);
+  }
   const reason = observationReason(feed, sample, now, createdAt);
   report({ reason, sourceSlot: sample.sourceSlot.toString(), sourceTimestamp: sample.timestamp.toString(),
-    sourceAgeSeconds: Number(now - sample.timestamp), gapSeconds: last > 0n ? Number(sample.timestamp - last) : null });
+    sourceAgeSeconds: Number(now - sample.timestamp), gapSeconds: last > 0n ? Number(sample.timestamp - last) : null,
+    clockWaits });
   const payload = nextObservation(feed, sample, now, createdAt, expected.pool);
   if (!payload) return false;
   await publish(payload);
