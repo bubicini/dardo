@@ -35,12 +35,18 @@ export LOCAL_VALIDATOR_KEYPAIR="$test_dir/authority.json"
 solana-keygen new --silent --no-bip39-passphrase --outfile "$LOCAL_VALIDATOR_KEYPAIR" >/dev/null
 authority=$(solana-keygen pubkey "$LOCAL_VALIDATOR_KEYPAIR")
 program=$(node -p "require('./target/idl/adaptive_perps.json').address")
+validator_args=(--upgradeable-program "$program" target/fixtures/adaptive_perps.so "$authority")
+test_files=(tests/validator/*.test.cjs tests/validator/*.test.mjs)
+if [[ "${DARDO_RECOVERY_ONLY:-0}" == 1 ]]; then
+  validator_args=(--ticks-per-slot 8)
+  test_files=(tests/validator/recovery.test.mjs)
+fi
 
 RAYON_NUM_THREADS=2 solana-test-validator \
   --ledger "$test_dir/ledger" --limit-ledger-size 10000 \
   --bind-address 127.0.0.1 --rpc-port 3899 --faucet-port 9901 \
   --dynamic-port-range 3910-3940 --mint "$authority" \
-  --upgradeable-program "$program" target/fixtures/adaptive_perps.so "$authority" \
+  "${validator_args[@]}" \
   > "$test_dir/validator.log" 2>&1 &
 validator_pid=$!
 
@@ -63,7 +69,7 @@ for attempt in {1..40}; do
         continue
       fi
     fi
-    node --test tests/validator/*.test.cjs
+    node --test "${test_files[@]}"
     exit
   fi
   kill -0 "$validator_pid"

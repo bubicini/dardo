@@ -1,0 +1,178 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import anchor from "@coral-xyz/anchor";
+import { Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
+import { artifactsValid, classify, finalizeBuffer, reconcilePrior, uploadBudget } from "../../services/deploy/preflight.mjs";
+import { awaitBatch } from "../../services/deploy/upload-confirm.mjs";
+import { LOADER, planChunks, signedWrite, writeChunkSize, writeTransaction } from "../../services/deploy/upload-plan.mjs";
+import { uploadBuffer } from "../../services/deploy/upload.mjs";
+import { pause } from "../../services/live/runtime.mjs";
+
+test("Agave recovers the existing old-layout buffer and finalizes the reviewed SBF via CLI", { timeout: 280_000 }, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "dardo-recovery-test-"));
+  try {
+    const connection = new Connection("http://127.0.0.1:3899", "confirmed");
+    const binary = await readFile("target/deploy/adaptive_perps.so");
+    assert.ok(artifactsValid(binary, await readFile("packages/idl/adaptive_perps.json")));
+    const fundingKey = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(await readFile(process.env.LOCAL_VALIDATOR_KEYPAIR))));
+    const payer = Keypair.generate();
+    const authority = Keypair.generate();
+    const buffer = Keypair.generate();
+    const program = Keypair.generate();
+    const bufferLength = 37 + binary.length;
+    const lamports = await connection.getMinimumBalanceForRentExemption(binary.length + 45);
+    const initBuffer = Buffer.alloc(4); // Loader InitializeBuffer variant 0.
+    const instructions = [
+      SystemProgram.createAccount({ fromPubkey: payer.publicKey, newAccountPubkey: buffer.publicKey,
+        lamports, space: bufferLength, programId: LOADER }),
+      new TransactionInstruction({ programId: LOADER, data: initBuffer, keys: [
+        { pubkey: buffer.publicKey, isSigner: false, isWritable: true },
+        { pubkey: authority.publicKey, isSigner: false, isWritable: false },
+      ] }),
+    ];
+    const shortSleep = ms => ms === 1250 ? Promise.resolve() : pause(90);
+    const poll = (signatures, block) => awaitBatch({ readStatuses: async () => (await connection.getSignatureStatuses(signatures)).value,
+      readHeight: () => connection.getBlockHeight("finalized"), count: signatures.length,
+      lastValidBlockHeight: block.lastValidBlockHeight, sleep: shortSleep });
+    const fundingBlock = await connection.getLatestBlockhash();
+    const funding = new Transaction({ feePayer: fundingKey.publicKey, recentBlockhash: fundingBlock.blockhash })
+      .add(SystemProgram.transfer({ fromPubkey: fundingKey.publicKey, toPubkey: payer.publicKey, lamports: lamports + 1_000_000_000 }));
+    funding.sign(fundingKey);
+    await poll([await connection.sendRawTransaction(funding.serialize())], fundingBlock);
+    const createBlock = await connection.getLatestBlockhash();
+    const create = new Transaction({ feePayer: payer.publicKey, recentBlockhash: createBlock.blockhash }).add(...instructions);
+    create.sign(payer, buffer);
+    await poll([await connection.sendRawTransaction(create.serialize())], createBlock);
+    const readBuffer = async config => {
+      const info = await connection.getAccountInfo(buffer.publicKey, config);
+      assert.ok(info.owner.equals(LOADER));
+      assert.equal(info.lamports, lamports);
+      assert.equal(info.data.length, bufferLength);
+      assert.equal(info.data.readUInt32LE(0), 1);
+      assert.ok(new PublicKey(info.data.subarray(5, 37)).equals(authority.publicKey));
+      return info.data.subarray(37);
+    };
+    const prepare = async () => {
+      const block = await connection.getLatestBlockhash();
+      return { block, context: { payer: payer.publicKey, authority: authority.publicKey, buffer: buffer.publicKey, blockhash: block.blockhash } };
+    };
+    const { context, block } = await prepare();
+    const seed = [];
+    for (const offset of [0, 900, 3600]) {
+      const tx = writeTransaction(context, offset, binary.subarray(offset, offset + 900), false);
+      tx.sign(payer, authority);
+      const bytes = tx.serialize();
+      assert.equal(bytes.length, 1216);
+      seed.push(await connection.sendRawTransaction(bytes));
+    }
+    const initial = await readBuffer(await poll(seed, block));
+    assert.deepEqual(initial.subarray(0, 1800), binary.subarray(0, 1800));
+    assert.deepEqual(initial.subarray(3600, 4500), binary.subarray(3600, 4500));
+    const chunkSize = writeChunkSize(context);
+    assert.equal(chunkSize, 840);
+    const firstPlan = planChunks(binary, initial, chunkSize);
+    assert.ok(firstPlan.pending.length > 700);
+    assert.ok(firstPlan.pending.some(row => row.offset === 729960 && row.bytes.length === 128));
+    assert.ok(!firstPlan.pending.some(row => row.offset === 0 || row.offset === 840));
+
+    const wrong = Keypair.generate();
+    const rejected = await prepare();
+    const rejectedTx = writeTransaction({ ...rejected.context, authority: wrong.publicKey }, 1800, binary.subarray(1800, 1816));
+    const bad = await connection.sendRawTransaction(signedWrite(rejectedTx, payer, wrong), { skipPreflight: true });
+    await assert.rejects(poll([bad], rejected.block), /write rejected/);
+    assert.deepEqual((await readBuffer("confirmed")).subarray(1800, 1816), Buffer.alloc(16));
+
+    const settings = { binary, chunkSize, payer, authority, buffer: buffer.publicKey, readBuffer,
+      sleep: shortSleep, report: () => {} };
+    let interruptedSignature;
+    const interrupted = {
+      getLatestBlockhash: (...args) => connection.getLatestBlockhash(...args),
+      async sendRawTransaction(bytes, options) {
+        interruptedSignature = await connection.sendRawTransaction(bytes, options);
+        throw new Error("simulated transport disconnect after Agave accepted the packet");
+      },
+    };
+    await assert.rejects(uploadBuffer({ ...settings, connection: interrupted, initialBytes: initial }), /write RPC stopped: transport error/);
+    assert.ok(interruptedSignature);
+    await reconcilePrior(connection, shortSleep);
+    const reconciled = await readBuffer("finalized");
+    assert.ok(planChunks(binary, reconciled, chunkSize).pending.length < firstPlan.pending.length);
+
+    // Deliver one real signed packet late, and hold a second past real Agave
+    // expiry to require a fresh blockhash only for that still-missing range.
+    const missing = planChunks(binary, reconciled, chunkSize).pending;
+    const deferred = [];
+    let accepted = 0;
+    let expired = false;
+    let late = false;
+    let originalBlock;
+    const injected = {
+      async getLatestBlockhash(...args) {
+        const block = await connection.getLatestBlockhash(...args);
+        originalBlock ??= block;
+        return block;
+      },
+      getBlockHeight: (...args) => connection.getBlockHeight(...args),
+      async getSignatureStatuses(signatures) {
+        if (!late && deferred.length === 2) {
+          late = true;
+          const statuses = await connection.getSignatureStatuses(signatures);
+          assert.equal(statuses.value[0], null);
+          await connection.sendRawTransaction(deferred[0]);
+          return statuses;
+        }
+        return connection.getSignatureStatuses(signatures);
+      },
+      async sendRawTransaction(bytes, options) {
+        assert.ok(bytes.length <= 1200);
+        const tx = Transaction.from(bytes);
+        assert.ok(tx.verifySignatures());
+        if (++accepted <= 2) {
+          deferred.push(bytes);
+          return anchor.utils.bytes.bs58.encode(tx.signature);
+        }
+        if (!expired && deferred.length === 2 && tx.instructions[1].data.readUInt32LE(4) === missing[1].offset) {
+          expired = true;
+          assert.ok(await connection.getBlockHeight("finalized") > originalBlock.lastValidBlockHeight);
+          assert.notEqual(tx.recentBlockhash, originalBlock.blockhash);
+          await assert.rejects(connection.sendRawTransaction(deferred[1]), /Blockhash not found/i);
+        }
+        return connection.sendRawTransaction(bytes, options);
+      },
+    };
+    const feeTx = writeTransaction((await prepare()).context, 0, Buffer.alloc(chunkSize));
+    const fee = (await connection.getFeeForMessage(feeTx.compileMessage())).value;
+    assert.ok(fee >= 10_000 && fee < 11_000);
+    const budget = uploadBudget(missing.length, fee);
+    assert.equal(budget.uploadFeeEstimate, missing.length * fee);
+    assert.ok(budget.feeReserve >= budget.uploadFeeEstimate * 3);
+    const balanceBefore = await connection.getBalance(payer.publicKey);
+    await uploadBuffer({ ...settings, connection: injected, initialBytes: reconciled });
+    const spent = balanceBefore - await connection.getBalance(payer.publicKey);
+    assert.equal(spent, budget.uploadFeeEstimate);
+    assert.ok(spent < budget.feeReserve);
+    assert.ok(late && expired);
+    assert.deepEqual(await readBuffer("confirmed"), binary);
+    const paths = {};
+    for (const [name, key] of Object.entries({ program, payer, upgrade: authority, buffer })) {
+      paths[name] = join(dir, name + ".json");
+      await writeFile(paths[name], JSON.stringify(Array.from(key.secretKey)), { mode: 0o600 });
+    }
+    const genesis = await connection.getGenesisHash();
+    const receipt = await finalizeBuffer({
+      rpc: { connection, genesis, socket: "ws://127.0.0.1:3900" },
+      programKeyPath: paths.program, programId: program.publicKey, bufferPath: paths.buffer,
+      payerPath: paths.payer, upgradePath: paths.upgrade, upgrade: authority.publicKey.toBase58(), binary,
+    });
+    assert.ok(receipt.signature && receipt.slot > 0);
+    await assert.rejects(readFile(join(dir, "rpc.json")), { code: "ENOENT" });
+    const pda = PublicKey.findProgramAddressSync([program.publicKey.toBuffer()], LOADER)[0];
+    const [deployed, data, closedBuffer] = await connection.getMultipleAccountsInfo([program.publicKey, pda, buffer.publicKey]);
+    assert.equal(classify(deployed, data, binary, pda, authority.publicKey.toBase58()), "matching");
+    assert.equal(closedBuffer, null);
+    console.log(`Recovered ${missing.length} ranges; write fees ${spent} lamports; CLI receipt verified at local slot ${receipt.slot}.`);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

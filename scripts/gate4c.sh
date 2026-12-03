@@ -32,4 +32,13 @@ if [[ ! -s target/deploy/adaptive_perps.so ]]; then
   )
 fi
 export PATH="$HOME/.dardo-toolchain/bin:$HOME/.dardo-toolchain/solana-release/bin:$PATH"
+if [[ "${1:-}" == deploy || "${1:-}" == resume ]]; then
+  exec 9<"$HOME/.dardo-custody"
+  flock --exclusive --nonblock --conflict-exit-code 75 9 || {
+    result=$?
+    if [[ "$result" == 75 ]]; then echo "Another Gate 4C uploader holds the custody lock." >&2; fi
+    exit "$result"
+  }
+  export DARDO_DEPLOY_LOCK=1
+fi
 exec node services/deploy/cli.mjs "$@"

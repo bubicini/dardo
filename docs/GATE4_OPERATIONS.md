@@ -101,11 +101,7 @@ git pull --ff-only && bash scripts/gate4c.sh preflight
 
 Se usan Node.js 24, pnpm 10.33.0, Rust y age. Si falta el binario, el script instala el toolchain de Solana fijado y compila el binario predeterminado. Exige los checksums revisados y los seis keypairs ya custodiados. El directorio de custodia debe tener permiso 700 y los archivos de claves permiso 600. La clave de programa recuperada se usa solo dentro de un directorio temporal privado.
 
-Tras aprobar el preflight, ejecuta el despliegue y guarda el comprobante público. El RPC de despliegue es el público de Devnet. Si interrumpe la carga, no repitas el despliegue sin conciliar el estado. Ejecuta `bash scripts/gate4c.sh status`: verifica el artefacto y las autoridades, consulta por Helius Devnet el programa, ProgramData, buffer administrado y saldos, y no envía transacciones ni repite el muestreo de cinco minutos. El límite de la carga CLI es 15 minutos; un timeout no demuestra que la transacción haya fallado. Si el programa coincide, recupera el recibo; si el buffer es parcial y coincide con el artefacto y autoridad, revisa el presupuesto restante antes de reintentar. Si el estado no coincide, detente. Conserva su keypair privado en la custodia para reintentar con el mismo buffer. El script bloquea cuentas existentes que difieran del artefacto o la autoridad revisados.
-
-```bash
-bash scripts/gate4c.sh deploy --confirm
-```
+La recuperación del buffer financiado se documenta al final de esta página. El comando de estado consulta programa, ProgramData, buffer y saldos por Helius Devnet. La recuperación requiere `--confirm` porque envía transacciones de Devnet.
 
 Con el despliegue confirmado, ejecuta la inicialización y el smoke. El deployer actúa como LP y trader de demostración. Oracle y keeper mantienen sus propias autoridades. El smoke hace una apertura 5x y un cierre voluntario con reservas y payout verificados. El keeper se ejecuta por separado cuando corresponda y requiere un KO o CAP real para producir un comprobante de settlement.
 
@@ -115,7 +111,16 @@ bash scripts/gate4c.sh smoke --confirm
 
 El smoke puede detenerse por pérdida de cobertura, discrepancia de precio, cambios de secuencia o restricciones de riesgo. Vuelve a ejecutarlo tras revisar las firmas confirmadas. El comando concilia el estado existente antes de continuar. Comparte únicamente las salidas públicas de preflight y transacciones. La publicación en Devnet conserva mark-at-settlement.
 
-## Recovery of funded buffer after public CLI upload failure
-After a second public CLI failure, use the explicit recovery path instead of another parallel CLI upload. `bash scripts/gate4c.sh status` now reports verified and pending 900-byte chunks. `bash scripts/gate4c.sh resume --confirm` first reconciles the reviewed artifacts, Devnet genesis, roles, existing buffer and balance. It requires an existing funded compatible buffer; if the reviewed program is already deployed it retrieves the receipt. Otherwise it writes only differing chunks with the approved payer and buffer authority, at least 1250 ms between submissions, in groups of up to 12. The RPC rebroadcasts identical signed transactions until expiry. Recovery waits for the prior validity window to expire, reads the buffer again, and waits for confirmed signatures or finalized height beyond the current lastValidBlockHeight. It checks the actual bytes after each group and re-signs missing writes only after expiry, with at most three attempts per group. A transport error or unresolved expiry stops the process; no blind retry. Fixed experimental priority price 100000 microLamports/CU and conservative Devnet fee reservation are checked before upload. It re-reads and compares every byte, then uses pinned Agave CLI to finalize the existing verified buffer with a temporary mode-600 Helius Devnet config, removed with the temporary program key directory. No raw stderr or RPC credentials printed; diagnostics use fixed categories. Never run another uploader concurrently. On error, stop and reconcile before retry. No new buffer, contract change, paid plan or mainnet writes. Isolated helper tests passed 5/5; actual network recovery and final CLI config path not yet exercised. See Solana CLI v2.3.13 program.rs and Helius rate limits (free sendTransaction 1/s).
+## Gate 4C funded buffer recovery
 
-Confirmation helper: seven isolated tests passed for late confirmations, expiry, unresolved timeout, rejected writes and missing-byte reconciliation. Integrated network flow, packet serialization with actual web3 dependency and finalization are not yet validated. If no further progress after this bounded recovery, stop and escalate to Codex for full integration/Devnet diagnostics; do not continue blind retries.
+In Codespaces, synchronize main and run the confirmed recovery from the repository terminal.
+
+```bash
+git pull --ff-only && bash scripts/gate4c.sh resume --confirm
+```
+
+Recovery verifies artifacts, genesis, custody, authority, original buffer `2upQwT6yHv5eVMCbHajHPxyYXjMZ9eCfMmiKhQw2zJQY` and balance. It holds an exclusive lock on the Codespaces custody directory. The previous `deploy --confirm` entry point uses the same recovery. If the reviewed program already exists, recovery returns its confirmed receipt.
+
+Before writes or finalization, recovery lets prior submissions expire and reconciles the chain again. It reconciles every byte against the approved SBF, including ranges written with 900-byte offsets. The pinned SDK produces 840-byte payloads with 32 bytes of packet headroom, including both signatures and the priority instruction. Writes use the existing buffer, groups of up to 12 and at least 1250 ms between sends. The RPC can rebroadcast identical signatures. A fresh signature requires finalized block height beyond the previous validity window and a fresh read showing the range is still missing. The cap is three attempts per group. The budget uses the same message and remaining range count.
+
+After a byte-for-byte match, pinned Agave CLI uses a temporary private RPC config to finalize the funded buffer. The command returns the verified receipt. If it stops, retain its public output and reconcile via `bash scripts/gate4c.sh status` before retrying. Mainnet access is limited to candidate reads. Share public output only. The upload may take about 18 minutes at the published request pacing, plus the validity barrier and finalization.

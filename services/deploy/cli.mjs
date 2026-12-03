@@ -1,5 +1,5 @@
 import { PublicKey } from "@solana/web3.js";
-import { deploy, inspect, resume } from "./preflight.mjs";
+import { inspect, resume } from "./preflight.mjs";
 import { CANDIDATE } from "./manifest.mjs";
 import { smoke, sourceCandidate } from "./smoke.mjs";
 
@@ -29,13 +29,13 @@ async function main() {
   if (flag !== "--confirm" || !["deploy", "resume", "smoke"].includes(command)) {
     throw new Error("Explicit --confirm required for Devnet writes");
   }
-  if (command === "resume") {
+  if (command !== "smoke" && process.env.DARDO_DEPLOY_LOCK !== "1") {
+    throw new Error("Run the Gate 4C shell entry point to lock the custody directory");
+  }
+  if (command === "resume" || command === "deploy") {
     const state = await inspect(false);
     if (state.deployment !== "matching") await sourceCandidate(new PublicKey(CANDIDATE.mint), CANDIDATE.migration);
     console.log(JSON.stringify(await resume(state)));
-  } else if (command === "deploy") {
-    await sourceCandidate(new PublicKey(CANDIDATE.mint), CANDIDATE.migration);
-    console.log(JSON.stringify(await deploy(await inspect(true))));
   } else {
     if (Boolean(mint) !== Boolean(proof)) throw new Error("Provide both mint and migration signature");
     await smoke(await inspect(false), new PublicKey(mint ?? CANDIDATE.mint), proof ?? CANDIDATE.migration);

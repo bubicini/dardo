@@ -1,4 +1,5 @@
 export const PROGRAM_ID = "GvLxkeuVj4ytT7YQEmRuAJqERcFqKmVWjiGKTk7oXEJM";
+export const RECOVERY_BUFFER = "2upQwT6yHv5eVMCbHajHPxyYXjMZ9eCfMmiKhQw2zJQY";
 export const BIN_SHA = "6a658dae2d0951b054a050db5acd917b733edd7a81161b4c23b289a4425c2940";
 export const IDL_SHA = "7531598cd62ac7751349044762b3661103d73affce2bcc14a5b5b405afc6a34a";
 export const APPROVED = Object.freeze({

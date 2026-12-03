@@ -1,6 +1,5 @@
 export const MAX_WRITE_ATTEMPTS = 3;
 export const WRITE_GROUP_SIZE = 12;
-export const PRIORITY_MICROLAMPORTS = 100_000;
 
 // Retry only after finalized height passes the original validity window.
 // Unknown confirmation is not equivalent to expiration or rejection.
