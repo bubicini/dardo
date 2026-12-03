@@ -14,3 +14,5 @@
 - Devnet público: el Program ID y su ProgramData estaban ausentes en la lectura confirmada del slot 528805463. Deployer con 3 SOL. Ninguna transacción enviada durante esta preparación.
 - Operación: Cloud para desarrollo. Codespaces para llaves, Helius, relay, keeper y deployment autorizado. GitHub para sincronización. Vercel para el futuro frontend público y Phantom para tesorería Devnet. OrbitFlare complementario.
 - Deadline interno: 8 dic., 12:00 Monterrey. Cierre oficial en la especificación: 15:00 Monterrey.
+
+- Gate 4C Codespaces preflight: owner reported `rustup: command not found` before build; BLOCKED, no Devnet transaction. Host bootstrap fix `104a92c` installs missing Rustup from official Rust HTTPS installer without sudo/profile modification and keeps host Rust 1.89.0. Shell syntax checked locally; actual Codespaces install, SBF checksum, 300 s coverage, preflight, deployment and smoke NOT RUN after fix. Next: fast-forward main and rerun `bash scripts/gate4c.sh preflight` only. No changes to financial code, IDL, manifest or deployment approval.
