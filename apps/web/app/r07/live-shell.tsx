@@ -14,17 +14,20 @@ import { amount, availableLeverage, formatUnits, marginRange, openQuote, poolLoc
 import { LpControls, MarginControls } from "./live/controls";
 import { SOURCE_POOL } from "./live/devnet";
 import { useTerminal } from "./live/use-terminal";
+import { walletPicker } from "./live/wallet-picker";
 import "./r07.css";
 
 export function LiveShell() {
   const { view, navigate } = useNavigation();
   const terminal = useTerminal();
+  const [picking, setPicking] = useState(false);
   const { state, owner } = terminal;
+  const { wallet } = terminal;
   const [side, setSide] = useState<Side>("long");
   const [input, setInput] = useState("");
   const [requestedLeverage, setLeverage] = useState(1);
   const margin = amount(input, "sol");
-  const disabled = terminal.busy || terminal.pending || !state || !owner;
+  const disabled = terminal.busy || terminal.pending || wallet.switching || !state || !owner;
   const usableMark = state?.oracle.status === "Active" || state?.oracle.status === "Reduce only";
   const limit = state ? availableLeverage(state, side, margin) : 0;
   const leverage = Math.min(requestedLeverage, Math.max(1, limit));
@@ -95,11 +98,11 @@ export function LiveShell() {
 
   return (
     <div className="r07">
-      <Header view={view} navigate={navigate} onWallet={() => void terminal.connect()}
-        wallet={{ owner, busy: terminal.busy }} />
-      {(terminal.message || terminal.readError || terminal.pending) && (
+      <Header view={view} navigate={navigate} onWallet={() => setPicking(true)}
+        wallet={{ owner, name: wallet.session?.wallet.name, busy: wallet.switching }} />
+      {(wallet.error || terminal.message || terminal.readError || terminal.pending) && (
         <div className="view show wide" role="status">
-          {terminal.message || (terminal.pending ? "Checking the previous transaction…" : terminal.readError)}{" "}{receipt}
+          {wallet.error || terminal.message || (terminal.pending ? "Checking the previous transaction…" : terminal.readError)}{" "}{receipt}
         </div>
       )}
       <main>
@@ -137,7 +140,11 @@ export function LiveShell() {
         ) : <p>{noData}</p>} />
       </main>
       <Footer navigate={navigate} />
-      <PreviewDialog content={terminal.reviewDialog} onClose={terminal.closeReview} />
+      <PreviewDialog content={picking ? walletPicker(wallet, () => setPicking(false)) :
+        terminal.reviewDialog && { ...terminal.reviewDialog, onSwitchWallet: () => {
+          terminal.closeReview();
+          setPicking(true);
+        } }} onClose={() => { setPicking(false); terminal.closeReview(); }} />
     </div>
   );
 }

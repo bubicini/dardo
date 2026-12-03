@@ -90,6 +90,8 @@ test("Agave validates configuration and executes the native SOL trading vertical
       url.searchParams.set("market", market.toBase58());
       url.searchParams.set("owner", owner.toBase58());
       if (view === "revoke") {
+        const walletName = process.env.DARDO_TEST_WALLET ?? "Phantom";
+        assert.ok(["Phantom", "Solflare"].includes(walletName), "Expected Phantom or Solflare");
         const { chromium } = require("@playwright/test");
         const browser = await chromium.launch({
           executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
@@ -106,19 +108,15 @@ test("Agave validates configuration and executes the native SOL trading vertical
             transaction.partialSign(signer);
             return Array.from(transaction.serialize());
           });
-          await page.addInitScript((ownerAddress) => {
-            window.solana = {
-              connect: async () => ({ publicKey: { toBase58: () => ownerAddress } }),
-              signTransaction: async transaction => transaction.constructor.from(
-                Uint8Array.from(await window.signLocalOwner(
-                  Array.from(transaction.serialize({ requireAllSignatures: false })),
-                )),
-              ),
-            };
-          }, owner.toBase58());
+          const { installStandardWallets, accountFixture } = require("../support/standard-wallet.cjs");
+          await page.addInitScript(installStandardWallets, {
+            owner: accountFixture(owner), names: [walletName], local: true, binding: "signLocalOwner",
+          });
           await page.goto(url.href);
           await page.getByText("Expired", { exact: true }).waitFor();
           try {
+            await page.getByRole("button", { name: "Connect wallet" }).click();
+            await page.getByRole("dialog").getByRole("button", { name: walletName, exact: true }).click();
             await page.getByRole("button", { name: "Revoke session" }).click({ timeout: 12_000 });
             await page.getByText("Revoked", { exact: true }).waitFor({ timeout: 12_000 });
           } catch (error) {

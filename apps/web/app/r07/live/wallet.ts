@@ -1,22 +1,7 @@
-import type { Connection, Transaction } from "@solana/web3.js";
+import type { Connection } from "@solana/web3.js";
+import type { WalletName } from "./wallet-provider.ts";
 
-export interface PhantomWallet {
-  readonly isPhantom: boolean;
-  readonly publicKey: { toBase58(): string } | null;
-  connect(): Promise<{ publicKey: { toBase58(): string } }>;
-  disconnect(): Promise<void>;
-  signTransaction(transaction: Transaction): Promise<Transaction>;
-  on(event: "accountChanged" | "disconnect", listener: () => void): void;
-  off(event: "accountChanged" | "disconnect", listener: () => void): void;
-}
-
-export function phantom() {
-  const wallet = (window as Window & { phantom?: { solana?: PhantomWallet } }).phantom?.solana;
-  if (!wallet?.isPhantom) throw new Error("Open this page in a browser with Phantom.");
-  return wallet;
-}
-
-export type Pending = { signature: string; lastValidBlockHeight: number };
+export type Pending = { signature: string; lastValidBlockHeight: number; signedWith?: WalletName };
 
 function pendingKey(owner: string) {
   return `dardo:devnet:pending:${owner}`;
@@ -29,6 +14,7 @@ export function pendingFor(owner: string): Pending | null {
   if (!/^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(record.signature) || !Number.isSafeInteger(record.lastValidBlockHeight)) {
     throw new Error("Stored transaction status is invalid.");
   }
+  if (record.signedWith !== "Phantom" && record.signedWith !== "Solflare") delete record.signedWith;
   return record;
 }
 

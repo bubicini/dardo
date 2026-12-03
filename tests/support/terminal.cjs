@@ -93,10 +93,10 @@ async function createTerminalFixture() {
   }).instruction()]);
 
   const fixture = { sent: 0, signed: 0, maskReceipt: false, wrongGenesis: false };
-  function handle({ id, method, params = [] }) {
+  function handle({ id, method, params = [] }, publicTransport = true) {
     let result;
     switch (method) {
-      case "getGenesisHash": result = fixture.wrongGenesis ? "wrong-cluster" : genesis; break;
+      case "getGenesisHash": result = publicTransport && fixture.wrongGenesis ? "wrong-cluster" : genesis; break;
       case "getProgramAccounts": {
         const opts = params[1];
         const matches = [...keys.values()].flatMap(pubkey => {
@@ -158,7 +158,7 @@ async function createTerminalFixture() {
   }
 
   const connection = connectionFor(async (_url, options) =>
-    Response.json(handle(JSON.parse(options.body))));
+    Response.json(handle(JSON.parse(options.body), false)));
   const state = (address = owner.publicKey) => readTerminal(connection, address);
   Object.assign(fixture, {
     owner, other, handle, state, publish, local, book, market: MARKET,
@@ -185,8 +185,9 @@ async function createTerminalFixture() {
   return fixture;
 }
 
-async function attachTerminal(page, fixture) {
-  await page.exposeBinding("signTerminalTestTransaction", async (_source, packet, address) => {
+async function attachTerminal(page, fixture, { names = ["Phantom", "Solflare"], local = false } = {}) {
+  const { installStandardWallets, accountFixture } = require("./standard-wallet.cjs");
+  await page.exposeBinding("signTerminalTestTransaction", async (_source, packet, address, mutate) => {
     fixture.signed++;
     if (fixture.publishOnSign) {
       fixture.publishOnSign = false;
@@ -195,52 +196,14 @@ async function attachTerminal(page, fixture) {
     const tx = Transaction.from(Buffer.from(packet));
     const signer = address === fixture.owner.publicKey.toBase58() ? fixture.owner : fixture.other;
     assert.equal(tx.feePayer.toBase58(), signer.publicKey.toBase58());
+    if (mutate) tx.recentBlockhash = Keypair.generate().publicKey.toBase58();
     tx.sign(signer);
-    return [...tx.signature];
+    return [...tx.serialize()];
   });
-  const owner = fixture.owner.publicKey.toBase58();
-  const other = fixture.other.publicKey.toBase58();
-  await page.addInitScript(({ owner, other }) => {
-    const listeners = new Map();
-    let address = owner;
-    let publicKey = null;
-    function signal(event) {
-      for (const listener of listeners.get(event) ?? []) listener();
-    }
-    const phantom = {
-      isPhantom: true,
-      get publicKey() { return publicKey; },
-      on(event, listener) { listeners.set(event, [...(listeners.get(event) ?? []), listener]); },
-      off(event, listener) { listeners.set(event, (listeners.get(event) ?? []).filter(fn => fn !== listener)); },
-      async connect() {
-        publicKey = { toBase58: () => address };
-        return { publicKey };
-      },
-      async disconnect() {
-        publicKey = null;
-        signal("disconnect");
-      },
-      async signTransaction(tx) {
-        if (window.terminalTest.reject) {
-          window.terminalTest.reject = false;
-          throw Object.assign(new Error("User rejected"), { code: 4001 });
-        }
-        const signature = await window.signTerminalTestTransaction(
-          [...tx.serialize({ requireAllSignatures: false, verifySignatures: false })], address);
-        if (window.terminalTest.changeOnSign) window.terminalTest.change();
-        tx.addSignature(tx.feePayer, tx.instructions[0].data.constructor.from(signature));
-        return tx;
-      },
-    };
-    window.phantom = { solana: phantom };
-    window.solana = phantom;
-    window.terminalTest = {
-      change() {
-        address = address === owner ? other : owner;
-        signal("accountChanged");
-      },
-    };
-  }, { owner, other });
+  await page.addInitScript(installStandardWallets, {
+    owner: accountFixture(fixture.owner.publicKey), other: accountFixture(fixture.other.publicKey),
+    names, local, binding: "signTerminalTestTransaction",
+  });
   await page.route("https://api.devnet.solana.com/", async route => {
     await route.fulfill({ json: fixture.handle(route.request().postDataJSON()),
       headers: { "Access-Control-Allow-Origin": "*" } });

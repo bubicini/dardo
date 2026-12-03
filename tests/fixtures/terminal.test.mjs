@@ -47,3 +47,17 @@ test("an unobserved signature remains pending until strict finalized expiry and 
   connection.getSignatureStatuses = async () => ({ value: [null] });
   assert.deepEqual(await statusOf(connection, pending), { kind: "expired" });
 });
+
+test("Wallet Standard account selection validates the public key, signing feature and Devnet support", async () => {
+  const { Keypair } = await import("@solana/web3.js");
+  const { selectedAccount } = await import("../../apps/web/app/r07/live/wallet-provider.ts");
+  const key = Keypair.generate().publicKey;
+  const account = { address: key.toBase58(), publicKey: key.toBytes(),
+    chains: ["solana:devnet"], features: ["solana:signTransaction"] };
+  const wallet = { accounts: [account], chains: ["solana:devnet"] };
+  assert.equal(selectedAccount(wallet, "solana:devnet"), account);
+  assert.equal(selectedAccount(wallet, "solana:localnet"), account);
+  assert.equal(selectedAccount(wallet, "solana:devnet", [{ ...account, address: Keypair.generate().publicKey.toBase58() }]), null);
+  assert.equal(selectedAccount(wallet, "solana:devnet", [{ ...account, chains: ["solana:mainnet"] }]), null);
+  assert.equal(selectedAccount(wallet, "solana:devnet", [{ ...account, features: ["solana:signAndSendTransaction"] }]), null);
+});

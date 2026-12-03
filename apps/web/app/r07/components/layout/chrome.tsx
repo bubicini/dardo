@@ -16,7 +16,7 @@ export function Header({
   view: View;
   navigate: Navigate;
   onWallet: () => void;
-  wallet?: { owner: string | null; busy: boolean };
+  wallet?: { owner: string | null; name?: string; busy: boolean };
 }) {
   return (
     <header className="header">
@@ -56,11 +56,12 @@ export function Header({
         <button
           className="primary"
           id="connect"
-          title={wallet?.owner ?? (wallet ? "Connect Phantom on Devnet" : "Wallet connection is unavailable in the sample preview")}
+          title={wallet?.owner ?? (wallet ? "Choose a wallet on Devnet" : "Wallet connection is unavailable in the sample preview")}
+          aria-haspopup={wallet ? "dialog" : undefined}
           disabled={wallet?.busy}
           onClick={onWallet}
         >
-          {wallet?.owner ? "Disconnect wallet" : "Connect wallet"}
+          {wallet?.name ?? "Connect wallet"}
         </button>
       </div>
     </header>

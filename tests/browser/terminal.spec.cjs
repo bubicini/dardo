@@ -1,27 +1,36 @@
 const { test, expect } = require("@playwright/test");
 const { createTerminalFixture, attachTerminal } = require("../support/terminal.cjs");
 
-async function connect(page) {
-  await page.getByRole("button", { name: "Connect wallet" }).click();
-  await expect(page.getByRole("button", { name: "Disconnect wallet" })).toBeVisible();
+const picker = page => page.getByRole("dialog", { name: "Choose wallet" });
+const headerWallet = page => page.locator("#connect");
+
+async function choose(page, name) {
+  await headerWallet(page).click();
+  await picker(page).getByRole("button", { name, exact: true }).click();
+}
+
+async function connect(page, name) {
+  await choose(page, name);
+  await expect(headerWallet(page)).toHaveText(name);
   await expect(page.locator("#submit")).toContainText(/Set up margin|Minimum margin/);
 }
 
 async function review(page, name) {
   await page.getByRole("button", { name, exact: true }).click();
-  const dialog = page.getByRole("dialog").filter({ has: page.getByRole("button", { name: "Sign with Phantom" }) });
+  const dialog = page.getByRole("dialog").filter({ has: page.getByRole("button", { name: /^Sign with / }) });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByText("Network fee")).toBeVisible();
   return dialog;
 }
 
 async function sign(page, dialog) {
-  await dialog.getByRole("button", { name: "Sign with Phantom" }).click();
+  await dialog.getByRole("button", { name: /^Sign with / }).click();
   await expect(page.getByRole("link", { name: "View confirmed transaction ↗" }).first()).toBeVisible();
   await expect(page.getByRole("status")).toContainText("Confirmed on Devnet.");
 }
 
-test("R07 owner signatures reconcile both sides, native SOL, LP shares and a revoked session in LiteSVM", async ({ page }) => {
+for (const walletName of ["Phantom", "Solflare"]) {
+test(`R07 ${walletName} signs both sides, native SOL, LP shares and a revoked session in LiteSVM`, async ({ page }) => {
   test.setTimeout(120_000);
   const fixture = await createTerminalFixture();
   await attachTerminal(page, fixture);
@@ -31,7 +40,7 @@ test("R07 owner signatures reconcile both sides, native SOL, LP shares and a rev
   await page.goto("/#trade");
   await expect(page.locator("#marketTitle")).toHaveText("TROLL / SOL");
   await expect(page.getByText("Historical candles unavailable")).toBeVisible();
-  await connect(page);
+  await connect(page, walletName);
 
   const marginTools = page.locator(".ticket").getByText("Margin & session", { exact: true });
   await marginTools.click();
@@ -105,46 +114,53 @@ test("R07 owner signatures reconcile both sides, native SOL, LP shares and a rev
   await sign(page, await review(page, "Revoke session"));
   expect((await fixture.state()).session.active).toBe(false);
   expect((await fixture.state()).session.generation).toBe(2n);
-  await page.getByRole("button", { name: "Disconnect wallet" }).click();
+  await choose(page, `Disconnect ${walletName}`);
+  expect(await page.evaluate(() => [...new Set(window.terminalTest.signs)])).toEqual([walletName]);
   await expect(page.getByText("Connect a wallet to view positions")).toBeVisible();
   expect(errors).toEqual([]);
 });
 
-test("the live route fails closed on wrong cluster, declined signature, account change, stale quote and pending duplicates", async ({ page }) => {
+test(`${walletName} fails closed on wrong cluster, declined signature, account change, stale quote and pending duplicates`, async ({ page }) => {
   test.setTimeout(100_000);
   const fixture = await createTerminalFixture();
   await attachTerminal(page, fixture);
   await page.goto("/#trade");
   await expect(page.locator("#marketTitle")).toHaveText("TROLL / SOL");
   fixture.wrongGenesis = true;
-  await page.getByRole("button", { name: "Connect wallet" }).click();
-  await expect(page.getByRole("status")).toContainText("not connected to Solana Devnet");
+  await choose(page, walletName);
+  await expect(page.getByRole("status")).toContainText(`${walletName} · The RPC is not connected to Solana Devnet`);
   fixture.wrongGenesis = false;
-  await connect(page);
+  await connect(page, walletName);
   await page.locator(".ticket").getByText("Margin & session", { exact: true }).click();
 
   const initialization = await review(page, "Initialize margin");
   await page.evaluate(() => { window.terminalTest.reject = true; });
-  await initialization.getByRole("button", { name: "Sign with Phantom" }).click();
+  await initialization.getByRole("button", { name: /^Sign with / }).click();
   await expect(page.getByRole("status")).toContainText("declined");
   expect(fixture.sent).toBe(0);
   expect((await fixture.state()).margin).toBeNull();
 
   await page.evaluate(() => { window.terminalTest.changeOnSign = true; });
-  await (await review(page, "Initialize margin")).getByRole("button", { name: "Sign with Phantom" }).click();
-  await expect(page.getByRole("button", { name: "Disconnect wallet" })).toHaveAttribute("title", fixture.other.publicKey.toBase58());
+  await (await review(page, "Initialize margin")).getByRole("button", { name: /^Sign with / }).click();
+  await expect(headerWallet(page)).toHaveAttribute("title", fixture.other.publicKey.toBase58());
   expect(fixture.sent).toBe(0);
-  await page.evaluate(() => {
+  await page.evaluate(name => {
     window.terminalTest.changeOnSign = false;
-    window.terminalTest.change();
-  });
-  await expect(page.getByRole("button", { name: "Disconnect wallet" })).toHaveAttribute("title", fixture.owner.publicKey.toBase58());
+    window.terminalTest.connected[name].change();
+  }, walletName);
+  await expect(headerWallet(page)).toHaveAttribute("title", fixture.owner.publicKey.toBase58());
   await page.locator(".ticket").getByText("Margin & session", { exact: true }).click();
+
+  await page.evaluate(() => { window.terminalTest.mutate = true; });
+  await (await review(page, "Initialize margin")).getByRole("button", { name: /^Sign with / }).click();
+  await expect(page.getByRole("status")).toContainText("different or invalid transaction");
+  expect(fixture.sent).toBe(0);
+  await page.evaluate(() => { window.terminalTest.mutate = false; });
 
   fixture.maskReceipt = true;
   fixture.ambiguousSend = true;
   const dialog = await review(page, "Initialize margin");
-  const signButton = dialog.getByRole("button", { name: "Sign with Phantom" });
+  const signButton = dialog.getByRole("button", { name: /^Sign with / });
   await signButton.evaluate(el => { el.click(); el.click(); });
   await expect(page.getByRole("status")).toContainText("Submission status is uncertain");
   expect(fixture.sent).toBe(1);
@@ -160,11 +176,13 @@ test("the live route fails closed on wrong cluster, declined signature, account 
   await page.getByLabel("Margin in SOL", { exact: true }).fill("0.5");
   fixture.publishOnSign = true;
   const stale = await review(page, "Review long");
-  await stale.getByRole("button", { name: "Sign with Phantom" }).click();
+  await stale.getByRole("button", { name: /^Sign with / }).click();
   await expect(page.getByRole("status")).toContainText("price sequence does not match");
   expect(fixture.sent).toBe(2);
   expect((await fixture.state()).trades).toHaveLength(0);
 });
+
+}
 
 test("the main terminal and the sample-only preview stay separate at three viewport sizes", async ({ page }) => {
   const fixture = await createTerminalFixture();
@@ -189,3 +207,87 @@ test("the main terminal and the sample-only preview stay separate at three viewp
   expect(fixture.signed).toBe(0);
   expect(errors).toEqual([]);
 });
+
+test("the selector reports missing wallets and ignores an unscoped provider", async ({ page }) => {
+  const fixture = await createTerminalFixture();
+  await attachTerminal(page, fixture, { names: [] });
+  await page.goto("/#trade");
+  await headerWallet(page).click();
+  await expect(picker(page).getByText("Install Phantom or Solflare to continue.")).toBeVisible();
+  for (const name of ["Phantom", "Solflare"]) {
+    await expect(picker(page).getByRole("button", { name, exact: true })).toBeDisabled();
+  }
+  await page.keyboard.press("Escape");
+  await expect(headerWallet(page)).toBeFocused();
+  expect(fixture.signed).toBe(0);
+});
+
+for (const first of ["Phantom", "Solflare"]) {
+  const second = first === "Phantom" ? "Solflare" : "Phantom";
+  test(`switching ${first} → ${second} invalidates review and signature, and reconciles pending by owner`, async ({ page }) => {
+    test.setTimeout(60_000);
+    const fixture = await createTerminalFixture();
+    await attachTerminal(page, fixture);
+    await page.goto("/#trade");
+
+    await page.evaluate(() => { window.terminalTest.rejectConnect = true; });
+    await choose(page, first);
+    await expect(page.getByRole("status")).toContainText(`${first} signature or connection was declined`);
+    await connect(page, first);
+    const marginTools = page.locator(".ticket").getByText("Margin & session", { exact: true });
+    await marginTools.click();
+
+    const initialReview = await review(page, "Initialize margin");
+    await expect(initialReview.getByRole("button", { name: `Sign with ${first}` })).toBeVisible();
+    await page.evaluate(name => window.terminalTest.connected[name].change(), first);
+    await expect(initialReview).toHaveCount(0);
+    await expect(headerWallet(page)).toHaveAttribute("title", fixture.other.publicKey.toBase58());
+    expect(fixture.signed).toBe(0);
+    await page.evaluate(name => window.terminalTest.connected[name].change(), first);
+    await expect(headerWallet(page)).toHaveAttribute("title", fixture.owner.publicKey.toBase58());
+    await marginTools.click();
+
+    const reviewed = await review(page, "Initialize margin");
+    await reviewed.getByRole("button", { name: "Switch wallet" }).click();
+    await expect(picker(page).getByRole("button", { name: first, exact: true })).toBeDisabled();
+    await picker(page).getByRole("button", { name: second, exact: true }).click();
+    await expect(headerWallet(page)).toHaveText(second);
+    await expect(headerWallet(page)).toHaveAttribute("title", fixture.owner.publicKey.toBase58());
+    await expect(reviewed).toHaveCount(0);
+    expect(fixture.signed).toBe(0);
+    if (!(await marginTools.evaluate(summary => summary.parentElement.open))) await marginTools.click();
+
+    await page.evaluate(() => { window.terminalTest.holdSign = true; });
+    const signing = await review(page, "Initialize margin");
+    await signing.getByRole("button", { name: `Sign with ${second}` }).click();
+    await expect.poll(() => page.evaluate(() => typeof window.terminalTest.release)).toBe("function");
+    await choose(page, first);
+    await expect(headerWallet(page)).toHaveText(first);
+    await page.evaluate(() => {
+      window.terminalTest.holdSign = false;
+      window.terminalTest.release();
+    });
+    if (!(await marginTools.evaluate(summary => summary.parentElement.open))) await marginTools.click();
+    await expect(page.getByRole("button", { name: "Initialize margin", exact: true })).toBeEnabled();
+    expect(fixture.sent).toBe(0);
+
+    fixture.maskReceipt = true;
+    fixture.ambiguousSend = true;
+    await (await review(page, "Initialize margin")).getByRole("button", { name: `Sign with ${first}` }).click();
+    await expect(page.getByRole("status")).toContainText("Submission status is uncertain");
+    expect(fixture.sent).toBe(1);
+    await choose(page, second);
+    await expect(headerWallet(page)).toHaveText(second);
+    await expect(page.getByRole("status")).toContainText("Checking the previous transaction");
+    await page.evaluate(name => window.terminalTest.connected[name].change(), second);
+    await expect(headerWallet(page)).toHaveAttribute("title", fixture.other.publicKey.toBase58());
+    await expect(page.getByRole("status")).toHaveCount(0);
+    expect((await fixture.state(fixture.other.publicKey)).margin).toBeNull();
+    await page.evaluate(name => window.terminalTest.connected[name].change(), second);
+    await expect(page.getByRole("status")).toContainText("Checking the previous transaction");
+    fixture.maskReceipt = false;
+    await expect(page.getByRole("status")).toContainText(`Confirmed on Devnet. Signed with ${first}.`);
+    expect(fixture.sent).toBe(1);
+    expect((await fixture.state()).margin.free).toBe(0n);
+  });
+}

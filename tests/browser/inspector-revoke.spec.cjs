@@ -4,11 +4,11 @@ const { createServer } = require("node:http");
 const { test, expect } = require("@playwright/test");
 const { createTerminalFixture, attachTerminal } = require("../support/terminal.cjs");
 
-test("the unchanged localhost inspector broadcasts an owner-signed revoke", async ({ page }) => {
+for (const name of ["Phantom", "Solflare"]) test(`localhost inspector broadcasts an owner-signed revoke with ${name}`, async ({ page }) => {
   const fixture = await createTerminalFixture();
   await fixture.initializeMargin();
   await fixture.authorizeSession();
-  await attachTerminal(page, fixture);
+  await attachTerminal(page, fixture, { local: true });
 
   const rpc = createServer(async (request, response) => {
     response.setHeader("Access-Control-Allow-Origin", "*");
@@ -40,6 +40,8 @@ test("the unchanged localhost inspector broadcasts an owner-signed revoke", asyn
     const query = new URLSearchParams({ market: fixture.market.toBase58(), owner: fixture.owner.publicKey.toBase58() });
     await page.goto(`${url}/inspect?${query}`);
     await expect(page.getByText("Authorized", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Connect wallet" }).click();
+    await page.getByRole("dialog").getByRole("button", { name, exact: true }).click();
     await page.getByRole("button", { name: "Revoke session" }).click();
     await expect(page.getByText("Revoked", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Revoke session" })).toHaveCount(0);
