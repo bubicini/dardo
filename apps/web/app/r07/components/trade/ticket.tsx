@@ -1,0 +1,162 @@
+import type { PreviewQuote, Side } from "../../preview/quote";
+
+export function Ticket({
+  side,
+  margin,
+  available,
+  leverage,
+  limit,
+  quote,
+  onSide,
+  onMargin,
+  onLeverage,
+  onMax,
+  onReview,
+}: {
+  side: Side;
+  margin: string;
+  available: string;
+  leverage: number;
+  limit: number;
+  quote: PreviewQuote;
+  onSide: (side: Side) => void;
+  onMargin: (margin: string) => void;
+  onLeverage: (leverage: number) => void;
+  onMax: () => void;
+  onReview: () => void;
+}) {
+  return (
+    <aside className="panel ticket">
+      <div className="ticket-head">
+        <h2>Trade</h2>
+        <span className="muted tiny">Isolated margin</span>
+      </div>
+      <div className="seg">
+        <button
+          id="long"
+          aria-pressed={side === "long"}
+          onClick={() => onSide("long")}
+        >
+          Long
+        </button>
+        <button
+          className="short"
+          id="short"
+          aria-pressed={side === "short"}
+          onClick={() => onSide("short")}
+        >
+          Short
+        </button>
+      </div>
+      <div className="field">
+        <div className="row between">
+          <label htmlFor="margin" className="muted">
+            Margin
+          </label>
+          <button id="max" onClick={onMax}>
+            Max
+          </button>
+        </div>
+        <div className="row">
+          <input
+            id="margin"
+            inputMode="decimal"
+            value={margin}
+            aria-label="Margin in SOL"
+            onChange={(event) => onMargin(event.target.value)}
+          />
+          <b className="muted">SOL</b>
+        </div>
+        <div className="row between tiny muted">
+          <span>Available</span>
+          <span>{available}</span>
+        </div>
+      </div>
+      <div className="row between lev-head">
+        <label htmlFor="levSlider">Leverage</label>
+        <b className="green" id="leverageText">
+          {leverage}×
+        </b>
+      </div>
+      <input
+        className="slider"
+        id="levSlider"
+        type="range"
+        min={1}
+        max={limit}
+        value={leverage}
+        step={1}
+        aria-label="Leverage"
+        onChange={(event) => onLeverage(event.target.valueAsNumber)}
+      />
+      <div className="row between tiny muted lev-ends">
+        <span>1×</span>
+        <span id="limitText">{limit}× max</span>
+      </div>
+      <div className="quote" id="quote">
+        <div className="row between">
+          <span>Position size</span>
+          <b id="qNotional">{quote.notional}</b>
+        </div>
+        <div className="row between">
+          <span>Est. liquidation price</span>
+          <b id="qKO">{quote.liquidation}</b>
+        </div>
+        <div className="risk-pair">
+          <div>
+            <span className="label">Max loss¹</span>
+            <b className="red" id="qLoss">
+              {quote.loss}
+            </b>
+          </div>
+          <div>
+            <span className="label">Profit cap²</span>
+            <b className="green" id="qProfit">
+              {quote.profit}
+            </b>
+          </div>
+        </div>
+      </div>
+      <button
+        className={`primary${side === "short" ? " is-short" : ""}`}
+        id="submit"
+        disabled={quote.disabled}
+        onClick={onReview}
+      >
+        {quote.action}
+      </button>
+      <details id="quoteDetails">
+        <summary>
+          <span>Fees &amp; details</span>
+          <span id="qFeeTotal" className="muted">
+            {quote.totalFee}
+          </span>
+        </summary>
+        <div className="stack" style={{ paddingTop: 12 }}>
+          <div className="row between">
+            <span>Open / close fee est.</span>
+            <b id="qFee">{quote.fee}</b>
+          </div>
+          <div className="row between">
+            <span>Profit cap price</span>
+            <b id="qCap">{quote.capPrice}</b>
+          </div>
+          <div className="row between">
+            <span>Reserved max profit</span>
+            <b id="qReserve">{quote.profit}</b>
+          </div>
+          <div className="row between">
+            <span>Session</span>
+            <b>Not authorized</b>
+          </div>
+          <p className="detail-note">
+            ¹ Includes opening fee, excludes network fees and rent. ² Gross
+            profit cap before fees; it may not be reachable. Liquidation is
+            estimated and settles at a valid execution mark, not necessarily
+            first touch.
+          </p>
+        </div>
+      </details>
+    </aside>
+  );
+}

@@ -1,0 +1,163 @@
+import { DotMatrix } from "../brand/dot-matrix";
+import type { Navigate } from "../../navigation";
+import type { PreviewVault } from "../../preview/fixtures";
+
+export function Vaults({
+  active,
+  navigate,
+  example,
+}: {
+  active: boolean;
+  navigate: Navigate;
+  example: PreviewVault;
+}) {
+  return (
+    <section
+      id="vaults"
+      className={`view wide editorial-page${active ? " show" : ""}`}
+    >
+      <div className="page-hero">
+        <DotMatrix active={active} />
+        <div className="eyebrow">LIQUIDITY</div>
+        <h1>
+          Liquidity with <span className="green">boundaries.</span>
+        </h1>
+        <p>Separate SOL liquidity for every market.</p>
+      </div>
+      <div className="vault-layout">
+        <section className="vault-ledger">
+          <div className="section-line row between">
+            <div>
+              <span className="index">EXAMPLE VAULT</span>
+              <h2>{example.market}</h2>
+            </div>
+            <span className="lock-label">● LP locked</span>
+          </div>
+          <div className="vault-total">
+            <span className="label">Accounted LP capital</span>
+            <b>
+              {example.capital} <small>SOL</small>
+            </b>
+          </div>
+          <div className="allocation">
+            <i style={{ width: example.allocationWidth }}></i>
+          </div>
+          <div className="allocation-labels">
+            <div>
+              <span className="green">●</span> Reserved{" "}
+              <b>{example.reserved}</b>
+            </div>
+            <div>
+              <span className="muted">●</span> Unreserved{" "}
+              <b>{example.unreserved}</b>
+            </div>
+          </div>
+          <div className="vault-facts">
+            <div>
+              <span>Reserved utilization</span>
+              <b>{example.utilization}</b>
+            </div>
+            <div>
+              <span>LP deposits / withdrawals</span>
+              <b className="amber">Locked</b>
+            </div>
+            <div>
+              <span>Withdrawable LP capital</span>
+              <b>{example.withdrawable}</b>
+            </div>
+          </div>
+          <div className="row">
+            <button disabled>Deposit liquidity</button>
+            <button disabled>Withdraw liquidity</button>
+          </div>
+          <p className="footnote">
+            LP entry and exit are unavailable while positions remain open.
+            Unreserved capital is not withdrawable capital.
+          </p>
+        </section>
+        <section className="vault-explainer">
+          <div className="eyebrow">THE CAPITAL MODEL</div>
+          <h2>
+            One market.
+            <br />
+            One isolated vault.
+          </h2>
+          <div className="vault-visual">
+            <div className="vault-block">
+              <div className="vault-symbol">
+                <VaultIcon />
+              </div>
+              <div>
+                <span className="label">Market A</span>
+                <b>Isolated LP capital</b>
+                <small>Only backs positions in this market</small>
+              </div>
+              <span className="vault-state">
+                <i></i> Separate
+              </span>
+            </div>
+            <div className="vault-block ghost">
+              <div className="vault-symbol">
+                <VaultIcon />
+              </div>
+              <div>
+                <span className="label">Market B</span>
+                <b>Independent SOL vault</b>
+                <small>No shared exposure with Market A</small>
+              </div>
+              <span className="vault-state">
+                <i></i> Separate
+              </span>
+            </div>
+          </div>
+          <p>
+            LPs fund trader profits and receive trader losses. LP capital is at
+            risk.
+          </p>
+          <button
+            data-go="risk"
+            onClick={() => navigate("risk")}
+            className="text-button"
+          >
+            Understand reservations →
+          </button>
+        </section>
+      </div>
+      <div className="feature-band secondary">
+        <div>
+          <span className="index">ACCOUNTING</span>
+          <b>Shares, not promises.</b>
+          <p>LP shares track accounted capital. No guaranteed yield.</p>
+        </div>
+        <div>
+          <span className="index">RESERVES</span>
+          <b>Profit is backed.</b>
+          <p>Maximum obligations are reserved before admission.</p>
+        </div>
+        <div>
+          <span className="index">EXIT</span>
+          <b>Flat-state liquidity.</b>
+          <p>LP share changes require no open exposure.</p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function VaultIcon() {
+  return (
+    <svg
+      width="30"
+      height="30"
+      viewBox="0 0 32 32"
+      fill="none"
+      aria-hidden="true"
+    >
+      <path
+        d="M4 10h24v14H4z M9 10V5h14v5 M13 15h6v5h-6z"
+        stroke="currentColor"
+        strokeWidth="1.4"
+      />
+    </svg>
+  );
+}

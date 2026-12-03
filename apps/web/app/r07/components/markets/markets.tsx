@@ -1,0 +1,111 @@
+import { DotMatrix } from "../brand/dot-matrix";
+import type { Navigate } from "../../navigation";
+import { useState } from "react";
+import {
+  changeClass,
+  matchesMarket,
+  type PreviewMarket,
+} from "../../preview/fixtures";
+import { TokenIcon } from "../brand/token-icon";
+
+export function Markets({
+  active,
+  navigate,
+  markets,
+  onTrade,
+}: {
+  active: boolean;
+  navigate: Navigate;
+  markets: readonly PreviewMarket[];
+  onTrade: (symbol: PreviewMarket["symbol"]) => void;
+}) {
+  const [search, setSearch] = useState("");
+  const visibleMarkets = markets.filter((market) =>
+    matchesMarket(market, search.trim()),
+  );
+  return (
+    <section
+      id="markets"
+      className={`view wide editorial-page${active ? " show" : ""}`}
+    >
+      <div className="page-hero">
+        <DotMatrix active={active} />
+        <div className="eyebrow">DISCOVER</div>
+        <h1>
+          Find your <span className="green">next move.</span>
+        </h1>
+        <p>Find a market and compare its available leverage.</p>
+      </div>
+      <div className="section-line row between">
+        <div>
+          <h2>Markets</h2>
+        </div>
+        <div className="search market-search">
+          <span className="muted">⌕</span>
+          <input
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            id="marketPageSearch"
+            aria-label="Search market list"
+            placeholder="Search markets"
+          />
+        </div>
+      </div>
+      <div className="panel scroll market-table">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Market</th>
+              <th>Mark · SOL</th>
+              <th>24h change</th>
+              <th>Max leverage</th>
+              <th>Market type</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="marketTable">
+            {visibleMarkets.map((market) => (
+              <tr key={market.symbol}>
+                <td>
+                  <div className="row">
+                    <TokenIcon market={market} />
+                    <b>{market.symbol} / SOL</b>
+                  </div>
+                </td>
+                <td className="mono">{market.price}</td>
+                <td className={changeClass(market)}>{market.change}</td>
+                <td>{market.max}×</td>
+                <td>Isolated SOL</td>
+                <td>
+                  <button
+                    className="trade-link"
+                    onClick={() => onTrade(market.symbol)}
+                  >
+                    Trade →
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p id="noMarket" className="muted" hidden={visibleMarkets.length > 0}>
+          No markets match your search.
+        </p>
+      </div>
+      <div className="page-note">
+        <div>
+          <span className="index">MARKET ADMISSION</span>
+          <h3>Liquidity comes first.</h3>
+          <p>Depth, age and volatility determine market eligibility.</p>
+        </div>
+        <button
+          data-go="risk"
+          onClick={() => navigate("risk")}
+          className="text-button"
+        >
+          See admission rules →
+        </button>
+      </div>
+    </section>
+  );
+}

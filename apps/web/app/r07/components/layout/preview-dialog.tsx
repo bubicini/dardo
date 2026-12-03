@@ -1,0 +1,52 @@
+import { useEffect, useRef } from "react";
+
+export type DialogContent = {
+  title: string;
+  description: string;
+  rows?: readonly (readonly [string, string])[];
+};
+
+export function PreviewDialog({
+  content,
+  onClose,
+}: {
+  content: DialogContent | null;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const open = content !== null;
+  useEffect(() => {
+    const dialog = ref.current;
+    if (open && dialog && !dialog.open) dialog.showModal();
+  }, [open]);
+
+  return (
+    <dialog
+      id="dialog"
+      ref={ref}
+      aria-labelledby="dialogTitle"
+      aria-describedby="dialogText"
+      onClose={onClose}
+    >
+      <h2 id="dialogTitle">{content?.title}</h2>
+      <p className="muted" id="dialogText">
+        {content?.description}
+      </p>
+      <div
+        id="dialogSummary"
+        className="dialog-summary"
+        hidden={!content?.rows}
+      >
+        {content?.rows?.map(([label, value]) => (
+          <div className="row between" key={label}>
+            <span>{label}</span>
+            <b>{value}</b>
+          </div>
+        ))}
+      </div>
+      <form method="dialog">
+        <button className="primary">Got it</button>
+      </form>
+    </dialog>
+  );
+}
