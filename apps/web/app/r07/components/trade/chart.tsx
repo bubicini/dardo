@@ -15,12 +15,14 @@ export function Chart({
   depthRows,
   active,
   onRisk,
+  liveDepth,
 }: {
   market: PreviewMarket;
   candles: readonly Candle[];
   depthRows: readonly DepthRow[];
   active: boolean;
   onRisk: () => void;
+  liveDepth?: string;
 }) {
   const [depth, setDepth] = useState(false);
   const { canvas, ohlc, range, reset } = useChart(
@@ -37,6 +39,7 @@ export function Chart({
               key={value}
               data-range={value}
               className={range === value ? "active" : undefined}
+              disabled={!candles.length}
               onClick={() => reset(value)}
             >
               {label}
@@ -53,6 +56,7 @@ export function Chart({
           </button>
           <button
             id="resetChart"
+            disabled={!candles.length}
             title="Reset chart scale"
             onClick={() => reset()}
           >
@@ -66,15 +70,15 @@ export function Chart({
       <div className={`chart-wrap${depth ? " with-depth" : ""}`} id="chartWrap">
         <div className="chartarea">
           <div className="chart-meta">
-            <b id="chartSymbol">{market.symbol} / SOL</b>
-            <span id="chartOHLC">{ohlc}</span>
+            <b id="chartSymbol">{market.symbol ? `${market.symbol} / SOL` : "Market unavailable"}</b>
+            <span id="chartOHLC">{candles.length ? ohlc : "Historical candles unavailable"}</span>
           </div>
-          <canvas
+          {candles.length > 0 && <canvas
             id="chart"
             ref={canvas}
             tabIndex={0}
             aria-label="Sample candlestick chart in SOL"
-          />
+          />}
         </div>
         <aside className="depth">
           <div className="row between">
@@ -87,7 +91,9 @@ export function Chart({
               ×
             </button>
           </div>
-          <p className="tiny muted">Estimated AMM price impact</p>
+          {liveDepth !== undefined ? (
+            <p className="tiny muted">PumpSwap 1% move estimate · {liveDepth}</p>
+          ) : <><p className="tiny muted">Estimated AMM price impact</p>
           <div className="row between tiny muted">
             <span>Impact</span>
             <span>Est. SOL</span>
@@ -104,6 +110,7 @@ export function Chart({
               </div>
             ))}
           </div>
+          </>}
           <div className="footnote">
             Source depth and vault capacity are separate. No order-book
             matching.

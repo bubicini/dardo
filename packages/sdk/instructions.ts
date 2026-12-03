@@ -44,6 +44,10 @@ export function sessionAddress(userMargin: PublicKey) {
   return derive("session", userMargin.toBytes());
 }
 
+export function lpAddress(market: PublicKey, owner: PublicKey) {
+  return derive("lp-position", market.toBytes(), owner.toBytes());
+}
+
 export function traderAccounts(market: PublicKey, owner: PublicKey, nonce: bigint) {
   const userMargin = marginAddress(market, owner);
   return {
@@ -105,6 +109,26 @@ export function dardoInstructions(provider: Pick<AnchorProvider, "connection">) 
 
   return {
     program,
+    initializeMargin(market: PublicKey, owner: PublicKey) {
+      return program.methods.initializeUserMargin()
+        .accountsStrict({ book: marketAccounts(market).book, userMargin: marginAddress(market, owner), owner, systemProgram })
+        .instruction();
+    },
+    changeMargin(market: PublicKey, owner: PublicKey, action: "deposit" | "withdraw", amount: bigint) {
+      const { book, marginVault } = marketAccounts(market);
+      const method = action === "deposit" ? program.methods.depositMargin : program.methods.withdrawMargin;
+      return method(u64(amount)).accountsStrict({ book, marginVault, userMargin: marginAddress(market, owner), owner, systemProgram }).instruction();
+    },
+    initializeLp(market: PublicKey, owner: PublicKey) {
+      return program.methods.initializeLpPosition()
+        .accountsStrict({ book: marketAccounts(market).book, lpPosition: lpAddress(market, owner), owner, systemProgram })
+        .instruction();
+    },
+    changeLp(market: PublicKey, owner: PublicKey, action: "deposit" | "withdraw", amount: bigint, minimum: bigint) {
+      const { book, lpVault } = marketAccounts(market);
+      const method = action === "deposit" ? program.methods.depositLp : program.methods.withdrawLp;
+      return method(u64(amount), u64(minimum)).accountsStrict({ book, lpVault, lpPosition: lpAddress(market, owner), owner, systemProgram }).instruction();
+    },
     initializeLiveMarket(market: PublicKey, admin: PublicKey, riskAuthority: PublicKey, settings: {
       maxLeverage: number; pool: PublicKey; sourceProgram: PublicKey; publisher: PublicKey;
       createdAt: bigint; network: SourceNetwork;
@@ -191,4 +215,8 @@ export function decodeDardoError(logs: string[]) {
     number: error.error.errorCode.number,
     message: error.error.errorMessage,
   } : null;
+}
+
+export function encodeSignature(signature: Uint8Array) {
+  return anchor.utils.bytes.bs58.encode(signature);
 }

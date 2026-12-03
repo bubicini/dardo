@@ -4,6 +4,7 @@ export type DialogContent = {
   title: string;
   description: string;
   rows?: readonly (readonly [string, string])[];
+  onConfirm?: () => void;
 };
 
 export function PreviewDialog({
@@ -18,6 +19,7 @@ export function PreviewDialog({
   useEffect(() => {
     const dialog = ref.current;
     if (open && dialog && !dialog.open) dialog.showModal();
+    if (!open && dialog?.open) dialog.close();
   }, [open]);
 
   return (
@@ -44,9 +46,16 @@ export function PreviewDialog({
           </div>
         ))}
       </div>
-      <form method="dialog">
-        <button className="primary">Got it</button>
-      </form>
+      {content?.onConfirm ? (
+        <form method="dialog" className="row">
+          <button autoFocus>Cancel</button>
+          <button type="button" className="primary" onClick={content.onConfirm}>Sign with Phantom</button>
+        </form>
+      ) : (
+        <form method="dialog">
+          <button className="primary">Got it</button>
+        </form>
+      )}
     </dialog>
   );
 }

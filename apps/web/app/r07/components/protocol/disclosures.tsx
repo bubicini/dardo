@@ -1,4 +1,13 @@
-export function Disclosures() {
+import type { ReactNode } from "react";
+
+export function Disclosures({ diagnostics }: { diagnostics?: ReactNode }) {
+  const leverage = [
+    "Use any leverage permitted by the market and your position size. The current single-source live implementation allows at most 10×.",
+    diagnostics === undefined
+      ? "The risk design supports tiers up to 100× only with eligible independent sources; those higher live tiers are not currently enabled."
+      : "",
+    "Market depth alone is not sufficient. You can lose all your margin plus opening fees, network costs and rent. Settlement uses the valid execution mark, not a guaranteed trigger price.",
+  ].filter(Boolean).join(" ");
   return (
     <>
       <section id="disclosures" className="disclosures">
@@ -14,15 +23,7 @@ export function Disclosures() {
         <div>
           <details open={true}>
             <summary>Leverage and liquidation</summary>
-            <p>
-              Use any leverage permitted by the market and your position size.
-              The current single-source live implementation allows at most 10×.
-              The risk design supports tiers up to 100× only with eligible
-              independent sources; those higher live tiers are not currently
-              enabled. Market depth alone is not sufficient. You can lose all
-              your margin plus opening fees, network costs and rent. Settlement
-              uses the valid execution mark, not a guaranteed trigger price.
-            </p>
+            <p>{leverage}</p>
           </details>
           <details>
             <summary>Liquidity, oracle and smart contract risk</summary>
@@ -49,12 +50,12 @@ export function Disclosures() {
       <div className="technical-details">
         <details>
           <summary>Market health &amp; source diagnostics</summary>
-          <p>
+          {diagnostics ?? <p>
             This demo has no connected feed. The deployed application will read
             the effective oracle state, price age, source pool, 30s and 300s
             TWAP values and coverage, divergence, depth, volatility, open
             interest, skew, reserves and admission limits from verified sources.
-          </p>
+          </p>}
         </details>
         <details>
           <summary>Technical details &amp; limitations</summary>

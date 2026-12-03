@@ -12,6 +12,7 @@ export function Trade({
   ticket,
   openInterest,
   health,
+  positions,
 }: {
   active: boolean;
   picker: ComponentProps<typeof MarketPicker>;
@@ -19,6 +20,7 @@ export function Trade({
   ticket: ComponentProps<typeof Ticket>;
   openInterest: string;
   health: string;
+  positions?: ComponentProps<typeof Positions>;
 }) {
   const { market } = picker;
   return (
@@ -47,7 +49,7 @@ export function Trade({
                 </div>
                 <div className="stat">
                   <div className="label">Max leverage</div>
-                  <b id="maxLev">{`${market.max}×`}</b>
+                  <b id="maxLev">{market.max ? `${market.max}×` : "—"}</b>
                 </div>
               </div>
               <span className="market-health">
@@ -56,7 +58,7 @@ export function Trade({
             </div>
             <Chart {...chart} />
           </section>
-          <Positions />
+          <Positions {...positions} />
         </div>
         <Ticket {...ticket} />
       </div>

@@ -1,4 +1,7 @@
-export function Admission() {
+export function Admission({ live = false }: { live?: boolean }) {
+  const sourceCap = live ? "Current Devnet source cap: 10×." :
+    "Current source cap: 10×. The 25×, 50× and 100× tiers require independent sources and future validation; not available for live trades today.";
+  const depth = "Depth is the estimated cost of a 1% price move on the weaker side, not TVL. Tier thresholds are experimental and admission can be more restrictive.";
   return (
     <div id="adaptive" className="protocol-section">
       <div className="section-index">ADAPTIVE ADMISSION</div>
@@ -35,11 +38,7 @@ export function Admission() {
             </div>
           </div>
           <p className="footnote">
-            Current source cap: 10×. The 25×, 50× and 100× tiers require
-            independent sources and future validation; not available for live
-            trades today. Depth is the estimated cost of a 1% price move on the
-            weaker side, not TVL. Tier thresholds are experimental and admission
-            can be more restrictive.
+            {`${sourceCap} ${depth}`}
           </p>
         </div>
       </div>

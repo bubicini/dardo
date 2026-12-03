@@ -1,0 +1,148 @@
+import {
+  type Connection, PublicKey, Transaction, VersionedTransaction,
+  type TransactionInstruction,
+} from "@solana/web3.js";
+import { decodeDardoError, dardoInstructions } from "@adaptive-perps/sdk/instructions";
+import { U64_MAX, type Side } from "@adaptive-perps/sdk/quote";
+import { MARKET, verifyDevnet } from "./devnet.ts";
+import { openQuote, poolLocked, positionQuote, price, sol } from "./admission.ts";
+import type { TerminalState } from "./state.ts";
+
+export type Action =
+  | { kind: "initializeMargin" | "revoke" }
+  | { kind: "depositMargin" | "withdrawMargin" | "depositLp" | "withdrawLp"; amount: bigint }
+  | { kind: "open"; side: Side; margin: bigint; leverage: number }
+  | { kind: "close"; nonce: bigint };
+
+export type Plan = {
+  action: Action;
+  slot: bigint;
+  owner: string;
+  title: string;
+  rows: [string, string][];
+  instructions: TransactionInstruction[];
+  debit: bigint;
+  rentSize: number;
+};
+
+export async function planAction(connection: Connection, state: TerminalState, action: Action, deadline = state.slot + 32n): Promise<Plan> {
+  if (!state.owner) throw new Error("Connect your Phantom wallet.");
+  if (deadline < state.slot) throw new Error("The quote expired. Review it again.");
+  const owner = new PublicKey(state.owner);
+  const sdk = dardoInstructions({ connection });
+  const plan: Plan = { action, slot: deadline, owner: state.owner, title: "", rows: [], instructions: [], debit: 0n, rentSize: 0 };
+  const { kind } = action;
+
+  if (kind === "initializeMargin") {
+    if (state.margin) throw new Error("Margin already exists.");
+    plan.title = "Initialize margin";
+    plan.rentSize = 96;
+    plan.instructions.push(await sdk.initializeMargin(MARKET, owner));
+  } else if (kind === "open" || kind === "close") {
+    const { sequence, mark } = state.oracle;
+    if (state.oraclePublisher === state.owner) throw new Error("The oracle publisher cannot trade this market.");
+    plan.rows.push(["Oracle sequence", sequence.toString()], ["Expires at slot", String(deadline)]);
+    if (kind === "open") {
+      const values = openQuote(state, action.side, action.margin, action.leverage);
+      plan.title = `Open ${action.side.toUpperCase()} · ${action.leverage}×`;
+      plan.rows.push(["Margin", sol(action.margin)], ["Position size", sol(values.notional)],
+        [action.side === "long" ? "Maximum entry · SOL" : "Minimum entry · SOL", price(mark)],
+        ["Maximum open fee", sol(values.openFee)], ["Estimated close fee", sol(values.closeFee)],
+        ["Reserved profit cap", sol(values.reserve)]);
+      plan.rentSize = 137;
+      plan.instructions.push(await sdk.open(MARKET, owner, action.side, action.margin, action.leverage, {
+        nonce: state.margin!.nonce, sequence, expiresAtSlot: deadline, limitPrice: mark, maxOpenFee: values.openFee,
+      }, "live"));
+    } else {
+      const position = state.trades.find(item => item.nonce === action.nonce);
+      if (!position) throw new Error("This position is no longer open.");
+      const values = positionQuote(state, position);
+      plan.title = `Close ${position.side.toUpperCase()} · #${position.nonce}`;
+      plan.rows.push(["Execution mark · SOL", price(mark)], ["Close fee", sol(values.closeFee)], ["Minimum payout", sol(values.payout)]);
+      plan.instructions.push(await sdk.close(MARKET, owner, position.nonce, {
+        sequence, expiresAtSlot: deadline, minPayout: values.payout,
+      }, "live"));
+    }
+  } else if (kind === "revoke") {
+    if (!state.session?.active) throw new Error("There is no active session to revoke.");
+    plan.title = "Revoke session";
+    plan.rows.push(["Delegate", state.session.delegate], ["Generation", String(state.session.generation)]);
+    plan.instructions.push(await sdk.revokeSession(MARKET, owner, state.session.generation));
+  } else if ("amount" in action) {
+    const amount = action.amount;
+    if (amount <= 0n || amount > U64_MAX) throw new Error("Enter a valid amount.");
+    if (kind === "depositMargin" || kind === "withdrawMargin") {
+      if (!state.margin) throw new Error("Initialize margin first.");
+      if (kind === "withdrawMargin" && amount > state.margin.free) throw new Error("Insufficient free margin.");
+      plan.title = kind === "depositMargin" ? "Deposit margin" : "Withdraw margin";
+      plan.debit = kind === "depositMargin" ? amount : 0n;
+      plan.rows.push(["Amount", sol(amount)]);
+      plan.instructions.push(await sdk.changeMargin(MARKET, owner, kind === "depositMargin" ? "deposit" : "withdraw", amount));
+    } else {
+      if (poolLocked(state)) throw new Error("LP deposits and withdrawals are locked while positions are open.");
+      let minimum: bigint;
+      if (kind === "depositLp") {
+        if ((!state.capital) !== (!state.shares)) throw new Error("The pool share price is unavailable.");
+        minimum = state.shares ? amount * state.shares / state.capital : amount;
+        if (state.capital + amount > U64_MAX || state.shares + minimum > U64_MAX) throw new Error("LP capacity exceeded.");
+        if (state.lpShares === null) {
+          plan.rentSize = 80;
+          plan.instructions.push(await sdk.initializeLp(MARKET, owner));
+        }
+        plan.title = "Deposit liquidity";
+        plan.debit = amount;
+        plan.rows.push(["Amount", sol(amount)], ["Minimum shares", String(minimum)]);
+      } else {
+        if (state.lpShares === null || amount > state.lpShares || amount > state.shares) throw new Error("Insufficient LP shares.");
+        minimum = amount * state.capital / state.shares;
+        plan.title = "Withdraw liquidity";
+        plan.rows.push(["Shares", String(amount)], ["Minimum assets", sol(minimum)]);
+      }
+      if (!minimum) throw new Error("The operation rounds down to zero.");
+      plan.instructions.push(await sdk.changeLp(MARKET, owner, kind === "depositLp" ? "deposit" : "withdraw", amount, minimum));
+    }
+  }
+  return plan;
+}
+
+export async function prepareTransaction(connection: Connection, plan: Plan, state: TerminalState) {
+  await verifyDevnet(connection);
+  const fresh = await planAction(connection, state, plan.action, plan.slot);
+  function contents(plan: Plan) {
+    return JSON.stringify([plan.title, plan.rows, plan.instructions.map(ix => ({
+      data: ix.data.toString("hex"), keys: ix.keys, programId: ix.programId,
+    }))]);
+  }
+  if (fresh.owner !== plan.owner || contents(fresh) !== contents(plan)) {
+    throw new Error("Account or quote changed. Review the transaction again.");
+  }
+  const block = await connection.getLatestBlockhash({ commitment: "confirmed", minContextSlot: state.context });
+  const transaction = new Transaction({ ...block, feePayer: new PublicKey(plan.owner) }).add(...fresh.instructions);
+  const [fee, rent] = await Promise.all([
+    connection.getFeeForMessage(transaction.compileMessage(), "confirmed"),
+    fresh.rentSize ? connection.getMinimumBalanceForRentExemption(fresh.rentSize, "confirmed") : 0,
+  ]);
+  if (fee.value === null || !Number.isSafeInteger(fee.value) || fee.value <= 0 ||
+      !Number.isSafeInteger(rent) || (fresh.rentSize > 0 && rent <= 0)) {
+    throw new Error("The network fee or rent could not be verified.");
+  }
+  if ((state.walletSol ?? 0n) < fresh.debit + BigInt(fee.value) + BigInt(rent)) {
+    throw new Error("Insufficient wallet SOL for the amount, fee or rent.");
+  }
+  return { transaction, lastValidBlockHeight: block.lastValidBlockHeight, fee: BigInt(fee.value), rent: BigInt(rent) };
+}
+
+export async function simulate(connection: Connection, transaction: Transaction) {
+  const signatures = transaction.signature
+    ? transaction.signatures.map(({ signature }) => {
+        if (!signature) throw new Error("A transaction signature is missing.");
+        return signature;
+      })
+    : undefined;
+  const wire = new VersionedTransaction(transaction.compileMessage(), signatures);
+  const { value } = await connection.simulateTransaction(wire, {
+    commitment: "confirmed", sigVerify: signatures !== undefined, replaceRecentBlockhash: false,
+  });
+  if (value.err === "BlockhashNotFound") throw new Error("The Devnet blockhash expired or is unavailable. Review again.");
+  if (value.err) throw new Error(decodeDardoError(value.logs ?? [])?.message ?? "Devnet simulation rejected the transaction.");
+}

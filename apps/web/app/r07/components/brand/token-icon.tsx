@@ -11,12 +11,12 @@ export function TokenIcon({
     <span id={id} className={`token ${market.color}`}>
       {/* Exact embedded sample illustration from the approved R07 prototype. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src={`/r07/${market.symbol.toLowerCase()}.svg`}
+      {market.icon ? <img
+        src={`/r07/${market.icon}.svg`}
         alt=""
         width={34}
         height={34}
-      />
+      /> : <span aria-hidden="true">{market.symbol[0]}</span>}
     </span>
   );
 }

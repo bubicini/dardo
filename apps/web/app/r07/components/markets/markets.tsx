@@ -74,7 +74,7 @@ export function Markets({
                 </td>
                 <td className="mono">{market.price}</td>
                 <td className={changeClass(market)}>{market.change}</td>
-                <td>{market.max}×</td>
+                <td>{market.max ? `${market.max}×` : "—"}</td>
                 <td>Isolated SOL</td>
                 <td>
                   <button

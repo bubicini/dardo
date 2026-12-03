@@ -6,12 +6,15 @@ import { Admission } from "./admission";
 import { Execution } from "./execution";
 import { Disclosures } from "./disclosures";
 import { jump } from "../../navigation";
+import type { ReactNode } from "react";
 export function Protocol({
   active,
   navigate,
+  diagnostics,
 }: {
   active: boolean;
   navigate: Navigate;
+  diagnostics?: ReactNode;
 }) {
   return (
     <section
@@ -44,9 +47,9 @@ export function Protocol({
       </div>
       <BoundedPayoff />
       <Reservations navigate={navigate} />
-      <Admission />
-      <Execution />
-      <Disclosures />
+      <Admission live={diagnostics !== undefined} />
+      <Execution live={diagnostics !== undefined} />
+      <Disclosures diagnostics={diagnostics} />
       <div className="closing-cta">
         <DotMatrix active={active} variant="cta" />
         <h2>Trade the long tail.</h2>

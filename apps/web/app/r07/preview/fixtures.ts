@@ -1,12 +1,13 @@
 // R07 sample markets and balances. Used only by the offline design preview.
 export type PreviewMarket = {
-  symbol: "BONK" | "WIF" | "POPCAT" | "MEW";
+  symbol: string;
   name: string;
   price: string;
   change: string;
   max: number;
   color: string;
   watch: boolean;
+  icon?: string;
 };
 
 export const previewMarkets: readonly PreviewMarket[] = [
@@ -18,6 +19,7 @@ export const previewMarkets: readonly PreviewMarket[] = [
     max: 10,
     color: "orange",
     watch: true,
+    icon: "bonk",
   },
   {
     symbol: "WIF",
@@ -27,6 +29,7 @@ export const previewMarkets: readonly PreviewMarket[] = [
     max: 5,
     color: "",
     watch: false,
+    icon: "wif",
   },
   {
     symbol: "POPCAT",
@@ -36,6 +39,7 @@ export const previewMarkets: readonly PreviewMarket[] = [
     max: 10,
     color: "blue",
     watch: true,
+    icon: "popcat",
   },
   {
     symbol: "MEW",
@@ -45,6 +49,7 @@ export const previewMarkets: readonly PreviewMarket[] = [
     max: 5,
     color: "",
     watch: false,
+    icon: "mew",
   },
 ];
 
@@ -72,6 +77,7 @@ export function matchesMarket(market: PreviewMarket, query: string) {
 }
 
 export function changeClass(market: PreviewMarket) {
+  if (market.change === "—") return "muted";
   return market.change.startsWith("+") ? "green" : "red";
 }
 

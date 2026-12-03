@@ -1,0 +1,135 @@
+import { type AccountInfo, type Connection, PublicKey, SYSVAR_CLOCK_PUBKEY, SystemProgram } from "@solana/web3.js";
+import {
+  DARDO_PROGRAM_ID, dardoInstructions, lpAddress, marginAddress, marketAccounts, sessionAddress,
+  traderAccounts, type DardoAccounts,
+} from "@adaptive-perps/sdk/instructions";
+import type { Side, Terms } from "@adaptive-perps/sdk/quote";
+import { MARKET, MINT, SOURCE_POOL, SOURCE_PROGRAM, verifyDevnet } from "./devnet.ts";
+import { assessOracle, integer } from "./oracle.ts";
+
+const [configKey, configBump] = PublicKey.findProgramAddressSync([Buffer.from("config")], DARDO_PROGRAM_ID);
+const [marketKey, marketBump] = PublicKey.findProgramAddressSync([
+  Buffer.from("market"), MINT.toBytes(), new PublicKey("So11111111111111111111111111111111111111112").toBytes(),
+  Uint8Array.of(1, 0),
+], DARDO_PROGRAM_ID);
+const [sourceKey] = PublicKey.findProgramAddressSync([Buffer.from("source-config"), MARKET.toBytes()], DARDO_PROGRAM_ID);
+const sysvarOwner = new PublicKey("Sysvar1111111111111111111111111111111111111");
+const accounts = marketAccounts(MARKET, "live");
+
+function exactLamports(value: number) {
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error("RPC balance exceeds supported precision.");
+  return BigInt(value);
+}
+
+function terms(input: DardoAccounts["marketBook"]["terms"]): Terms {
+  return {
+    cap: BigInt(input.cap), openBps: BigInt(input.openBps), closeBps: BigInt(input.closeBps),
+    koBps: BigInt(input.koBps), rewardCap: integer(input.rewardCap),
+  };
+}
+
+function requireIdentity(condition: unknown): asserts condition {
+  if (!condition) throw new Error("The Devnet market or account identity could not be verified.");
+}
+
+export async function readTerminal(connection: Connection, owner: PublicKey | null, minContextSlot?: number) {
+  await verifyDevnet(connection);
+  const coder = dardoInstructions({ connection }).program.coder.accounts;
+  function decode<K extends keyof DardoAccounts>(kind: K, info: AccountInfo<Buffer> | null | undefined) {
+    requireIdentity(info && !info.executable && info.owner.equals(DARDO_PROGRAM_ID));
+    return coder.decode<DardoAccounts[K]>(kind, info.data);
+  }
+
+  const userKey = owner && marginAddress(MARKET, owner);
+  const traderKeys = owner && userKey ? [owner, userKey, lpAddress(MARKET, owner), sessionAddress(userKey)] : [];
+  const before = userKey ? await connection.getAccountInfoAndContext(userKey, { commitment: "confirmed", minContextSlot }) : null;
+  const listed = userKey ? await connection.getProgramAccounts(DARDO_PROGRAM_ID, {
+    commitment: "confirmed", withContext: true, minContextSlot: before?.context.slot,
+    filters: [
+      { memcmp: coder.memcmp("tradePosition") },
+      { memcmp: { offset: 8, bytes: MARKET.toBase58() } },
+      { memcmp: { offset: 40, bytes: userKey.toBase58() } },
+    ],
+  }) : null;
+  const { context, value } = await connection.getMultipleAccountsInfoAndContext([
+    MARKET, configKey, accounts.book, sourceKey, accounts.feed, accounts.lpVault, accounts.marginVault,
+    accounts.feeVault, SYSVAR_CLOCK_PUBKEY, ...traderKeys,
+  ], { commitment: "confirmed", minContextSlot: listed?.context.slot ?? minContextSlot });
+  const [marketInfo, configInfo, bookInfo, sourceInfo, feedInfo, lpVault, marginVault, feeVault, clock, walletInfo, marginInfo, lpInfo, sessionInfo] = value;
+  const market = decode("market", marketInfo);
+  const config = decode("globalConfig", configInfo);
+  const book = decode("marketBook", bookInfo);
+  const source = decode("sourceConfig", sourceInfo);
+  const feed = decode("priceFeed", feedInfo);
+  requireIdentity(marketKey.equals(MARKET) && market.bump === marketBump && config.bump === configBump &&
+    market.version === 1 && market.config.equals(configKey) && market.baseMint.equals(MINT) &&
+    book.market.equals(MARKET) && book.config.equals(configKey) &&
+    source.market.equals(MARKET) && source.pool.equals(SOURCE_POOL) &&
+    source.sourceProgram.equals(SOURCE_PROGRAM) && !source.publisher.equals(PublicKey.default) &&
+    "mainnet" in source.network && source.version === 1 && feed.market.equals(MARKET) &&
+    feed.source.equals(sourceKey) && feed.publisher.equals(source.publisher) &&
+    integer(feed.sourceCreatedAt) === integer(source.createdAt));
+  requireIdentity(clock && clock.owner.equals(sysvarOwner) && clock.data.length === 40);
+  const slot = clock.data.readBigUInt64LE(0);
+  const now = clock.data.readBigInt64LE(32);
+  requireIdentity(slot <= BigInt(context.slot) && BigInt(context.slot) - slot <= 32n);
+  const oracle = assessOracle(feed, now);
+
+  const capital = integer(book.lpCapital);
+  const reserved = integer(book.reserved);
+  const totalFree = integer(book.totalFree);
+  const totalLocked = integer(book.totalLocked);
+  const rent = exactLamports(await connection.getMinimumBalanceForRentExemption(40, "confirmed"));
+  requireIdentity(rent > 0n);
+  for (const [info, liability] of [[lpVault, capital], [marginVault, totalFree + totalLocked],
+    [feeVault, integer(book.protocolFees)]] as const) {
+    requireIdentity(decode("nativeVault", info).market.equals(MARKET));
+    requireIdentity(info && exactLamports(info.lamports) >= rent + liability);
+  }
+  requireIdentity(reserved <= capital);
+  const base = {
+    slot, clockTime: now, context: context.slot, oracle, oraclePublisher: source.publisher.toBase58(),
+    owner: owner?.toBase58() ?? null, capital, reserved,
+    shares: integer(book.totalShares), longOi: integer(book.longOi), shortOi: integer(book.shortOi),
+    active: book.active, cap: Math.min(config.maxLeverage, book.maxLeverage, 10),
+    terms: terms(book.terms),
+  };
+
+  const margin = marginInfo ? decode("userMargin", marginInfo) : null;
+  const lp = lpInfo ? decode("lpPosition", lpInfo) : null;
+  const session = sessionInfo ? decode("sessionGrant", sessionInfo) : null;
+  const earlierMargin = before?.value ? decode("userMargin", before.value) : null;
+  // An open increments the nonce and a close decreases locked margin. Those
+  // fields bracket the position scan so a changing set cannot appear coherent.
+  if (Boolean(earlierMargin) !== Boolean(margin) ||
+      (earlierMargin && margin && (!earlierMargin.nextNonce.eq(margin.nextNonce) || !earlierMargin.locked.eq(margin.locked)))) {
+    throw new Error("The position set changed during reconciliation. Refresh before retrying.");
+  }
+  for (const account of [margin, lp]) {
+    if (account) requireIdentity(owner && account.owner.equals(owner) && account.market.equals(MARKET));
+  }
+  if (session) requireIdentity(userKey && session.userMargin.equals(userKey));
+  if (walletInfo) requireIdentity(walletInfo.owner.equals(SystemProgram.programId) && !walletInfo.executable && !walletInfo.data.length);
+
+  const trades = (listed?.value ?? []).map(({ pubkey: address, account }) => {
+    const position = decode("tradePosition", account);
+    const nonce = integer(position.nonce);
+    requireIdentity(owner && userKey && margin && nonce < integer(margin.nextNonce) &&
+      position.market.equals(MARKET) && position.userMargin.equals(userKey) &&
+      address.equals(traderAccounts(MARKET, owner, nonce).position));
+    const side: Side = "long" in position.side ? "long" : "short";
+    return { nonce, side, margin: integer(position.margin), entry: integer(position.entry),
+      notional: integer(position.notional), leverage: position.leverage, terms: terms(position.terms) };
+  });
+  const locked = margin ? integer(margin.locked) : 0n;
+  requireIdentity(trades.reduce((sum, position) => sum + position.margin, 0n) === locked);
+  return { ...base, trades,
+    walletSol: owner ? exactLamports(walletInfo?.lamports ?? 0) : null,
+    margin: margin && { free: integer(margin.free), locked, nonce: integer(margin.nextNonce) },
+    lpShares: lp && integer(lp.shares),
+    session: session && { generation: integer(session.generation), delegate: session.delegate.toBase58(),
+      active: session.active, expires: integer(session.limits.expiresAtSlot) },
+  };
+}
+
+export type TerminalState = Awaited<ReturnType<typeof readTerminal>>;

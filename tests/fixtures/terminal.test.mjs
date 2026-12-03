@@ -1,0 +1,49 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { amount, availableLeverage, marginRange, openQuote } from "../../apps/web/app/r07/live/admission.ts";
+import { statusOf } from "../../apps/web/app/r07/live/wallet.ts";
+
+const sol = 1_000_000_000n;
+const state = {
+  owner: "owner",
+  margin: { free: 40n * sol },
+  oracle: { status: "Active", age: 21600n, depth: 50n * sol, volatility: 300n, mark: 10n ** 12n },
+  active: true, cap: 10, capital: 80n * sol, reserved: 0n, longOi: 0n, shortOi: 0n,
+  terms: { cap: 4n, openBps: 6n, closeBps: 6n, koBps: 8500n, rewardCap: 0n },
+};
+
+test("the live maximum is an exact admissible size at each configured tier", () => {
+  assert.equal(amount("0.000000001", "sol"), 1n);
+  assert.equal(amount("0.0000000001", "sol"), 0n);
+  for (const side of ["long", "short"]) {
+    const atTen = marginRange(state, side, 10);
+    assert.equal(atTen.upper, 1_250_000_000n);
+    assert.equal(openQuote(state, side, atTen.upper, 10).openFee, 7_500_000n);
+    assert.throws(() => openQuote(state, side, atTen.upper + 1n, 10), /Market risk limit/);
+    const atOne = marginRange(state, side, 1);
+    assert.equal(atOne.upper, 8n * sol);
+    assert.equal(openQuote(state, side, atOne.upper, 1).reserve, 32n * sol);
+    assert.throws(() => openQuote(state, side, atOne.upper + 1n, 1), /Market risk limit/);
+    assert.equal(availableLeverage({ ...state, oracle: { ...state.oracle, depth: 50n * sol - 1n } }, side, 10_000n), 5);
+  }
+  assert.equal(marginRange({ ...state, oracle: { ...state.oracle, status: "Stale" } }, "long", 1), null);
+  const skewed = { ...state, longOi: 26n * sol };
+  assert.equal(marginRange(skewed, "short", 1).lower, sol);
+  assert.equal(marginRange(skewed, "long", 1), null);
+});
+
+test("an unobserved signature remains pending until strict finalized expiry and a final lookup", async () => {
+  const pending = { signature: "test", lastValidBlockHeight: 100 };
+  const connection = {
+    getSignatureStatuses: async () => ({ value: [null] }),
+    getBlockHeight: async commitment => { assert.equal(commitment, "finalized"); return 100; },
+  };
+  assert.deepEqual(await statusOf(connection, pending), { kind: "pending" });
+  let read = 0;
+  connection.getBlockHeight = async () => 101;
+  connection.getSignatureStatuses = async () => ({ value: [++read === 2
+    ? { slot: 5, confirmationStatus: "confirmed", err: null } : null] });
+  assert.deepEqual(await statusOf(connection, pending), { kind: "pending" });
+  connection.getSignatureStatuses = async () => ({ value: [null] });
+  assert.deepEqual(await statusOf(connection, pending), { kind: "expired" });
+});

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Header, Footer } from "./components/layout/chrome";
 import {
   PreviewDialog,
@@ -11,7 +11,7 @@ import { Markets } from "./components/markets/markets";
 import { Protocol } from "./components/protocol/protocol";
 import { Trade } from "./components/trade/trade";
 import { Vaults } from "./components/vaults/vaults";
-import { type View, viewFromHash } from "./navigation";
+import { useNavigation } from "./use-navigation";
 import {
   previewAccount,
   previewDepth,
@@ -22,31 +22,9 @@ import { useTradePreview } from "./preview/use-trade-preview";
 import "./r07.css";
 
 export function PreviewShell() {
-  const [view, setView] = useState<View>("landing");
+  const { view, navigate } = useNavigation();
   const [dialog, setDialog] = useState<DialogContent | null>(null);
   const trade = useTradePreview(setDialog);
-
-  useEffect(() => {
-    function syncHash() {
-      setView(viewFromHash(location.hash));
-      const anchor = document.getElementById(location.hash.slice(1));
-      if (anchor && !anchor.classList.contains("view")) {
-        requestAnimationFrame(() => anchor.scrollIntoView());
-      } else {
-        window.scrollTo(0, 0);
-      }
-    }
-    syncHash();
-    window.addEventListener("hashchange", syncHash);
-    return () => window.removeEventListener("hashchange", syncHash);
-  }, []);
-
-  function navigate(next: View) {
-    setView(next);
-    history.replaceState(null, "", `#${next}`);
-    window.scrollTo(0, 0);
-    requestAnimationFrame(() => window.scrollTo(0, 0));
-  }
 
   const trading = view === "trade";
   return (

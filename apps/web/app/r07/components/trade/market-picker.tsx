@@ -88,7 +88,7 @@ export function MarketPicker({
       >
         <TokenIcon market={market} id="mainToken" />
         <span className="market-names">
-          <strong id="marketTitle">{`${market.symbol} / SOL`}</strong>
+          <strong id="marketTitle">{market.symbol ? `${market.symbol} / SOL` : "Market unavailable"}</strong>
           <span className="muted tiny" id="marketName">
             {`${market.name} · isolated`}
           </span>
@@ -169,7 +169,7 @@ export function MarketPicker({
               <TokenIcon market={item} />
               <span className="grow">
                 <strong>{item.symbol}</strong>{" "}
-                <span className="pill">{`${item.max}×`}</span>
+                <span className="pill">{item.max ? `${item.max}×` : "—"}</span>
                 <span className="sub">{item.name}</span>
               </span>
               <span className="price mono">

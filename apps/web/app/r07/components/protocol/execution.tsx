@@ -1,4 +1,4 @@
-export function Execution() {
+export function Execution({ live = false }: { live?: boolean }) {
   return (
     <div id="execution" className="protocol-section">
       <div className="section-index">AUTHENTICATED EXECUTION</div>
@@ -51,8 +51,8 @@ export function Execution() {
           <span className="index">SESSION PERMISSIONS</span>
           <h3>Trade without surrendering custody.</h3>
           <p>
-            Set a trading budget, revoke access anytime. Sessions cannot
-            withdraw funds.
+            {live ? "Trading uses owner signatures. You can inspect and revoke an existing session in the trade ticket." :
+              "Set a trading budget, revoke access anytime. Sessions cannot withdraw funds."}
           </p>
         </div>
       </div>

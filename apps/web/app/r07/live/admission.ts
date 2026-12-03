@@ -1,0 +1,91 @@
+import { U64_MAX, quote, type Side } from "@adaptive-perps/sdk/quote";
+import type { TerminalState } from "./state.ts";
+
+const SOL = 1_000_000_000n;
+const BPS = 10_000n;
+const MIN_MARGIN = 10_000n;
+const MAX_NOTIONAL = 1_000_000_000_000_000n;
+const min = (a: bigint, b: bigint) => a < b ? a : b;
+const max = (a: bigint, b: bigint) => a > b ? a : b;
+const ceilDiv = (a: bigint, b: bigint) => (a + b - 1n) / b;
+
+export function formatUnits(value: bigint, decimals: number) {
+  const digits = (value < 0n ? -value : value).toString().padStart(decimals + 1, "0");
+  const whole = digits.slice(0, -decimals);
+  const fraction = digits.slice(-decimals).replace(/0+$/, "");
+  return `${value < 0n ? "−" : ""}${whole}${fraction ? `.${fraction}` : ""}`;
+}
+
+export const sol = (value: bigint) => `${formatUnits(value, 9)} SOL`;
+export const price = (value: bigint) => formatUnits(value, 18);
+
+export function amount(input: string, units: "sol" | "shares") {
+  if (!(units === "sol" ? /^\d{1,20}(\.\d{0,9})?$/ : /^\d{1,20}$/).test(input)) return 0n;
+  const [whole, fraction = ""] = input.split(".");
+  const parsed = units === "sol" ? BigInt(whole) * SOL + BigInt(fraction.padEnd(9, "0")) : BigInt(whole);
+  return parsed <= U64_MAX ? parsed : 0n;
+}
+
+// A candidate must fit both the tier and the projected directional exposure.
+export function marginRange(state: TerminalState, side: Side, leverage: number) {
+  const { oracle, capital, reserved, longOi, shortOi, cap, terms, active } = state;
+  if (!active || oracle.status !== "Active" || !capital || !state.margin || leverage > cap || leverage < 1) return null;
+  const l = BigInt(leverage);
+  const oi = longOi + shortOi;
+  const imbalance = side === "long" ? longOi - shortOi : shortOi - longOi;
+  const directionalCapacity = oracle.depth / 2n;
+  const lower = max(MIN_MARGIN, ceilDiv(max(0n, -directionalCapacity - imbalance), l));
+  for (const tier of [
+    { cap: 10, depth: 50n * SOL, age: 21600n, vol: 300n, utilization: 4000n },
+    { cap: 5, depth: 10n * SOL, age: 3600n, vol: 500n, utilization: 3000n },
+  ]) {
+    if (leverage > tier.cap || tier.cap > cap || oracle.depth < tier.depth ||
+        oracle.age < tier.age || oracle.volatility > tier.vol) continue;
+    const reserveCapacity = (capital * tier.utilization / BPS - reserved) / terms.cap;
+    const notional = min(MAX_NOTIONAL, min(oracle.depth / 4n,
+      min(min(oracle.depth, capital * 2n) - oi, directionalCapacity - imbalance)));
+    if (notional < l || reserveCapacity < 1n) continue;
+    const upper = min(reserveCapacity, min(notional / l, state.margin.free * BPS / (BPS + l * terms.openBps)));
+    if (upper >= lower) return { lower, upper };
+  }
+  return null;
+}
+
+export function openQuote(state: TerminalState, side: Side, margin: bigint, leverage: number) {
+  if (!state.owner) throw new Error("Connect a wallet");
+  if (!state.active) throw new Error("Market paused");
+  if (state.oracle.status !== "Active") throw new Error(`Oracle · ${state.oracle.status}`);
+  if (!state.margin) throw new Error("Set up margin below");
+  if (!state.capital) throw new Error("No LP capital");
+  if (margin < MIN_MARGIN) throw new Error("Minimum margin 0.00001 SOL");
+  const mark = state.oracle.mark;
+  const leverageValue = BigInt(leverage);
+  const values = quote({ margin, leverage: leverageValue, side, entry: mark, mark, terms: state.terms, permissionless: false });
+  if (margin + values.openFee > state.margin.free) throw new Error("Insufficient free margin");
+  const range = marginRange(state, side, leverage);
+  if (!range || margin < range.lower || margin > range.upper) throw new Error("Market risk limit");
+  const direction = side === "long" ? 1n : -1n;
+  const lossAtKnockout = margin * state.terms.koBps / BPS - values.closeFee;
+  const liquidation = mark - direction * ((lossAtKnockout - 1n) * mark / values.notional + 1n);
+  const capPrice = mark + direction * ceilDiv(values.reserve * mark, values.notional);
+  return { ...values, margin, liquidation, capPrice, mark };
+}
+
+export function positionQuote(state: TerminalState, position: TerminalState["trades"][number]) {
+  if (state.oracle.status !== "Active" && state.oracle.status !== "Reduce only") {
+    throw new Error(`Oracle · ${state.oracle.status}`);
+  }
+  return quote({ ...position, leverage: BigInt(position.leverage), mark: state.oracle.mark, permissionless: false });
+}
+
+export function availableLeverage(state: TerminalState, side: Side, margin: bigint) {
+  for (let leverage = state.cap; leverage >= 1; leverage--) {
+    const range = marginRange(state, side, leverage);
+    if (range && (!margin || (margin >= range.lower && margin <= range.upper))) return leverage;
+  }
+  return 0;
+}
+
+export function poolLocked(state: TerminalState) {
+  return state.reserved !== 0n || state.longOi !== 0n || state.shortOi !== 0n;
+}

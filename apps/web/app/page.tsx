@@ -1,5 +1,5 @@
 import LocalInspector from "./inspect/page";
-import { PreviewShell } from "./r07/preview-shell";
+import { LiveShell } from "./r07/live-shell";
 
 export const metadata = {
   title: "Dardo — Trade the long tail",
@@ -14,5 +14,5 @@ export default function Home({
 }) {
   if (process.env.DARDO_LOCAL_READS === "1")
     return <LocalInspector searchParams={searchParams} />;
-  return <PreviewShell />;
+  return <LiveShell />;
 }

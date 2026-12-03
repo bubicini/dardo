@@ -1,4 +1,5 @@
 import type { PreviewQuote, Side } from "../../preview/quote";
+import type { ReactNode } from "react";
 
 export function Ticket({
   side,
@@ -12,6 +13,9 @@ export function Ticket({
   onLeverage,
   onMax,
   onReview,
+  walletActions,
+  session,
+  maxEnabled = true,
 }: {
   side: Side;
   margin: string;
@@ -24,6 +28,9 @@ export function Ticket({
   onLeverage: (leverage: number) => void;
   onMax: () => void;
   onReview: () => void;
+  walletActions?: ReactNode;
+  session?: string;
+  maxEnabled?: boolean;
 }) {
   return (
     <aside className="panel ticket">
@@ -53,7 +60,7 @@ export function Ticket({
           <label htmlFor="margin" className="muted">
             Margin
           </label>
-          <button id="max" onClick={onMax}>
+          <button id="max" disabled={!maxEnabled} onClick={onMax}>
             Max
           </button>
         </div>
@@ -75,7 +82,7 @@ export function Ticket({
       <div className="row between lev-head">
         <label htmlFor="levSlider">Leverage</label>
         <b className="green" id="leverageText">
-          {leverage}×
+          {limit ? `${leverage}×` : "—"}
         </b>
       </div>
       <input
@@ -83,7 +90,8 @@ export function Ticket({
         id="levSlider"
         type="range"
         min={1}
-        max={limit}
+        max={Math.max(1, limit)}
+        disabled={limit === 0}
         value={leverage}
         step={1}
         aria-label="Leverage"
@@ -91,7 +99,7 @@ export function Ticket({
       />
       <div className="row between tiny muted lev-ends">
         <span>1×</span>
-        <span id="limitText">{limit}× max</span>
+        <span id="limitText">{limit ? `${limit}× max` : "Leverage unavailable"}</span>
       </div>
       <div className="quote" id="quote">
         <div className="row between">
@@ -147,7 +155,7 @@ export function Ticket({
           </div>
           <div className="row between">
             <span>Session</span>
-            <b>Not authorized</b>
+            <b>{session ?? "Not authorized"}</b>
           </div>
           <p className="detail-note">
             ¹ Includes opening fee, excludes network fees and rent. ² Gross
@@ -157,6 +165,7 @@ export function Ticket({
           </p>
         </div>
       </details>
+      {walletActions}
     </aside>
   );
 }

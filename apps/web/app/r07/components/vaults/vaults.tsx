@@ -1,15 +1,20 @@
 import { DotMatrix } from "../brand/dot-matrix";
 import type { Navigate } from "../../navigation";
 import type { PreviewVault } from "../../preview/fixtures";
+import type { ReactNode } from "react";
 
 export function Vaults({
   active,
   navigate,
   example,
+  controls,
+  status = "Locked",
 }: {
   active: boolean;
   navigate: Navigate;
   example: PreviewVault;
+  controls?: ReactNode;
+  status?: string;
 }) {
   return (
     <section
@@ -28,10 +33,10 @@ export function Vaults({
         <section className="vault-ledger">
           <div className="section-line row between">
             <div>
-              <span className="index">EXAMPLE VAULT</span>
+              <span className="index">{controls ? "DEVNET VAULT" : "EXAMPLE VAULT"}</span>
               <h2>{example.market}</h2>
             </div>
-            <span className="lock-label">● LP locked</span>
+            <span className="lock-label">{controls ? `● ${status}` : "● LP locked"}</span>
           </div>
           <div className="vault-total">
             <span className="label">Accounted LP capital</span>
@@ -59,17 +64,17 @@ export function Vaults({
             </div>
             <div>
               <span>LP deposits / withdrawals</span>
-              <b className="amber">Locked</b>
+              <b className="amber">{status}</b>
             </div>
             <div>
               <span>Withdrawable LP capital</span>
               <b>{example.withdrawable}</b>
             </div>
           </div>
-          <div className="row">
+          {controls ?? <div className="row">
             <button disabled>Deposit liquidity</button>
             <button disabled>Withdraw liquidity</button>
-          </div>
+          </div>}
           <p className="footnote">
             LP entry and exit are unavailable while positions remain open.
             Unreserved capital is not withdrawable capital.

@@ -11,10 +11,12 @@ export function Header({
   view,
   navigate,
   onWallet,
+  wallet,
 }: {
   view: View;
   navigate: Navigate;
   onWallet: () => void;
+  wallet?: { owner: string | null; busy: boolean };
 }) {
   return (
     <header className="header">
@@ -47,17 +49,18 @@ export function Header({
       <div className="header-right">
         <span
           className="network-state"
-          title="Offline design with sample data; no transactions"
+          title={wallet ? "Solana Devnet" : "Offline design with sample data; no transactions"}
         >
-          <i className="dot" /> Sample data
+          <i className="dot" /> {wallet ? "Devnet" : "Sample data"}
         </span>
         <button
           className="primary"
           id="connect"
-          title="Wallet connection is unavailable in the sample preview"
+          title={wallet?.owner ?? (wallet ? "Connect Phantom on Devnet" : "Wallet connection is unavailable in the sample preview")}
+          disabled={wallet?.busy}
           onClick={onWallet}
         >
-          Connect wallet
+          {wallet?.owner ? "Disconnect wallet" : "Connect wallet"}
         </button>
       </div>
     </header>

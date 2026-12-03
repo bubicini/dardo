@@ -3,9 +3,11 @@ import type { Navigate } from "../../navigation";
 export function Landing({
   active,
   navigate,
+  live = false,
 }: {
   active: boolean;
   navigate: Navigate;
+  live?: boolean;
 }) {
   return (
     <section id="landing" className={`view${active ? " show" : ""}`}>
@@ -22,7 +24,7 @@ export function Landing({
             <br />
             <span className="green">bounded risk.</span>
           </h1>
-          <p>Go long or short. Built for up to 100× leverage.</p>
+          <p>{live ? "Go long or short. Up to 10× on Devnet, subject to admission." : "Go long or short. Built for up to 100× leverage."}</p>
           <div className="row hero-actions">
             <button
               className="primary"
@@ -88,13 +90,13 @@ export function Landing({
             Maximum gross profit reserved at entry under default terms. Subject
             to fees and market conditions.
           </p>
-          <div className="allocation">
+          {!live && <><div className="allocation">
             <i style={{ width: "33.33%" }}></i>
           </div>
           <div className="row between tiny muted">
             <span>Reserved</span>
             <span>Remaining LP capital</span>
-          </div>
+          </div></>}
         </div>
       </div>
     </section>

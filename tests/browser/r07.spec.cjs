@@ -16,7 +16,7 @@ test("R07 reference geometry, five views and full-width decorative canvases", as
       errors.push(`${message.text()} (${message.location().url})`);
   });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/");
+  await page.goto("/preview");
   for (const { width, height, hero, title } of widths) {
     await page.setViewportSize({ width, height });
     await page.getByRole("link", { name: "Dardo home" }).click();
@@ -89,7 +89,7 @@ test("R07 uses solid aligned dots, motion, reduced motion and an undecorated ter
     viewport: { width: 1440, height: 900 },
     deviceScaleFactor: 2,
   });
-  await page.goto("/");
+  await page.goto("/preview");
   const canvas = page.locator("#dots");
   await expect
     .poll(async () => (await dotRaster(canvas)).colors)
@@ -116,7 +116,7 @@ test("R07 uses solid aligned dots, motion, reduced motion and an undecorated ter
 test("R07 market search, keyboard selection, quote review and offline boundaries", async ({
   page,
 }) => {
-  await page.goto("/#trade");
+  await page.goto("/preview#trade");
   const trigger = page.locator("#marketTrigger");
   const search = page.locator("#search");
   await trigger.click();
@@ -203,7 +203,7 @@ test("R07 chart price and time axes scale independently", async ({ page }) => {
       return fill.call(this, text, x, y, ...args);
     };
   });
-  await page.goto("/#trade");
+  await page.goto("/preview#trade");
   const canvas = page.locator("#chart");
   const axes = () => page.evaluate(() => window.chartAxes);
   await expect.poll(async () => (await axes()).time.length).toBe(6);
