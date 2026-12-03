@@ -2,11 +2,12 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { Program } = require("@coral-xyz/anchor");
 const { Keypair, PublicKey, SystemProgram, Transaction } = require("@solana/web3.js");
-const { LiteSVM, TransactionMetadata, FailedTransactionMetadata } = require("litesvm");
+const { TransactionMetadata, FailedTransactionMetadata } = require("litesvm");
+const { createSvm } = require("../support/litesvm.cjs");
 const idl = require("../../target/idl/adaptive_perps.json");
 
 test("Anchor SBF creates, updates and protects probe state", async () => {
-  const svm = new LiteSVM();
+  const svm = createSvm();
   const program = new Program(idl, {});
   svm.addProgramFromFile(program.programId, "target/deploy/adaptive_perps.so");
 

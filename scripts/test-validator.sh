@@ -25,6 +25,7 @@ cleanup() {
   fi
   if [[ "$exit_status" != 0 && -f "$test_dir/validator.log" ]]; then
     tail -20 "$test_dir/validator.log" >&2
+    if [[ -f "$test_dir/ledger/validator.log" ]]; then tail -20 "$test_dir/ledger/validator.log" >&2; fi
     if [[ -f "$test_dir/web.log" ]]; then tail -20 "$test_dir/web.log" >&2; fi
   fi
   rm -rf -- "$test_dir"
@@ -37,16 +38,18 @@ authority=$(solana-keygen pubkey "$LOCAL_VALIDATOR_KEYPAIR")
 program=$(node -p "require('./target/idl/adaptive_perps.json').address")
 validator_args=(--upgradeable-program "$program" target/fixtures/adaptive_perps.so "$authority")
 test_files=(tests/validator/*.test.cjs tests/validator/*.test.mjs)
+export LOCAL_LEGACY_BUFFER
+LOCAL_LEGACY_BUFFER=$(node tests/validator/seed-legacy-buffer.mjs "$test_dir/legacy-buffer.json" "$authority")
 if [[ "${DARDO_RECOVERY_ONLY:-0}" == 1 ]]; then
   validator_args=(--ticks-per-slot 8)
   test_files=(tests/validator/recovery.test.mjs)
 fi
 
 RAYON_NUM_THREADS=2 solana-test-validator \
-  --ledger "$test_dir/ledger" --limit-ledger-size 10000 \
-  --bind-address 127.0.0.1 --rpc-port 3899 --faucet-port 9901 \
+  --ledger "$test_dir/ledger" --limit-blockstore-size 10000 \
+  --bind-address 127.0.0.1 --rpc-port 3899 --gossip-port 3903 --faucet-port 9901 \
   --dynamic-port-range 3910-3940 --mint "$authority" \
-  "${validator_args[@]}" \
+  --account "$LOCAL_LEGACY_BUFFER" "$test_dir/legacy-buffer.json" "${validator_args[@]}" \
   > "$test_dir/validator.log" 2>&1 &
 validator_pid=$!
 

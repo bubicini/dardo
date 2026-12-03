@@ -17,7 +17,7 @@
     "build:web": "pnpm --filter @adaptive-perps/web build",
     "typecheck": "pnpm --filter @adaptive-perps/web typecheck",
     "dev": "pnpm --filter @adaptive-perps/web dev",
-    "verify": "pnpm test:math && pnpm test:replay && pnpm build:program && pnpm build:fixture && pnpm test:live && pnpm test:local && pnpm -r typecheck && pnpm build:web && DARDO_VERIFY_UI=1 pnpm test:validator && pnpm test:browser",
+    "verify": "pnpm test:math && pnpm test:replay && pnpm build:program && pnpm build:fixture && pnpm test:live && pnpm test:local && pnpm -r typecheck && pnpm build:web && pnpm test:browser && DARDO_VERIFY_UI=1 pnpm test:validator",
     "test:math": "pnpm test:reference && cargo test --locked -p adaptive-perps && node --test tests/fixtures/golden.test.mjs",
     "test:validator": "bash scripts/test-validator.sh",
     "test:replay": "node --test tests/fixtures/replay.test.mjs",
@@ -30,7 +30,8 @@
   "devDependencies": {
     "@coral-xyz/anchor": "0.32.1",
     "@playwright/test": "1.65.2",
+    "@solana/kit": "8.6.0",
     "@solana/web3.js": "1.98.4",
-    "litesvm": "0.3.3"
+    "litesvm": "1.6.3"
   }
 }

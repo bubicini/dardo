@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-sbf_options=()
-if [[ -n "${SBF_SDK_PATH:-}" ]]; then
-  sbf_options+=(--skip-tools-install)
-fi
-
-cargo build-sbf "${sbf_options[@]}" \
+export RUSTUP_TOOLCHAIN=1.89.0
+cargo-build-sbf --version | grep -Fx 'cargo-build-sbf 4.3.0'
+cargo-build-sbf --arch v3 --tools-version v1.57 --skip-tools-install \
   --manifest-path programs/adaptive-perps/Cargo.toml \
-  --sbf-out-dir "$(pwd)/target/fixtures" --features gate2-fixtures -- --locked
+  --sbf-out-dir "$PWD/target/fixtures" --features gate2-fixtures -- --locked

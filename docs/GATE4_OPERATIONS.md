@@ -111,7 +111,13 @@ bash scripts/gate4c.sh smoke --confirm
 
 El smoke puede detenerse por pérdida de cobertura, discrepancia de precio, cambios de secuencia o restricciones de riesgo. Vuelve a ejecutarlo tras revisar las firmas confirmadas. El comando concilia el estado existente antes de continuar. Comparte únicamente las salidas públicas de preflight y transacciones. La publicación en Devnet conserva mark-at-settlement.
 
-## Gate 4C funded buffer recovery
+## Gate 4C SBPFv3 review
+
+The legacy ELF is rejected by Devnet even when its buffer is fully uploaded.
+The recovery commands below are historical. See the
+[SBPFv3 migration evidence and approval boundary](GATE4C_SBPFV3_MIGRATION.md#candidate-and-migration).
+
+## Historical funded buffer recovery
 
 In Codespaces, synchronize main and run the confirmed recovery from the repository terminal.
 

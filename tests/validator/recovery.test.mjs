@@ -4,35 +4,32 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import anchor from "@coral-xyz/anchor";
-import { Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
-import { artifactsValid, classify, finalizeBuffer, reconcilePrior, uploadBudget } from "../../services/deploy/preflight.mjs";
+import { Connection, Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
+import { classify, finalizeBuffer, reconcilePrior, uploadBudget } from "../../services/deploy/preflight.mjs";
 import { awaitBatch } from "../../services/deploy/upload-confirm.mjs";
 import { LOADER, planChunks, signedWrite, writeChunkSize, writeTransaction } from "../../services/deploy/upload-plan.mjs";
 import { uploadBuffer } from "../../services/deploy/upload.mjs";
+import { rotationState, replaceBuffer, verifyLegacyBuffer } from "../../services/deploy/sbpfv3-buffer.mjs";
+import { deploymentFeatures } from "../../services/deploy/sbpfv3-features.mjs";
+import { unsignedFinalization } from "../../services/deploy/finalization-message.mjs";
+import { verifyCandidate } from "../../services/deploy/sbpfv3-candidate.mjs";
 import { pause } from "../../services/live/runtime.mjs";
 
-test("Agave recovers the existing old-layout buffer and finalizes the reviewed SBF via CLI", { timeout: 280_000 }, async () => {
+test("Agave rejects legacy deployment and atomically rotates, resumes and deploys SBPFv3", { timeout: 280_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "dardo-recovery-test-"));
   try {
     const connection = new Connection("http://127.0.0.1:3899", "confirmed");
     const binary = await readFile("target/deploy/adaptive_perps.so");
-    assert.ok(artifactsValid(binary, await readFile("packages/idl/adaptive_perps.json")));
+    verifyCandidate(binary, await readFile("packages/idl/adaptive_perps.json"));
+    await deploymentFeatures(connection);
     const fundingKey = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(await readFile(process.env.LOCAL_VALIDATOR_KEYPAIR))));
     const payer = Keypair.generate();
-    const authority = Keypair.generate();
+    const authority = fundingKey;
+    const oldBuffer = new PublicKey(process.env.LOCAL_LEGACY_BUFFER);
     const buffer = Keypair.generate();
     const program = Keypair.generate();
     const bufferLength = 37 + binary.length;
     const lamports = await connection.getMinimumBalanceForRentExemption(binary.length + 45);
-    const initBuffer = Buffer.alloc(4); // Loader InitializeBuffer variant 0.
-    const instructions = [
-      SystemProgram.createAccount({ fromPubkey: payer.publicKey, newAccountPubkey: buffer.publicKey,
-        lamports, space: bufferLength, programId: LOADER }),
-      new TransactionInstruction({ programId: LOADER, data: initBuffer, keys: [
-        { pubkey: buffer.publicKey, isSigner: false, isWritable: true },
-        { pubkey: authority.publicKey, isSigner: false, isWritable: false },
-      ] }),
-    ];
     const shortSleep = ms => ms === 1250 ? Promise.resolve() : pause(90);
     const poll = (signatures, block) => awaitBatch({ readStatuses: async () => (await connection.getSignatureStatuses(signatures)).value,
       readHeight: () => connection.getBlockHeight("finalized"), count: signatures.length,
@@ -42,10 +39,55 @@ test("Agave recovers the existing old-layout buffer and finalizes the reviewed S
       .add(SystemProgram.transfer({ fromPubkey: fundingKey.publicKey, toPubkey: payer.publicKey, lamports: lamports + 1_000_000_000 }));
     funding.sign(fundingKey);
     await poll([await connection.sendRawTransaction(funding.serialize())], fundingBlock);
-    const createBlock = await connection.getLatestBlockhash();
-    const create = new Transaction({ feePayer: payer.publicKey, recentBlockhash: createBlock.blockhash }).add(...instructions);
-    create.sign(payer, buffer);
-    await poll([await connection.sendRawTransaction(create.serialize())], createBlock);
+    const prepare = async () => {
+      const block = await connection.getLatestBlockhash();
+      return { block, context: { payer: payer.publicKey, authority: authority.publicKey, buffer: buffer.publicKey, blockhash: block.blockhash } };
+    };
+    const { context } = await prepare();
+    const chunkSize = writeChunkSize(context);
+    assert.equal(chunkSize, 840);
+    const oldInfo = await connection.getAccountInfo(oldBuffer);
+    const legacy = verifyLegacyBuffer(oldInfo, authority.publicKey);
+    const simulateDeploy = async (buffer, bytes) => {
+      const { blockhash } = await connection.getLatestBlockhash();
+      const rent = await connection.getMinimumBalanceForRentExemption(36);
+      const tx = unsignedFinalization({ payer: payer.publicKey, program: program.publicKey, buffer,
+        authority: authority.publicKey, bytes, rent, blockhash });
+      assert.ok(tx.signatures.every(signature => signature.every(byte => byte === 0)));
+      return (await connection.simulateTransaction(tx, { sigVerify: false, replaceRecentBlockhash: true })).value;
+    };
+    const legacySimulation = await simulateDeploy(oldBuffer, legacy.length);
+    assert.deepEqual(legacySimulation.err, { InstructionError: [2, "InvalidAccountData"] });
+    assert.ok(legacySimulation.logs.some(log => log.includes("Detected sbpf_version required by the executable which are not enabled")));
+
+    const verifyRotation = async () => {
+      const [oldInfo, newInfo] = await connection.getMultipleAccountsInfo([oldBuffer, buffer.publicKey]);
+      return rotationState({ oldInfo, newInfo, authority: authority.publicKey, binary, chunkSize, candidateRent: lamports });
+    };
+    assert.equal(await verifyRotation(), "ready");
+    const rotation = async (candidateRent, signer = authority) => {
+      const block = await connection.getLatestBlockhash();
+      const tx = new Transaction({ feePayer: payer.publicKey, recentBlockhash: block.blockhash }).add(...replaceBuffer({
+        oldBuffer, newBuffer: buffer.publicKey, payer: payer.publicKey, authority: signer.publicKey,
+        bytes: binary.length, candidateRent,
+      }));
+      tx.sign(payer, signer, buffer);
+      return { block, tx };
+    };
+    const wrongRotation = await rotation(lamports, Keypair.generate());
+    await assert.rejects(connection.sendRawTransaction(wrongRotation.tx.serialize()), /Incorrect authority/);
+    const impossible = await rotation(lamports + 20_000_000_000);
+    const rejectedRotation = await connection.sendRawTransaction(impossible.tx.serialize(), { skipPreflight: true });
+    assert.ok((await connection.confirmTransaction({ ...impossible.block, signature: rejectedRotation }, "confirmed")).value.err);
+    assert.equal(await verifyRotation(), "ready");
+    assert.deepEqual(await connection.getAccountInfo(oldBuffer), oldInfo);
+    const payerBeforeRotation = await connection.getBalance(payer.publicKey);
+    const replacement = await rotation(lamports);
+    const rotationFee = (await connection.getFeeForMessage(replacement.tx.compileMessage())).value;
+    await poll([await connection.sendRawTransaction(replacement.tx.serialize())], replacement.block);
+    assert.equal(await connection.getBalance(payer.publicKey), payerBeforeRotation + oldInfo.lamports - lamports - rotationFee);
+    assert.equal(await verifyRotation(), "rotated");
+    assert.equal(await connection.getAccountInfo(oldBuffer), null);
     const readBuffer = async config => {
       const info = await connection.getAccountInfo(buffer.publicKey, config);
       assert.ok(info.owner.equals(LOADER));
@@ -55,14 +97,10 @@ test("Agave recovers the existing old-layout buffer and finalizes the reviewed S
       assert.ok(new PublicKey(info.data.subarray(5, 37)).equals(authority.publicKey));
       return info.data.subarray(37);
     };
-    const prepare = async () => {
-      const block = await connection.getLatestBlockhash();
-      return { block, context: { payer: payer.publicKey, authority: authority.publicKey, buffer: buffer.publicKey, blockhash: block.blockhash } };
-    };
-    const { context, block } = await prepare();
+    const { context: seedContext, block } = await prepare();
     const seed = [];
     for (const offset of [0, 900, 3600]) {
-      const tx = writeTransaction(context, offset, binary.subarray(offset, offset + 900), false);
+      const tx = writeTransaction(seedContext, offset, binary.subarray(offset, offset + 900), false);
       tx.sign(payer, authority);
       const bytes = tx.serialize();
       assert.equal(bytes.length, 1216);
@@ -71,11 +109,9 @@ test("Agave recovers the existing old-layout buffer and finalizes the reviewed S
     const initial = await readBuffer(await poll(seed, block));
     assert.deepEqual(initial.subarray(0, 1800), binary.subarray(0, 1800));
     assert.deepEqual(initial.subarray(3600, 4500), binary.subarray(3600, 4500));
-    const chunkSize = writeChunkSize(context);
-    assert.equal(chunkSize, 840);
     const firstPlan = planChunks(binary, initial, chunkSize);
     assert.ok(firstPlan.pending.length > 700);
-    assert.ok(firstPlan.pending.some(row => row.offset === 729960 && row.bytes.length === 128));
+    assert.ok(firstPlan.pending.some(row => row.offset + row.bytes.length === binary.length));
     assert.ok(!firstPlan.pending.some(row => row.offset === 0 || row.offset === 840));
 
     const wrong = Keypair.generate();
@@ -156,6 +192,8 @@ test("Agave recovers the existing old-layout buffer and finalizes the reviewed S
     assert.ok(spent < budget.feeReserve);
     assert.ok(late && expired);
     assert.deepEqual(await readBuffer("confirmed"), binary);
+    const candidateSimulation = await simulateDeploy(buffer.publicKey, binary.length);
+    assert.equal(candidateSimulation.err, null, candidateSimulation.logs?.join("\n"));
     const paths = {};
     for (const [name, key] of Object.entries({ program, payer, upgrade: authority, buffer })) {
       paths[name] = join(dir, name + ".json");
@@ -173,6 +211,6 @@ test("Agave recovers the existing old-layout buffer and finalizes the reviewed S
     const [deployed, data, closedBuffer] = await connection.getMultipleAccountsInfo([program.publicKey, pda, buffer.publicKey]);
     assert.equal(classify(deployed, data, binary, pda, authority.publicKey.toBase58()), "matching");
     assert.equal(closedBuffer, null);
-    console.log(`Recovered ${missing.length} ranges; write fees ${spent} lamports; CLI receipt verified at local slot ${receipt.slot}.`);
+    console.log(`Recovered ${missing.length} ranges; write fees ${spent} lamports; CLI receipt verified at local slot ${receipt.slot}; simulations legacy=${legacySimulation.unitsConsumed} CU and candidate=${candidateSimulation.unitsConsumed} CU.`);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

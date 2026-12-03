@@ -2,7 +2,8 @@ const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const { Program } = require("@coral-xyz/anchor");
 const { Keypair, PublicKey, Transaction } = require("@solana/web3.js");
-const { LiteSVM, TransactionMetadata, FailedTransactionMetadata } = require("litesvm");
+const { TransactionMetadata, FailedTransactionMetadata } = require("litesvm");
+const { createSvm } = require("../support/litesvm.cjs");
 const { checkLiveOracle } = require("../support/oracle.cjs");
 const { runVertical } = require("../support/vertical.cjs");
 const idl = require("../../target/idl/adaptive_perps.json");
@@ -13,7 +14,7 @@ for (const kind of ["fixture", "default", "oracle"]) {
     default: "Default SBF rejects fixture market initialization",
     oracle: "Default SBF enforces authenticated oracle states and projections" };
   test(label[kind], async (t) => {
-    const svm = new LiteSVM();
+    const svm = createSvm();
     svm.warpToSlot(1n);
     const program = new Program(idl, {});
     const artifact = fixtures ? "target/fixtures/adaptive_perps.so" : "target/deploy/adaptive_perps.so";
@@ -21,7 +22,7 @@ for (const kind of ["fixture", "default", "oracle"]) {
     const admin = Keypair.generate();
     const risk = Keypair.generate();
     const [config, bump] = PublicKey.findProgramAddressSync([Buffer.from("config")], program.programId);
-    // LiteSVM loads SBF via the legacy loader. The Agave suite tests the real upgrade-authority initializer.
+    // Seed configuration here to control the oracle clock. The deployment suite tests the real initializer.
     const data = await program.coder.accounts.encode("globalConfig", {
       admin: admin.publicKey, riskAuthority: risk.publicKey, maxLeverage: 100, bump,
     });
