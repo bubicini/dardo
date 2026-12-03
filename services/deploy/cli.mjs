@@ -1,5 +1,5 @@
 import { PublicKey } from "@solana/web3.js";
-import { deploy, inspect } from "./preflight.mjs";
+import { deploy, inspect, resume } from "./preflight.mjs";
 import { CANDIDATE } from "./manifest.mjs";
 import { smoke, sourceCandidate } from "./smoke.mjs";
 
@@ -26,10 +26,14 @@ async function main() {
       createdAt:createdAt.toString(), depth:sample.depth.toString(), slot:sample.sourceSlot.toString(), timestamp:sample.timestamp.toString()}));
     return;
   }
-  if (flag !== "--confirm" || !["deploy", "smoke"].includes(command)) {
+  if (flag !== "--confirm" || !["deploy", "resume", "smoke"].includes(command)) {
     throw new Error("Explicit --confirm required for Devnet writes");
   }
-  if (command === "deploy") {
+  if (command === "resume") {
+    const state = await inspect(false);
+    if (state.deployment !== "matching") await sourceCandidate(new PublicKey(CANDIDATE.mint), CANDIDATE.migration);
+    console.log(JSON.stringify(await resume(state)));
+  } else if (command === "deploy") {
     await sourceCandidate(new PublicKey(CANDIDATE.mint), CANDIDATE.migration);
     console.log(JSON.stringify(await deploy(await inspect(true))));
   } else {
