@@ -7,9 +7,9 @@
 In the existing Codespace for the private repository, run this **read-only** check. It builds local files and queries Devnet using the configured RPC. It requests no new secrets, submits no transactions and charges no SOL.
 
 ```bash
-cd /workspaces/dardo && git switch review/gate4d-feasibility && git pull --ff-only &&
+cd /workspaces/dardo && git fetch origin && git switch review/gate4d-feasibility && git pull --ff-only &&
 DARDO_SBPFV3_TOOLS="${DARDO_SBPFV3_TOOLS:-$HOME/.dardo-toolchain-sbpfv3}" &&
-export PATH="$DARDO_SBPFV3_TOOLS/bin:$DARDO_SBPFV3_TOOLS/solana-release/bin:$PATH" &&
+export PATH="$DARDO_SBPFV3_TOOLS/bin:$DARDO_SBPFV3_TOOLS/solana-release/bin:$HOME/.cargo/bin:$PATH" &&
 unset SBF_SDK_PATH &&
 corepack pnpm build:program && corepack pnpm build:pilot && bash scripts/gate4d/release.sh status
 ```
