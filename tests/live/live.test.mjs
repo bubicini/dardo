@@ -52,6 +52,7 @@ test("relay consumes a coherent snapshot, then rejects repeats and stale source 
   const capture = [];
   const step = () => relayStep({
     expected: canonical, createdAt: 80n, readFeed: async () => fakeFeed, readClock: async () => now,
+    sleep: async () => {},
     reader: {
       snapshot: async (keys, min) => { assert.equal(keys.length, 6); assert.equal(min, Number(fakeFeed.sourceSlot));
         return { context: { slot: sourceSlot }, value: syntheticAccounts(canonical) }; },
@@ -216,4 +217,63 @@ test("oracle skip reasons preserve freshness, monotonicity and genuine recovery 
   // A genuine late observation is permitted; the on-chain ring resets and warms up.
   const recovery={...sample,timestamp:120n};
   assert.equal(nextObservation(feed,recovery,120n,1n,canonical.pool).timestamp,120n);
+});
+
+
+test("retains the authentic Mainnet snapshot while Devnet clock catches up", async () => {
+  const feed = { sourceSlot: 10n, latest: { timestamp: 100n, sequence: 7n, markLo: 10n**18n, markHi: 0n } };
+  let now = 104n, snapshots = 0, reads = 0, waits = 0;
+  const payloads = [], reports = [];
+  const step = () => relayStep({
+    expected: canonical, createdAt: 1n,
+    readFeed: async () => { reads++; return feed; },
+    readClock: async () => now,
+    reader: {
+      snapshot: async () => { snapshots++; return { context: { slot: 11 }, value: syntheticAccounts(canonical) }; },
+      blockTime: async () => 105,
+    },
+    sleep: async ms => { assert.equal(ms, 500); waits++; now = 105n; },
+    report: row => reports.push(row),
+    publish: async payload => payloads.push(payload),
+  });
+  assert.equal(await step(), true);
+  assert.equal(snapshots, 1);
+  assert.equal(reads, 2);
+  assert.equal(waits, 1);
+  assert.equal(payloads[0].timestamp, 105n);
+  assert.equal(payloads[0].sourceSlot, 11n);
+  assert.equal(payloads[0].sequence, 8n);
+  assert.equal(reports[0].clockWaits, 1);
+  assert.equal(reports[0].sourceAgeSeconds, 0);
+});
+
+test("bounded clock recovery refuses persistent future samples, stale data and advanced feed", async () => {
+  for (const scenario of ["future", "stale", "advanced"]) {
+    const feed = { sourceSlot: 10n, latest: { timestamp: 100n, sequence: 7n, markLo: 10n**18n, markHi: 0n } };
+    let now = 104n, waits = 0;
+    const reports = [];
+    assert.equal(await relayStep({
+      expected: canonical, createdAt: 1n, readFeed: async () => feed, readClock: async () => now,
+      reader: {
+        snapshot: async () => ({ context: { slot: 11 }, value: syntheticAccounts(canonical) }),
+        blockTime: async () => 105,
+      },
+      sleep: async () => {
+        waits++;
+        if (scenario === "stale") now = 121n;
+        if (scenario === "advanced") {
+          now = 105n;
+          feed.sourceSlot = 11n;
+          feed.latest.timestamp = 105n;
+          feed.latest.sequence = 8n;
+        }
+      },
+      report: row => reports.push(row),
+      publish: async () => assert.fail("invalid retained sample must not publish"),
+    }), false);
+    assert.equal(waits, scenario === "future" ? 4 : 1);
+    assert.equal(reports[0].reason, {
+      future:"source-ahead-of-devnet",stale:"source-stale",advanced:"source-slot-not-advanced",
+    }[scenario]);
+  }
 });
