@@ -16,7 +16,7 @@ const demoAccounts = ["globalConfig", "market", "marketBook", "sourceConfig", "p
   "userMargin", "lpPosition", "tradePosition", "nativeVault", "nativeVault", "nativeVault"];
 
 export async function candidateOperations({ rpc, binary, idl, program, oldBuffer, roleKeys, roles,
-  loadReplacement, withProgramKey, sleep = pause }) {
+  loadReplacement, withProgramKey, deploymentHint, sleep = pause }) {
   verifyCandidate(binary, idl);
   await requireCluster(rpc);
   const connection = rpc.connection;
@@ -145,7 +145,7 @@ export async function candidateOperations({ rpc, binary, idl, program, oldBuffer
   }
 
   async function alreadyRotated(state) {
-    if (state.phase === "deployed") return { already: true, phase: state.phase, ...await deploymentReceipt(connection, undefined, program) };
+    if (state.phase === "deployed") return { already: true, phase: state.phase, ...await deploymentReceipt(connection, deploymentHint, program) };
     return { already: true, ...await status(), ...await rotationReceipt() };
   }
 
@@ -188,10 +188,10 @@ export async function candidateOperations({ rpc, binary, idl, program, oldBuffer
   async function resume() {
     requireSigners();
     let state = await snapshot();
-    if (state.phase === "deployed") return deploymentReceipt(connection, undefined, program);
+    if (state.phase === "deployed") return deploymentReceipt(connection, deploymentHint, program);
     check(state.phase === "rotated", "Authorize atomic replacement before upload");
     state = await readiness();
-    if (state.phase === "deployed") return deploymentReceipt(connection, undefined, program);
+    if (state.phase === "deployed") return deploymentReceipt(connection, deploymentHint, program);
     check(state.phase === "rotated", "Authorize atomic replacement before upload");
     await rotationReceipt();
     const budget = await quote(state, (await connection.getLatestBlockhash("confirmed")).blockhash);
@@ -229,7 +229,7 @@ export async function candidateOperations({ rpc, binary, idl, program, oldBuffer
     requireSigners();
     const state = await snapshot();
     check(state.phase === "deployed", "Verify candidate deployment before smoke");
-    await deploymentReceipt(connection, undefined, program);
+    await deploymentReceipt(connection, deploymentHint, program);
     const report = await quote(state, (await connection.getLatestBlockhash("confirmed")).blockhash);
     return { rpc, client, roles, deployment: state.deployment, report };
   }
