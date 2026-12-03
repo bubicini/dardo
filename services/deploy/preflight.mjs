@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { lstat, readFile, writeFile, mkdtemp, rm } from "node:fs/promises";
+import { lstat, readFile, writeFile, mkdtemp, rm, open } from "node:fs/promises";
 import { constants, rmSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { join } from "node:path";
+import { join, basename } from "node:path";
 import { execFileSync } from "node:child_process";
 import { Keypair, PublicKey, Transaction, TransactionInstruction } from "@solana/web3.js";
 import { dardoInstructions } from "../../packages/sdk/instructions.ts";
@@ -27,9 +27,27 @@ function solana(args, timeout = 15_000) {
   }).toString();
 }
 export async function secure(path, directory = false) {
+  const label = basename(path);
+  // Never follow a symlink, change ownership, or read secret bytes here.
   const entry = await lstat(path);
-  check((directory ? entry.isDirectory() : entry.isFile()) && (entry.mode & 0o077) === 0
-    && entry.uid === process.getuid(), "Custody files must be owned by you, private, and real files");
+  check((directory ? entry.isDirectory() : entry.isFile()) && entry.uid === process.getuid(),
+    `Custody blocked: ${label} must be a real ${directory ? "directory" : "file"} owned by the current user`);
+  if ((entry.mode & 0o077) !== 0) {
+    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | (directory ? constants.O_DIRECTORY : 0));
+    try {
+      const actual = await handle.stat();
+      check(actual.dev === entry.dev && actual.ino === entry.ino && actual.uid === process.getuid()
+        && (directory ? actual.isDirectory() : actual.isFile()), `Custody changed while checking: ${label}`);
+      await handle.chmod(directory ? 0o700 : 0o600);
+      const restricted = await handle.stat();
+      check((restricted.mode & 0o077) === 0, `Unable to restrict custody permissions: ${label}`);
+      console.log(`Custody permissions restricted: ${label}`);
+    } finally { await handle.close(); }
+  }
+  const final = await lstat(path);
+  check(final.dev === entry.dev && final.ino === entry.ino
+    && (directory ? final.isDirectory() : final.isFile()) && final.uid === process.getuid()
+    && (final.mode & 0o077) === 0, `Custody validation failed: ${label}`);
 }
 export function artifactsValid(binary, idl) {
   return hash(binary) === BIN_SHA && hash(idl) === IDL_SHA && JSON.parse(idl).address === PROGRAM_ID;
