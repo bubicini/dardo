@@ -36,8 +36,12 @@ test("receipt verifies the signed loader deployment in Agave v1 RPC JSON", async
     const connection = { rpcEndpoint: `http://127.0.0.1:${server.address().port}`,
       getSignaturesForAddress: async () => [{ signature, err: null }] };
     assert.deepEqual(await findDeploymentReceipt(connection, program), { signature, slot: 9 });
-    instruction.accounts[2] = 1;
+    // An active oracle pushes the deployment outside the bounded newest-signature window.
+    connection.getSignaturesForAddress = async () => [];
     await assert.rejects(findDeploymentReceipt(connection, program), /receipt is unavailable/);
+    assert.deepEqual(await findDeploymentReceipt(connection, program, signature), { signature, slot: 9 });
+    instruction.accounts[2] = 1;
+    await assert.rejects(findDeploymentReceipt(connection, program, signature), /receipt is unavailable/);
   } finally {
     server.close();
   }
