@@ -95,7 +95,7 @@ export function classify(program, data, binary, programData = DATA, upgrade = AP
   return "matching";
 }
 
-async function withProgramKey(run) {
+export async function withProgramKey(run) {
   const backup = join(custody, "dardo-program-keypair.json.age");
   const identity = join(custody, "dardo-backup-identity.txt");
   await secure(backup);
@@ -266,7 +266,7 @@ export async function finalizeBuffer({ rpc, programKeyPath, programId, bufferPat
     // Omit the ELF argument: finalize the existing, fully verified buffer.
     const output = solana(["program", "deploy", "--program-id", programKeyPath,
       "--buffer", bufferPath, "--keypair", payerPath, "--upgrade-authority", upgradePath,
-      "--max-len", String(binary.length), "--use-rpc", "--output", "json"], 180_000, config);
+      "--max-len", String(binary.length), "--use-rpc", "--max-sign-attempts", "1", "--output", "json"], 180_000, config);
     try { result = JSON.parse(output); }
     catch { throw new Error("Cannot parse deploy receipt. Run gate4c status"); }
   } finally {
@@ -278,7 +278,7 @@ export async function finalizeBuffer({ rpc, programKeyPath, programId, bufferPat
   return deploymentReceipt(rpc.connection, result.signature, programId);
 }
 
-async function deploymentReceipt(connection, hint, programId = ID) {
+export async function deploymentReceipt(connection, hint, programId = ID) {
   const receipt = await findDeploymentReceipt(connection, programId, hint);
   if (!programId.equals(ID)) return receipt;
   return { ...receipt, explorer: `https://explorer.solana.com/tx/${receipt.signature}?cluster=devnet` };

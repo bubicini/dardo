@@ -10,3 +10,16 @@ Latest quota 20% five-hour, 66% weekly. Use Medium/Standard and keep changes min
 - On separately authorized resume, reuse uploadBuffer and existing bounded confirmation logic and persisted replacement identity. Check candidate bytes/authority/rent and budget each time; no old-buffer overwrite. Reconcile partial and already-deployed states, verify full candidate hash and successful unsigned actual Devnet finalization simulation before signing/CLI finalization. Use candidate toolchain and v1 receipt parser. Verify actual executable and ProgramData, exact size/hash, upgrade authority. Keep no secret URLs/keys in output. Enable smoke only after verified deployment, with candidate-aware artifact/receipt checks; do not silently let legacy entry point accept wrong artifacts.
 - Run targeted tests of the NEW operational path on exact Agave CI using disposable keys and injected/local dependencies, including restart/atomic rollback, failed simulation no sends, wrong identities, insufficient balance, finalization and receipt, and smoke entrypoint guards. Reuse existing integration tests, no unnecessary full rebuild iterations; use existing CI full verify for final candidate revision as appropriate. Report actual CI run/commit and any limits. No claim of Devnet completion.
 - Push to review branch and update main STATUS/PLAN and continuity with tested commit and exact commands. Provide ONE next human action: reviewed atomic migration command in Codespaces (explicit confirm). No actual migration or merge until supervisor review and owner authorization. Keep prior baseline on main until migration is reviewed. No extra human diagnostics unless essential.
+
+## Codespaces operations
+
+Use the already verified candidate artifact and the already installed pinned tools from the SBPFv3 preflight. All write phases use the same exclusive custody lock and authenticated Devnet RPC. The prior legacy entry point remains paused.
+
+| Phase | Command | Effect |
+|---|---|---|
+| Read-only reconciliation | `bash scripts/gate4c-sbpfv3.sh status` | Verifies chain, artifacts, balances and budget. |
+| Atomic replacement | `bash scripts/gate4c-sbpfv3.sh rotate --confirm` | After unsigned simulation, refunds the old buffer to the approved deployer and funds the replacement in the same transaction. Returns the verifiable receipt and balances. |
+| Upload and finalization | `bash scripts/gate4c-sbpfv3.sh resume --confirm` | After separate authorization, resumes the persisted replacement, matches the complete ELF and requires unsigned simulation on the actual Devnet buffer before invoking Agave. |
+| Smoke | `bash scripts/gate4c-sbpfv3.sh smoke --confirm` | After separate authorization, checks executable, ProgramData and the receipt before invoking the existing live smoke. |
+
+The new replacement key is stored privately under the existing custody directory and retained across runs. The rotation receipt is discovered through the old buffer address after an interruption. If the output reports an uncertain submission, reconcile status before repeating a write phase. Rotate never initiates an upload or finalization. Devnet publication and smoke remain pending separate authorization.
