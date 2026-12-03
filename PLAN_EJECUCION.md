@@ -11,7 +11,7 @@ Source of truth: `MASTER_PROMPT_V2_CODEX.md`, especially sections 10–16. This 
 | 3B | Dec 4 | Authenticated oracle, market initialization, risk, sessions and adversarial tests | PASS (local) | [Checkpoint](docs/checkpoints/gate-3b.md) |
 | 4A | Dec 5 | Deployment custody and Codespaces RPC | VERIFIED BY OWNER | [Status](STATUS.md) |
 | 4B | Dec 5 | PumpSwap adapter, relay, keeper and local integration | PASS (local and owner RPC check) | [Checkpoint](docs/checkpoints/gate-4b.md) and [status](STATUS.md) |
-| 4C | Dec 5 | Eligible market, authorized Devnet deployment and smoke | RECOVERY VERIFIED LOCALLY (Devnet deployment and smoke pending) | [Recovery evidence](docs/GATE4C_RECOVERY_ESCALATION.md#resolution-evidence) |
+| 4C | Dec 5 | Eligible market, authorized Devnet deployment and smoke | SBPFv3 REVIEW (Devnet deployment and smoke pending) | [Review branch](https://github.com/bubicini/dardo/tree/review/gate4c-sbpfv3) |
 | 5 | Dec 6 | Polished terminal + feature freeze | NOT RUN | — |
 | 6 | Dec 7 | Reproducible release, video, docs and submission packet | NOT RUN | — |
 | 7 | Dec 8, 12:00 Monterrey target | Authorized submission and confirmation | NOT RUN | — |
@@ -27,7 +27,7 @@ adaptive admission, delegated sessions and their adversarial tests. All
 original Gate 3 acceptance criteria still apply to the combined gate.
 
 ## Next concrete action
-Resume the original funded Devnet buffer from Codespaces via the verified recovery path. It reconciles custody, chain state and fees before sending. Gate 4C stays open until a confirmed deployment receipt and genuine smoke evidence. [Runbook](docs/GATE4_OPERATIONS.md#gate-4c-funded-buffer-recovery).
+Run the candidate read-only preflight on the SBPFv3 review branch. Activation of the proposed atomic buffer migration and Devnet writes require separate approval. Gate 4C stays open until a confirmed deployment receipt and genuine smoke evidence. [Migration evidence](https://github.com/bubicini/dardo/blob/review/gate4c-sbpfv3/docs/GATE4C_SBPFV3_MIGRATION.md#candidate-and-migration).
 
 ## Decision log
 Record ADRs in `docs/DECISIONS.md`. No economic redesign approved beyond V2. Protocol name: Dardo. P0 maintenance = zero until an index is implemented and validated; no bilateral funding. Live single-source leverage cap 10x; 100x experimental fixtures/eligible sources only. LP shares flat-state only. Mark-at-settlement, not continuous first-touch.
