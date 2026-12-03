@@ -25,22 +25,48 @@ export type Plan = {
   rentSize: number;
 };
 
-export async function planAction(connection: Connection, state: TerminalState, action: Action, deadline = state.slot + 32n): Promise<Plan> {
-  if (!state.owner) throw new Error("Connect your Phantom wallet.");
-  if (deadline < state.slot) throw new Error("The quote expired. Review it again.");
+const TRADE_REVIEW_SLOTS = 32n;
+const REVOKE_REVIEW_SLOTS = 32n;
+const CUSTODY_REVIEW_SLOTS = 300n;
+
+export class ReviewError extends Error {}
+
+function isTrade(action: Action) {
+  return action.kind === "open" || action.kind === "close";
+}
+
+export function reviewWindow(action: Action) {
+  if (isTrade(action)) return TRADE_REVIEW_SLOTS;
+  return action.kind === "revoke" ? REVOKE_REVIEW_SLOTS : CUSTODY_REVIEW_SLOTS;
+}
+
+export function assertReviewCurrent(action: Action, deadline: bigint, slot: bigint) {
+  if (deadline >= slot) return;
+  const subject = isTrade(action) ? "The quote" :
+    action.kind === "revoke" ? "The revocation review" : "The custody review";
+  throw new ReviewError(`${subject} expired. Review it again.`);
+}
+
+export async function planAction(connection: Connection, state: TerminalState, action: Action, deadline = state.slot + reviewWindow(action)): Promise<Plan> {
+  if (!state.owner) throw new ReviewError("Connect your wallet.");
+  assertReviewCurrent(action, deadline, state.slot);
   const owner = new PublicKey(state.owner);
   const sdk = dardoInstructions({ connection });
   const plan: Plan = { action, slot: deadline, owner: state.owner, title: "", rows: [], instructions: [], debit: 0n, rentSize: 0 };
   const { kind } = action;
+  if (!isTrade(action)) {
+    if (kind !== "revoke") plan.rows.push(["Review window", `${CUSTODY_REVIEW_SLOTS} slots · about 2 min`]);
+    plan.rows.push(["Review expires at slot", String(deadline)]);
+  }
 
   if (kind === "initializeMargin") {
-    if (state.margin) throw new Error("Margin already exists.");
+    if (state.margin) throw new ReviewError("Margin already exists.");
     plan.title = "Initialize margin";
     plan.rentSize = 96;
     plan.instructions.push(await sdk.initializeMargin(MARKET, owner));
   } else if (kind === "open" || kind === "close") {
     const { sequence, mark } = state.oracle;
-    if (state.oraclePublisher === state.owner) throw new Error("The oracle publisher cannot trade this market.");
+    if (state.oraclePublisher === state.owner) throw new ReviewError("The oracle publisher cannot trade this market.");
     plan.rows.push(["Oracle sequence", sequence.toString()], ["Expires at slot", String(deadline)]);
     if (kind === "open") {
       const values = openQuote(state, action.side, action.margin, action.leverage);
@@ -55,7 +81,7 @@ export async function planAction(connection: Connection, state: TerminalState, a
       }, "live"));
     } else {
       const position = state.trades.find(item => item.nonce === action.nonce);
-      if (!position) throw new Error("This position is no longer open.");
+      if (!position) throw new ReviewError("This position is no longer open.");
       const values = positionQuote(state, position);
       plan.title = `Close ${position.side.toUpperCase()} · #${position.nonce}`;
       plan.rows.push(["Execution mark · SOL", price(mark)], ["Close fee", sol(values.closeFee)], ["Minimum payout", sol(values.payout)]);
@@ -64,27 +90,27 @@ export async function planAction(connection: Connection, state: TerminalState, a
       }, "live"));
     }
   } else if (kind === "revoke") {
-    if (!state.session?.active) throw new Error("There is no active session to revoke.");
+    if (!state.session?.active) throw new ReviewError("There is no active session to revoke.");
     plan.title = "Revoke session";
     plan.rows.push(["Delegate", state.session.delegate], ["Generation", String(state.session.generation)]);
     plan.instructions.push(await sdk.revokeSession(MARKET, owner, state.session.generation));
   } else if ("amount" in action) {
     const amount = action.amount;
-    if (amount <= 0n || amount > U64_MAX) throw new Error("Enter a valid amount.");
+    if (amount <= 0n || amount > U64_MAX) throw new ReviewError("Enter a valid amount.");
     if (kind === "depositMargin" || kind === "withdrawMargin") {
-      if (!state.margin) throw new Error("Initialize margin first.");
-      if (kind === "withdrawMargin" && amount > state.margin.free) throw new Error("Insufficient free margin.");
+      if (!state.margin) throw new ReviewError("Initialize margin first.");
+      if (kind === "withdrawMargin" && amount > state.margin.free) throw new ReviewError("Insufficient free margin.");
       plan.title = kind === "depositMargin" ? "Deposit margin" : "Withdraw margin";
       plan.debit = kind === "depositMargin" ? amount : 0n;
       plan.rows.push(["Amount", sol(amount)]);
       plan.instructions.push(await sdk.changeMargin(MARKET, owner, kind === "depositMargin" ? "deposit" : "withdraw", amount));
     } else {
-      if (poolLocked(state)) throw new Error("LP deposits and withdrawals are locked while positions are open.");
+      if (poolLocked(state)) throw new ReviewError("LP deposits and withdrawals are locked while positions are open.");
       let minimum: bigint;
       if (kind === "depositLp") {
-        if ((!state.capital) !== (!state.shares)) throw new Error("The pool share price is unavailable.");
+        if ((!state.capital) !== (!state.shares)) throw new ReviewError("The pool share price is unavailable.");
         minimum = state.shares ? amount * state.shares / state.capital : amount;
-        if (state.capital + amount > U64_MAX || state.shares + minimum > U64_MAX) throw new Error("LP capacity exceeded.");
+        if (state.capital + amount > U64_MAX || state.shares + minimum > U64_MAX) throw new ReviewError("LP capacity exceeded.");
         if (state.lpShares === null) {
           plan.rentSize = 80;
           plan.instructions.push(await sdk.initializeLp(MARKET, owner));
@@ -93,12 +119,12 @@ export async function planAction(connection: Connection, state: TerminalState, a
         plan.debit = amount;
         plan.rows.push(["Amount", sol(amount)], ["Minimum shares", String(minimum)]);
       } else {
-        if (state.lpShares === null || amount > state.lpShares || amount > state.shares) throw new Error("Insufficient LP shares.");
+        if (state.lpShares === null || amount > state.lpShares || amount > state.shares) throw new ReviewError("Insufficient LP shares.");
         minimum = amount * state.capital / state.shares;
         plan.title = "Withdraw liquidity";
         plan.rows.push(["Shares", String(amount)], ["Minimum assets", sol(minimum)]);
       }
-      if (!minimum) throw new Error("The operation rounds down to zero.");
+      if (!minimum) throw new ReviewError("The operation rounds down to zero.");
       plan.instructions.push(await sdk.changeLp(MARKET, owner, kind === "depositLp" ? "deposit" : "withdraw", amount, minimum));
     }
   }
@@ -114,7 +140,7 @@ export async function prepareTransaction(connection: Connection, plan: Plan, sta
     }))]);
   }
   if (fresh.owner !== plan.owner || contents(fresh) !== contents(plan)) {
-    throw new Error("Account or quote changed. Review the transaction again.");
+    throw new ReviewError("Account or quote changed. Review the transaction again.");
   }
   const block = await connection.getLatestBlockhash({ commitment: "confirmed", minContextSlot: state.context });
   const transaction = new Transaction({ ...block, feePayer: new PublicKey(plan.owner) }).add(...fresh.instructions);
@@ -124,10 +150,10 @@ export async function prepareTransaction(connection: Connection, plan: Plan, sta
   ]);
   if (fee.value === null || !Number.isSafeInteger(fee.value) || fee.value <= 0 ||
       !Number.isSafeInteger(rent) || (fresh.rentSize > 0 && rent <= 0)) {
-    throw new Error("The network fee or rent could not be verified.");
+    throw new ReviewError("The network fee or rent could not be verified.");
   }
   if ((state.walletSol ?? 0n) < fresh.debit + BigInt(fee.value) + BigInt(rent)) {
-    throw new Error("Insufficient wallet SOL for the amount, fee or rent.");
+    throw new ReviewError("Insufficient wallet SOL for the amount, fee or rent.");
   }
   return { transaction, lastValidBlockHeight: block.lastValidBlockHeight, fee: BigInt(fee.value), rent: BigInt(rent) };
 }
@@ -135,7 +161,7 @@ export async function prepareTransaction(connection: Connection, plan: Plan, sta
 export async function simulate(connection: Connection, transaction: Transaction) {
   const signatures = transaction.signature
     ? transaction.signatures.map(({ signature }) => {
-        if (!signature) throw new Error("A transaction signature is missing.");
+        if (!signature) throw new ReviewError("A transaction signature is missing.");
         return signature;
       })
     : undefined;
@@ -143,6 +169,11 @@ export async function simulate(connection: Connection, transaction: Transaction)
   const { value } = await connection.simulateTransaction(wire, {
     commitment: "confirmed", sigVerify: signatures !== undefined, replaceRecentBlockhash: false,
   });
-  if (value.err === "BlockhashNotFound") throw new Error("The Devnet blockhash expired or is unavailable. Review again.");
-  if (value.err) throw new Error(decodeDardoError(value.logs ?? [])?.message ?? "Devnet simulation rejected the transaction.");
+  if (value.err === "BlockhashNotFound") throw new ReviewError("The Devnet blockhash expired or is unavailable. Review again.");
+  if (value.err) {
+    const error = decodeDardoError(value.logs ?? []);
+    if (error?.name === "WrongSequence") throw new ReviewError("The price sequence does not match. Review the trade again.");
+    if (error?.name === "QuoteExpired") throw new ReviewError("The quote expired. Review it again.");
+    throw new ReviewError("Devnet simulation rejected this transaction. Check the current balances and limits, then review again.");
+  }
 }

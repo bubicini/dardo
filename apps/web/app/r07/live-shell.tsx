@@ -95,14 +95,18 @@ export function LiveShell() {
       target="_blank" rel="noopener">View confirmed transaction ↗</a>
   );
   const controls = { state, disabled, review: terminal.startReview };
+  const status = wallet.error || terminal.feedback?.text ||
+    (terminal.pending ? "Checking the previous transaction…" : terminal.readError);
 
   return (
-    <div className="r07">
+    <div className="r07 r07-live">
       <Header view={view} navigate={navigate} onWallet={() => setPicking(true)}
         wallet={{ owner, name: wallet.session?.wallet.name, busy: wallet.switching }} />
-      {(wallet.error || terminal.message || terminal.readError || terminal.pending) && (
-        <div className="view show wide" role="status">
-          {wallet.error || terminal.message || (terminal.pending ? "Checking the previous transaction…" : terminal.readError)}{" "}{receipt}
+      {status && !terminal.reviewDialog && (
+        <div className="transaction-notice" data-tone={wallet.error ? "error" : terminal.feedback?.tone} role="status">
+          <span>{status}</span>
+          {receipt}
+          {terminal.retryReview && <button type="button" onClick={terminal.retryReview}>Review again</button>}
         </div>
       )}
       <main>

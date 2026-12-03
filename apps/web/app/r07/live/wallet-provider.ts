@@ -49,21 +49,27 @@ export function walletError(error: unknown, name: WalletName, fallback: string) 
     ? `${name} · ${error.message}` : `${name} · ${fallback}`;
 }
 
-export async function signReviewedTransaction(session: WalletSession, transaction: Transaction, chain: SigningChain) {
+export class WalletSignatureError extends Error {}
+
+export async function signReviewedTransaction(
+  session: WalletSession, transaction: Transaction, chain: SigningChain, onRequest?: () => void,
+) {
   const reviewed = transaction.serializeMessage();
   // Local inspector transactions stay on loopback. Some extensions do not
   // advertise localnet, so leave the optional signing chain unset for those.
   const signingChain = session.account.chains.includes(chain) ? chain : undefined;
-  const outputs = await session.wallet.features["solana:signTransaction"].signTransaction({
+  const request = session.wallet.features["solana:signTransaction"].signTransaction({
     account: session.account,
     chain: signingChain,
     transaction: transaction.serialize({ requireAllSignatures: false, verifySignatures: false }),
   });
-  if (outputs.length !== 1) throw new Error("Wallet returned an unexpected number of signed transactions.");
+  onRequest?.();
+  const outputs = await request;
+  if (outputs.length !== 1) throw new WalletSignatureError("Wallet returned an unexpected number of signed transactions.");
   const signed = Transaction.from(outputs[0].signedTransaction);
   const signature = signed.signature;
   if (!reviewed.equals(signed.serializeMessage()) || !signature || !signed.verifySignatures()) {
-    throw new Error("Wallet returned a different or invalid transaction.");
+    throw new WalletSignatureError("Wallet returned a different or invalid transaction.");
   }
   return { signed, signature };
 }

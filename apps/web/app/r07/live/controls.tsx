@@ -56,15 +56,21 @@ export function LpControls({ state, disabled, review }: Controls) {
       <div className="row between"><span>Your LP shares</span><b>{state?.lpShares?.toString() ?? "—"}</b></div>
       <label htmlFor="depositLp">Deposit amount in SOL</label>
       <div className="row">
-        <input id="depositLp" className="grow" inputMode="decimal" value={deposit}
-          onChange={event => setDeposit(event.target.value)} />
+        <div className="lp-amount grow">
+          <input id="depositLp" inputMode="decimal" placeholder="0.00" value={deposit}
+            onChange={event => setDeposit(event.target.value)} />
+          <span aria-hidden="true">SOL</span>
+        </div>
         <button disabled={blocked || !lamports || walletSol == null || lamports >= walletSol}
           onClick={() => review({ kind: "depositLp", amount: lamports })}>Deposit liquidity</button>
       </div>
       <label htmlFor="withdrawLp">Shares to withdraw</label>
       <div className="row">
-        <input id="withdrawLp" className="grow" inputMode="numeric" value={withdraw}
-          onChange={event => setWithdraw(event.target.value)} />
+        <div className="lp-amount grow">
+          <input id="withdrawLp" inputMode="numeric" placeholder="0" value={withdraw}
+            onChange={event => setWithdraw(event.target.value)} />
+          <span aria-hidden="true">shares</span>
+        </div>
         <button disabled={blocked || !shares || shares > (state?.lpShares ?? 0n) || !walletSol}
           onClick={() => review({ kind: "withdrawLp", amount: shares })}>Withdraw liquidity</button>
       </div>

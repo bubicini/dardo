@@ -4258,3 +4258,145 @@ body:has(> .r07) {
   outline: 2px solid var(--green);
   outline-offset: -2px;
 }
+
+/* Live terminal and shared wallet chooser. */
+.r07-live > .header {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+}
+.r07-live .protocol-section,
+.r07-live #disclosures {
+  scroll-margin-top: 80px;
+}
+.r07-live .lp-amount {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding-inline: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+}
+.r07-live .lp-amount:focus-within {
+  border-color: var(--green);
+}
+.r07-live .lp-amount input {
+  width: 100%;
+  min-width: 0;
+  padding: 9px 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-family: var(--mono);
+}
+.r07-live .lp-amount span {
+  color: var(--muted);
+  font-size: 11px;
+}
+.r07-live .transaction-notice {
+  position: fixed;
+  z-index: 40;
+  inset-inline-end: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  width: min(370px, calc(100vw - 32px));
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 13px 15px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: 0 8px 28px #0009;
+  pointer-events: none;
+}
+.r07-live .transaction-notice[data-tone="error"],
+.r07-live .transaction-feedback[data-tone="error"] {
+  border-color: var(--red);
+}
+.r07-live .transaction-notice[data-tone="success"] {
+  border-color: var(--green);
+}
+.r07-live .transaction-notice a {
+  color: var(--green);
+}
+.r07-live .transaction-notice a,
+.r07-live .transaction-notice button {
+  pointer-events: auto;
+}
+.r07-live .transaction-feedback {
+  margin: 0;
+  padding: 8px 12px;
+  border-inline-start: 2px solid var(--green);
+}
+:where(.r07) .wallet-chooser {
+  width: min(372px, 92vw);
+  padding: 22px;
+  font: 13px/1.5 var(--font);
+}
+:where(.r07) .wallet-chooser h2 {
+  padding-inline-end: 34px;
+}
+:where(.r07) .wallet-options {
+  display: grid;
+  gap: 8px;
+}
+:where(.r07) .wallet-chooser .wallet-close {
+  position: absolute;
+  top: 15px;
+  right: 15px;
+  display: grid;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  padding: 0;
+  color: var(--muted);
+  font-size: 19px;
+}
+:where(.r07) .wallet-chooser .wallet-option {
+  display: grid;
+  grid-template-columns: 32px max-content minmax(0, 1fr) 7px;
+  align-items: center;
+  column-gap: 10px;
+  min-height: 52px;
+  text-align: start;
+  background: var(--surface);
+}
+:where(.r07) .wallet-option img {
+  border-radius: 8px;
+}
+:where(.r07) .wallet-option-note {
+  color: var(--muted);
+  font-size: 11px;
+  justify-self: end;
+}
+:where(.r07) .wallet-chevron {
+  grid-column: 4;
+  width: 6px;
+  height: 6px;
+  border-top: 1px solid var(--muted);
+  border-right: 1px solid var(--muted);
+  transform: rotate(45deg);
+}
+:where(.r07) .wallet-disconnect {
+  justify-self: start;
+}
+:where(.r07) .wallet-network {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+}
+:where(.r07) .wallet-network .dot {
+  color: var(--green);
+}
+@media (max-width: 680px) {
+  .r07-live .protocol-section,
+  .r07-live #disclosures {
+    scroll-margin-top: 105px;
+  }
+}

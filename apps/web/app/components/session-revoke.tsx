@@ -57,7 +57,7 @@ export function SessionRevoke({ market, owner, generation }: { market: string; o
       </button>
       {(wallet.error || message) && <p role="status">{wallet.error || message}</p>}
       <div className="r07 wallet-dialog">
-        <PreviewDialog content={picking ? walletPicker(wallet, () => setPicking(false)) : null}
+        <PreviewDialog content={picking ? walletPicker(wallet, () => setPicking(false), "Localnet") : null}
           onClose={() => setPicking(false)} />
       </div>
     </>

@@ -1,7 +1,7 @@
 const { test, expect } = require("@playwright/test");
 const { createTerminalFixture, attachTerminal } = require("../support/terminal.cjs");
 
-const picker = page => page.getByRole("dialog", { name: "Choose wallet" });
+const picker = page => page.getByRole("dialog", { name: "Connect wallet" });
 const headerWallet = page => page.locator("#connect");
 
 async function choose(page, name) {

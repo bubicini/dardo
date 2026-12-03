@@ -94,6 +94,9 @@ async function createTerminalFixture() {
 
   const fixture = { sent: 0, signed: 0, maskReceipt: false, wrongGenesis: false };
   function handle({ id, method, params = [] }, publicTransport = true) {
+    if (publicTransport && fixture.failOwnerRead && method === "getAccountInfo") {
+      return { jsonrpc: "2.0", id, error: { code: -32000, message: "Test RPC private diagnostic" } };
+    }
     let result;
     switch (method) {
       case "getGenesisHash": result = publicTransport && fixture.wrongGenesis ? "wrong-cluster" : genesis; break;
@@ -133,6 +136,10 @@ async function createTerminalFixture() {
         result = context(params[0].map(signature => fixture.maskReceipt ? null : statuses.get(signature) ?? null));
         break;
       case "simulateTransaction": {
+        if (publicTransport && fixture.failUnsignedSimulation && !params[1].sigVerify) {
+          result = context({ err: { InstructionError: [0, "InvalidArgument"] }, logs: [], unitsConsumed: 1 });
+          break;
+        }
         const tx = Transaction.from(Buffer.from(params[0], "base64"));
         if (!tx.signature) tx.sign(tx.feePayer.equals(owner.publicKey) ? owner : other);
         const simulated = local.simulateTransaction(tx);
@@ -162,6 +169,19 @@ async function createTerminalFixture() {
   const state = (address = owner.publicKey) => readTerminal(connection, address);
   Object.assign(fixture, {
     owner, other, handle, state, publish, local, book, market: MARKET,
+    advanceSlots(offset) {
+      const clock = local.getClock();
+      clock.slot += BigInt(offset);
+      local.setClock(clock);
+    },
+    async updateBook(fields) {
+      const account = local.getAccount(book);
+      const previous = program.coder.accounts.decode("marketBook", account.data);
+      const data = await program.coder.accounts.encode("marketBook", {
+        ...previous, ...Object.fromEntries(Object.entries(fields).map(([name, value]) => [name, new BN(String(value))])),
+      });
+      local.setAccount(book, { ...account, data });
+    },
     vaultBalances() {
       const rent = local.minimumBalanceForRentExemption(40n);
       const spendable = key => BigInt(local.getAccount(key).lamports) - rent;
@@ -170,8 +190,9 @@ async function createTerminalFixture() {
     async snapshot(ownerAddress) {
       return encodeTerminal(await state(ownerAddress ? new PublicKey(ownerAddress) : null));
     },
-    async initializeMargin() {
+    async initializeMargin(deposit = 0n) {
       signAndSend(owner, [await sdk.initializeMargin(MARKET, owner.publicKey)]);
+      if (deposit) signAndSend(owner, [await sdk.changeMargin(MARKET, owner.publicKey, "deposit", deposit)]);
     },
     async authorizeSession() {
       const delegate = Keypair.generate().publicKey;
@@ -193,6 +214,10 @@ async function attachTerminal(page, fixture, { names = ["Phantom", "Solflare"], 
       fixture.publishOnSign = false;
       await fixture.publish();
     }
+    if (fixture.advanceOnSign) {
+      fixture.advanceSlots(fixture.advanceOnSign);
+      fixture.advanceOnSign = 0;
+    }
     const tx = Transaction.from(Buffer.from(packet));
     const signer = address === fixture.owner.publicKey.toBase58() ? fixture.owner : fixture.other;
     assert.equal(tx.feePayer.toBase58(), signer.publicKey.toBase58());
@@ -205,7 +230,9 @@ async function attachTerminal(page, fixture, { names = ["Phantom", "Solflare"], 
     names, local, binding: "signTerminalTestTransaction",
   });
   await page.route("https://api.devnet.solana.com/", async route => {
-    await route.fulfill({ json: fixture.handle(route.request().postDataJSON()),
+    const request = route.request().postDataJSON();
+    await fixture.beforeRpc?.(request);
+    await route.fulfill({ json: fixture.handle(request),
       headers: { "Access-Control-Allow-Origin": "*" } });
   });
   await page.route("**/api/terminal*", async route => {

@@ -7,11 +7,11 @@ import { sol } from "./admission";
 import { devnetConnection, verifyDevnet } from "./devnet";
 import { terminalProtocol } from "./protocol";
 import type { TerminalState } from "./state";
-import { simulate, type Action, type Plan } from "./transaction";
+import { assertReviewCurrent, ReviewError, simulate, type Action, type Plan } from "./transaction";
 import { clearPending, pendingFor, statusOf, storePending } from "./wallet";
 import { decodeTerminal } from "./wire";
 import { useWalletSession } from "./use-wallet-session";
-import { signReviewedTransaction, walletError, type WalletSession } from "./wallet-provider";
+import { signReviewedTransaction, WalletSignatureError, type WalletName, type WalletSession } from "./wallet-provider";
 
 const rpc = devnetConnection();
 async function publicState(owner: string | null, signal: AbortSignal) {
@@ -31,11 +31,36 @@ type Review = {
   session: WalletSession;
 };
 
+type Feedback = {
+  text: string;
+  tone: "working" | "error" | "success";
+  retry?: Action;
+};
+
+const stageErrors = {
+  lock: "Could not acquire the transaction lock. Close any other review for this wallet and try again.",
+  account: "Could not read the current owner account. Check the Devnet connection and review again.",
+  review: "Could not verify the current terms or network costs. Review the transaction again.",
+  unsigned: "Could not complete the pre-sign simulation. Check the Devnet connection and review again.",
+  wallet: "Could not complete the signing request. Unlock the extension and review again.",
+  signed: "Could not verify the signed transaction on Devnet. Review again.",
+  broadcast: "Could not safely start submission. Check the pending transaction status before reviewing again.",
+} as const;
+
+function reviewFailure(error: unknown, name: WalletName, stage: keyof typeof stageErrors) {
+  if (error instanceof ReviewError || error instanceof WalletSignatureError) return `${name} · ${error.message}`;
+  if (stage === "wallet" && ((typeof error === "object" && error !== null && "code" in error && error.code === 4001) ||
+      (error instanceof Error && /reject|declin|cancel/i.test(error.message)))) {
+    return `${name} declined the signature. Review again when ready.`;
+  }
+  return `${name} · ${stageErrors[stage]}`;
+}
+
 export function useTerminal() {
   const [state, setState] = useState<TerminalState | null>(null);
   const [reading, setReading] = useState(true);
   const [readError, setReadError] = useState("");
-  const [message, setMessage] = useState("");
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [receipt, setReceipt] = useState<string | null>(null);
   const [review, setReview] = useState<Review | null>(null);
   const [busy, setBusy] = useState(false);
@@ -49,7 +74,7 @@ export function useTerminal() {
     setReview(null);
     setReceipt(null);
     setPending(false);
-    setMessage("");
+    setFeedback(null);
     setReadError("");
     setReading(true);
   }, () => verifyDevnet(rpc));
@@ -66,20 +91,27 @@ export function useTerminal() {
           const record = pendingFor(owner);
           if (record) {
             setPending(true);
-            const outcome = await statusOf(rpc, record);
-            if (!current()) return;
-            if (outcome.kind !== "pending") {
-              const fresh = await terminalProtocol.read(rpc, new PublicKey(owner), "slot" in outcome ? outcome.slot : undefined);
+            try {
+              const outcome = await statusOf(rpc, record);
               if (!current()) return;
-              revision.current = fresh.context;
-              setState(fresh);
-              clearPending(owner, record);
-              setPending(false);
-              setReceipt(outcome.kind === "confirmed" ? record.signature : null);
-              const status = outcome.kind === "confirmed" ? "Confirmed on Devnet." :
-                outcome.kind === "failed" ? "Devnet rejected the transaction. Account state refreshed." :
-                  "Blockhash expired. Account state refreshed. Review a new transaction to retry.";
-              setMessage(record.signedWith ? `${status} Signed with ${record.signedWith}.` : status);
+              if (outcome.kind !== "pending") {
+                setFeedback({ text: "Reconciling the transaction with confirmed account balances…", tone: "working" });
+                const fresh = await terminalProtocol.read(rpc, new PublicKey(owner), "slot" in outcome ? outcome.slot : undefined);
+                if (!current()) return;
+                revision.current = fresh.context;
+                setState(fresh);
+                clearPending(owner, record);
+                setPending(false);
+                setReceipt(outcome.kind === "confirmed" ? record.signature : null);
+                const status = outcome.kind === "confirmed" ? "Confirmed on Devnet." :
+                  outcome.kind === "failed" ? "Devnet rejected the transaction. Account state refreshed." :
+                    "Blockhash expired. Account state refreshed. Review a new transaction to retry.";
+                setFeedback({ text: record.signedWith ? `${status} Signed with ${record.signedWith}.` : status,
+                  tone: outcome.kind === "confirmed" ? "success" : "error" });
+              }
+            } catch {
+              if (!current()) return;
+              setFeedback({ text: "Could not reconcile the pending signature. Keep this page open to check its status.", tone: "error" });
             }
           } else {
             setPending(false);
@@ -116,17 +148,23 @@ export function useTerminal() {
     const address = session.owner;
     locked.current = true;
     setBusy(true);
-    setMessage("");
+    setReview(null);
     setReceipt(null);
+    setFeedback({ text: "Preparing review · Reading the current owner account…", tone: "working" });
+    let stage: keyof typeof stageErrors = "account";
     try {
-      if (pendingFor(address)) throw new Error("Wait for the previous transaction to reconcile.");
+      if (pendingFor(address)) throw new ReviewError("Wait for the previous transaction to reconcile.");
       const fresh = await terminalProtocol.read(rpc, new PublicKey(address), revision.current);
+      stage = "review";
       const plan = await terminalProtocol.review(rpc, fresh, action);
       const { fee, rent } = await terminalProtocol.prepare(rpc, plan, fresh);
       wallet.assertCurrent(session);
+      setFeedback(null);
       setReview({ plan, fee, rent, session });
     } catch (error) {
-      if (wallet.sessionRef.current === session) setMessage(walletError(error, session.wallet.name, "Could not prepare a Devnet transaction."));
+      if (wallet.sessionRef.current === session) {
+        setFeedback({ text: reviewFailure(error, session.wallet.name, stage), tone: "error" });
+      }
     } finally {
       locked.current = false;
       setBusy(false);
@@ -138,56 +176,85 @@ export function useTerminal() {
     if (locked.current) return;
     locked.current = true;
     setBusy(true);
-    setReview(null);
-    setMessage("");
+    setFeedback({ text: "Rechecking review · Acquiring the transaction lock…", tone: "working" });
+    let stage: keyof typeof stageErrors = "lock";
     try {
       wallet.assertCurrent(session);
+      if (!navigator.locks?.request) throw new ReviewError("Browser transaction locking is unavailable. Use a browser with Web Locks support.");
       await navigator.locks.request(`dardo:devnet:${plan.owner}`, { ifAvailable: true }, async lock => {
-        if (!lock || pendingFor(plan.owner)) throw new Error("Wait for the previous transaction to reconcile.");
+        if (!lock) throw new ReviewError("Another tab holds the transaction lock. Close its review and review again.");
+        if (pendingFor(plan.owner)) throw new ReviewError("Wait for the previous transaction to reconcile.");
+        stage = "account";
+        setFeedback({ text: "Rechecking review · Reading the current owner account…", tone: "working" });
         const fresh = await terminalProtocol.read(rpc, new PublicKey(plan.owner), revision.current);
+        stage = "review";
         const prepared = await terminalProtocol.prepare(rpc, plan, fresh);
-        if (prepared.fee !== review.fee || prepared.rent !== review.rent) throw new Error("Network costs changed. Review again.");
+        if (prepared.fee !== review.fee || prepared.rent !== review.rent) throw new ReviewError("Network costs changed. Review again.");
+        stage = "unsigned";
+        setFeedback({ text: "Simulating transaction before requesting a signature…", tone: "working" });
         await simulate(rpc, prepared.transaction);
+        assertReviewCurrent(plan.action, plan.slot, BigInt(await rpc.getSlot("confirmed")));
         wallet.assertCurrent(session);
-        const { signed, signature } = await signReviewedTransaction(session, prepared.transaction, "solana:devnet");
+        stage = "wallet";
+        const { signed, signature } = await signReviewedTransaction(session, prepared.transaction, "solana:devnet", () => {
+          setReview(null);
+          if (wallet.sessionRef.current === session) {
+            setFeedback({ text: `Waiting for ${session.wallet.name} · Open the extension to approve or reject.`, tone: "working" });
+          }
+        });
         wallet.assertCurrent(session);
+        stage = "signed";
+        setFeedback({ text: "Verifying and simulating the signed transaction…", tone: "working" });
         const wire = signed.serialize();
         const transactionId = encodeSignature(signature);
         const height = await rpc.getBlockHeight("confirmed");
-        if (height > prepared.lastValidBlockHeight) throw new Error("Blockhash expired. Review again.");
-        if ((plan.action.kind === "open" || plan.action.kind === "close") &&
-            BigInt(await rpc.getSlot("confirmed")) > plan.slot) throw new Error("The quote expired. Review it again.");
-        // Simulate the same reviewed bytes again after wallet latency, before any broadcast.
+        if (height > prepared.lastValidBlockHeight) throw new ReviewError("Blockhash expired. Review again.");
         await simulate(rpc, signed);
+        if (plan.action.kind !== "revoke") {
+          assertReviewCurrent(plan.action, plan.slot, BigInt(await rpc.getSlot("confirmed")));
+        }
         wallet.assertCurrent(session);
+        stage = "broadcast";
         storePending(plan.owner, { signature: transactionId, lastValidBlockHeight: prepared.lastValidBlockHeight, signedWith: session.wallet.name });
         setPending(true);
-        setMessage(`Confirming Devnet transaction signed with ${session.wallet.name}…`);
+        const confirming: Feedback = { text: `Confirming Devnet transaction signed with ${session.wallet.name}…`, tone: "working" };
+        setFeedback(confirming);
         try {
           const submitted = await rpc.sendRawTransaction(wire, { maxRetries: 2, preflightCommitment: "confirmed", minContextSlot: fresh.context });
           if (submitted !== transactionId) throw new Error("Unexpected RPC signature.");
         } catch {
           if (wallet.sessionRef.current === session) {
-            setMessage(`Submission status is uncertain. Checking the ${session.wallet.name} signature before any retry.`);
+            setFeedback(previous => previous === confirming ? {
+              text: `Submission status is uncertain. Checking the ${session.wallet.name} signature before any retry.`, tone: "working",
+            } : previous);
           }
         }
       });
     } catch (error) {
-      if (wallet.sessionRef.current === session) setMessage(walletError(error, session.wallet.name, "Devnet transaction could not be prepared or signed."));
+      if (wallet.sessionRef.current === session) {
+        const retry = error instanceof ReviewError && error.message.startsWith("Wait for the previous") ? undefined : plan.action;
+        setFeedback({ text: reviewFailure(error, session.wallet.name, stage), tone: "error", retry });
+      }
     } finally {
       locked.current = false;
       setBusy(false);
     }
   }
 
+  const retryReview = feedback?.retry && !pending && !busy
+    ? () => { if (feedback.retry) void startReview(feedback.retry); }
+    : undefined;
   const reviewDialog = review && {
     title: review.plan.title,
     description: `Review this Solana Devnet transaction. ${review.session.wallet.name} will ask you to sign it.`,
-    confirmLabel: `Sign with ${review.session.wallet.name}`,
+    confirmLabel: feedback?.tone === "error" ? "Review again" : `Sign with ${review.session.wallet.name}`,
     rows: [...review.plan.rows, ["Network fee", sol(review.fee)], ["Account rent", sol(review.rent)]] as [string, string][],
-    onConfirm: () => void confirm(review),
+    feedback,
+    busy,
+    confirmDisabled: busy || (feedback?.tone === "error" && !retryReview),
+    onConfirm: feedback?.tone === "error" ? retryReview ?? (() => {}) : () => void confirm(review),
   };
 
-  return { owner, state, busy, pending, reading, readError, message, receipt, wallet, startReview, reviewDialog,
-    closeReview: () => setReview(null) };
+  return { owner, state, busy, pending, reading, readError, feedback, receipt, wallet, startReview, reviewDialog, retryReview,
+    closeReview: () => { if (!locked.current) setReview(null); } };
 }

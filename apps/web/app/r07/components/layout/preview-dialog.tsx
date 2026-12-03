@@ -6,7 +6,11 @@ export type DialogContent = {
   rows?: readonly (readonly [string, string])[];
   onConfirm?: () => void;
   confirmLabel?: string;
-  actions?: readonly { label: string; disabled?: boolean; run: () => void }[];
+  actions?: readonly { label: string; disabled?: boolean; icon?: string; note?: string; run: () => void }[];
+  network?: string;
+  busy?: boolean;
+  confirmDisabled?: boolean;
+  feedback?: { text: string; tone: "working" | "error" | "success" } | null;
   onSwitchWallet?: () => void;
 };
 
@@ -28,10 +32,12 @@ export function PreviewDialog({
   return (
     <dialog
       id="dialog"
+      className={content?.actions ? "wallet-chooser" : undefined}
       ref={ref}
       aria-labelledby="dialogTitle"
       aria-describedby="dialogText"
       onClose={(event) => { if (!event.currentTarget.open) onClose(); }}
+      onCancel={(event) => { if (content?.busy) event.preventDefault(); }}
     >
       <h2 id="dialogTitle">{content?.title}</h2>
       <p className="muted" id="dialogText">
@@ -50,22 +56,35 @@ export function PreviewDialog({
         ))}
       </div>
       {content?.actions ? (
-        <form key="wallets" method="dialog" className="stack">
+        <form key="wallets" method="dialog" className="wallet-options">
+          <button className="wallet-close" autoFocus aria-label="Close wallet chooser">×</button>
           {content.actions.map(action => (
-            <button type="button" key={action.label} disabled={action.disabled} onClick={action.run}>
+            <button type="button" key={action.label} disabled={action.disabled} onClick={action.run}
+              aria-label={action.label} aria-describedby={action.note ? `wallet-note-${action.label}` : undefined}
+              className={action.icon ? "wallet-option" : "wallet-disconnect"}>
+              {action.icon && (
+                // The icons are locally bundled from the official adapters.
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={action.icon} width={32} height={32} alt="" />
+              )}
               {action.label}
+              {action.note && <span id={`wallet-note-${action.label}`} className="wallet-option-note">{action.note}</span>}
+              {action.icon && <span className="wallet-chevron" aria-hidden="true" />}
             </button>
           ))}
-          <button autoFocus>Cancel</button>
+          <div className="wallet-network"><i className="dot" /> {content.network}</div>
         </form>
       ) : content?.onConfirm ? (
-        <form key="review" method="dialog" className="row" style={content.onSwitchWallet ? { flexWrap: "wrap" } : undefined}>
-          <button autoFocus>Cancel</button>
-          {content.onSwitchWallet && <button type="button" onClick={(event) => {
-            event.preventDefault();
-            content.onSwitchWallet?.();
-          }}>Switch wallet</button>}
-          <button type="button" className="primary" onClick={content.onConfirm}>{content.confirmLabel}</button>
+        <form key="review" method="dialog" className="stack">
+          {content.feedback && <p className="transaction-feedback" data-tone={content.feedback.tone} role="status">{content.feedback.text}</p>}
+          <div className="row" style={content.onSwitchWallet ? { flexWrap: "wrap" } : undefined}>
+            <button autoFocus disabled={content.busy}>Cancel</button>
+            {content.onSwitchWallet && <button type="button" disabled={content.busy} onClick={(event) => {
+              event.preventDefault();
+              content.onSwitchWallet?.();
+            }}>Switch wallet</button>}
+            <button type="button" className="primary" disabled={content.confirmDisabled} onClick={content.onConfirm}>{content.confirmLabel}</button>
+          </div>
         </form>
       ) : (
         <form method="dialog">
