@@ -2,6 +2,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 077
+if [[ "${1:-}" == deploy || "${1:-}" == resume || "${1:-}" == smoke ]]; then
+  echo "Gate 4C writes are paused for SBPFv3 review. Use scripts/preflight-sbpfv3.sh for read-only preflight." >&2
+  exit 1
+fi
 if [[ ! -s target/deploy/adaptive_perps.so ]]; then
   (
     export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"

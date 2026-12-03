@@ -52,6 +52,7 @@ test("relay consumes a coherent snapshot, then rejects repeats and stale source 
   const capture = [];
   const step = () => relayStep({
     expected: canonical, createdAt: 80n, readFeed: async () => fakeFeed, readClock: async () => now,
+    sleep: async () => {},
     reader: {
       snapshot: async (keys, min) => { assert.equal(keys.length, 6); assert.equal(min, Number(fakeFeed.sourceSlot));
         return { context: { slot: sourceSlot }, value: syntheticAccounts(canonical) }; },
@@ -97,7 +98,8 @@ test("uses signed virtual reserves for spot and excludes accrued fees from physi
   const pool = data[0].data;
   pool.writeBigUInt64LE((1n << 64n) - 1_000_000_000_000n, 245);
   pool.writeBigInt64LE(-1n, 253);
-  pool.writeBigUInt64LE(2_000_000_000_000n, 269);
+  pool.writeBigUInt64LE(1_250_000_000_000n, 271);
+  pool.writeBigUInt64LE(750_000_000_000n, 279);
   const decoded = decodeSnapshot(canonical, data);
   assert.equal(decoded.mark, 9_205_000_000_000n * 10n ** 18n / 10_205_000_000_000n);
   assert.equal(decoded.depth, 8_205_000_000_000n * 49n / 10_000n);
@@ -140,4 +142,138 @@ test("discovery stops after a bounded history scan when migration proof is missi
   } };
   await assert.rejects(discover(reader, base), /confirmed Pump migrate/);
   assert.equal(calls, 3);
+});
+
+
+test("IDL fee offsets: both accrued fields are independent of fee-mode booleans", () => {
+  const data = syntheticAccounts(canonical);
+  data[0].data.writeBigUInt64LE(123_456_789n, 271);
+  data[0].data.writeBigUInt64LE(987_654_321n, 279);
+  const decoded = decodeSnapshot(canonical, data);
+  assert.equal(decoded.mark, 10n ** 18n);
+  assert.equal(decoded.depth, (10_205_000_000_000n - 1_111_111_110n) * 49n / 10_000n);
+  // Real fee modes remain unsupported; fee bytes must not be interpreted as flags.
+  for (const offset of [269, 270, 287]) {
+    const invalid = syntheticAccounts(canonical);
+    invalid[0].data[offset] = 1;
+    assert.throws(() => decodeSnapshot(canonical, invalid), /unsupported-pool-(mode|layout)/);
+  }
+  // Preserve conservative rejection of genuinely unbacked reserves.
+  data[0].data.writeBigUInt64LE(10_205_000_000_000n, 279);
+  assert.throws(() => decodeSnapshot(canonical, data), /unbacked-quote-reserve/);
+});
+
+
+test("faster relay polling preserves genuine five-to-ten-second sample gaps under timestamp jitter", async () => {
+  const { RELAY_POLL_MS } = await import("../../services/live/relay.mjs");
+  assert.equal(RELAY_POLL_MS, 2000);
+  const feed = { sourceSlot: 0n, latest: { timestamp: 0n, sequence: 0n, markLo: 0n, markHi: 0n } };
+  let timestamp, slot, now;
+  const published = [], reports = [];
+  const step = () => relayStep({
+    expected: canonical, createdAt: 1n, readFeed: async () => feed, readClock: async () => now,
+    reader: {
+      snapshot: async (_, min) => {
+        assert.equal(min, Number(feed.sourceSlot));
+        return { context: { slot }, value: syntheticAccounts(canonical) };
+      },
+      blockTime: async () => timestamp,
+    },
+    report: details => reports.push(details),
+    publish: async observation => {
+      assert.equal(observation.timestamp, BigInt(timestamp));
+      published.push(observation.timestamp);
+      feed.sourceSlot = observation.sourceSlot;
+      feed.latest = { timestamp: observation.timestamp, sequence: observation.sequence,
+        markLo: observation.mark, markHi: 0n };
+    },
+  });
+  // Deterministic source clock jitter; confirmed timestamps are never fabricated.
+  for (let elapsed=0; elapsed<=330; elapsed+=RELAY_POLL_MS/1000) {
+    now=BigInt(100+elapsed);
+    timestamp=Number(now)-((elapsed/2)%3===1 ? 1 : 0);
+    slot=1000+elapsed;
+    await step();
+  }
+  assert.ok(published.at(-1)-published[0]>=300n);
+  assert.ok(published.slice(1).every((stamp,i)=>stamp-published[i]>=5n && stamp-published[i]<=10n));
+  assert.ok(reports.some(row=>row.reason==="minimum-cadence"));
+  assert.ok(reports.filter(row=>row.reason==="publish").every(row=>row.sourceAgeSeconds>=0 && row.sourceAgeSeconds<=15));
+});
+
+test("oracle skip reasons preserve freshness, monotonicity and genuine recovery after a gap", async () => {
+  const { observationReason, nextObservation } = await import("../../services/live/relay.mjs");
+  const feed={ sourceSlot:10n, latest:{ timestamp:100n, sequence:7n, markLo:10n**18n, markHi:0n } };
+  const sample={ timestamp:105n, sourceSlot:11n, mark:10n**18n, depth:50_000_000_000n };
+  for (const [row, now, reason] of [
+    [{...sample,timestamp:104n},105n,"minimum-cadence"],
+    [{...sample,sourceSlot:10n},105n,"source-slot-not-advanced"],
+    [sample,104n,"source-ahead-of-devnet"],
+    [sample,121n,"source-stale"],
+  ]) {
+    assert.equal(observationReason(feed,row,now,1n),reason);
+    assert.equal(nextObservation(feed,row,now,1n,canonical.pool),null);
+  }
+  // A genuine late observation is permitted; the on-chain ring resets and warms up.
+  const recovery={...sample,timestamp:120n};
+  assert.equal(nextObservation(feed,recovery,120n,1n,canonical.pool).timestamp,120n);
+});
+
+
+test("retains the authentic Mainnet snapshot while Devnet clock catches up", async () => {
+  const feed = { sourceSlot: 10n, latest: { timestamp: 100n, sequence: 7n, markLo: 10n**18n, markHi: 0n } };
+  let now = 104n, snapshots = 0, reads = 0, waits = 0;
+  const payloads = [], reports = [];
+  const step = () => relayStep({
+    expected: canonical, createdAt: 1n,
+    readFeed: async () => { reads++; return feed; },
+    readClock: async () => now,
+    reader: {
+      snapshot: async () => { snapshots++; return { context: { slot: 11 }, value: syntheticAccounts(canonical) }; },
+      blockTime: async () => 105,
+    },
+    sleep: async ms => { assert.equal(ms, 500); waits++; now = 105n; },
+    report: row => reports.push(row),
+    publish: async payload => payloads.push(payload),
+  });
+  assert.equal(await step(), true);
+  assert.equal(snapshots, 1);
+  assert.equal(reads, 2);
+  assert.equal(waits, 1);
+  assert.equal(payloads[0].timestamp, 105n);
+  assert.equal(payloads[0].sourceSlot, 11n);
+  assert.equal(payloads[0].sequence, 8n);
+  assert.equal(reports[0].clockWaits, 1);
+  assert.equal(reports[0].sourceAgeSeconds, 0);
+});
+
+test("bounded clock recovery refuses persistent future samples, stale data and advanced feed", async () => {
+  for (const scenario of ["future", "stale", "advanced"]) {
+    const feed = { sourceSlot: 10n, latest: { timestamp: 100n, sequence: 7n, markLo: 10n**18n, markHi: 0n } };
+    let now = 104n, waits = 0;
+    const reports = [];
+    assert.equal(await relayStep({
+      expected: canonical, createdAt: 1n, readFeed: async () => feed, readClock: async () => now,
+      reader: {
+        snapshot: async () => ({ context: { slot: 11 }, value: syntheticAccounts(canonical) }),
+        blockTime: async () => 105,
+      },
+      sleep: async () => {
+        waits++;
+        if (scenario === "stale") now = 121n;
+        if (scenario === "advanced") {
+          now = 105n;
+          feed.sourceSlot = 11n;
+          feed.latest.timestamp = 105n;
+          feed.latest.sequence = 8n;
+        }
+      },
+      report: row => reports.push(row),
+      publish: async () => assert.fail("invalid retained sample must not publish"),
+    }), false);
+    assert.equal(waits, scenario === "future" ? 4 : 1);
+    assert.equal(reports[0].reason, {
+      future:"source-ahead-of-devnet",stale:"source-stale",advanced:"source-slot-not-advanced",
+    }[scenario]);
+  }
 });

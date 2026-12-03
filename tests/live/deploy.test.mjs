@@ -1,18 +1,23 @@
 import assert from "node:assert/strict";
+import { gunzipSync } from "node:zlib";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { PublicKey } from "@solana/web3.js";
 import { APPROVED } from "../../services/deploy/manifest.mjs";
 import { artifactsValid, classify, DATA, LOADER } from "../../services/deploy/preflight.mjs";
+import { verifyCandidate } from "../../services/deploy/sbpfv3-candidate.mjs";
 import { confirmedWrite, smokeConserved } from "../../services/deploy/smoke.mjs";
 
 test("preflight binds exact default SBF and IDL", () => {
   const binary = readFileSync("target/deploy/adaptive_perps.so");
   const idl = readFileSync("packages/idl/adaptive_perps.json");
-  assert.ok(artifactsValid(binary, idl));
-  assert.equal(artifactsValid(readFileSync("target/fixtures/adaptive_perps.so"), idl), false);
+  verifyCandidate(binary, idl);
+  const legacy = gunzipSync(readFileSync("tests/fixtures/gate4c-legacy.elf.gz"));
+  assert.ok(artifactsValid(legacy, idl));
+  assert.throws(() => verifyCandidate(legacy, idl));
+  assert.throws(() => verifyCandidate(readFileSync("target/fixtures/adaptive_perps.so"), idl));
   idl[0] ^= 1;
-  assert.equal(artifactsValid(binary, idl), false);
+  assert.throws(() => verifyCandidate(binary, idl));
 });
 
 test("classifies loader state and refuses partial or wrong upgrade authority", () => {
