@@ -3,12 +3,14 @@ import { lstat, readFile, writeFile, mkdtemp, rm, open } from "node:fs/promises"
 import { constants, rmSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { join, basename } from "node:path";
+import { join, basename, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
 import { Keypair, PublicKey, Transaction, TransactionInstruction } from "@solana/web3.js";
 import { dardoInstructions } from "../../packages/sdk/instructions.ts";
 import { helius, requireCluster, pause } from "../live/runtime.mjs";
 import { PROGRAM_ID, BIN_SHA, IDL_SHA, APPROVED, ROLE_FLOORS, LP_AMOUNT, MARGIN_AMOUNT } from "./manifest.mjs";
+
+import { planChunks, encodeWrite, failureCategory } from "./upload-plan.mjs";
 
 const absolutePaths = {
   binary: fileURLToPath(new URL("../../target/deploy/adaptive_perps.so", import.meta.url)),
@@ -21,10 +23,10 @@ const custody = join(homedir(), ".dardo-custody");
 const SOLANA_DEVNET_URL = "https://api.devnet.solana.com";
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
 export function check(ok, message) { if (!ok) throw new Error(message); }
-function solana(args, timeout = 15_000) {
+function solana(args, timeout = 15_000, config = null) {
   try {
-    return execFileSync("solana", ["--url", SOLANA_DEVNET_URL, ...args], {
-      stdio: ["ignore", "pipe", "ignore"], timeout, maxBuffer: 256_000,
+    return execFileSync("solana", [...(config ? ["--config", config] : ["--url", SOLANA_DEVNET_URL]), ...args], {
+      stdio: ["ignore", "pipe", "pipe"], timeout, maxBuffer: 2_000_000,
     }).toString();
   } catch (error) {
     if (error.code === "ETIMEDOUT") {
@@ -33,7 +35,7 @@ function solana(args, timeout = 15_000) {
         : "Public Devnet RPC check timed out. Run gate4c status");
     }
     throw new Error(args[0] === "program"
-      ? "Solana CLI deploy stopped. Run gate4c status before retrying"
+      ? `Solana CLI deploy stopped: ${failureCategory(error)}. Run gate4c status`
       : "Solana CLI RPC check failed. Run gate4c status");
   }
 }
@@ -180,6 +182,7 @@ export async function inspect(requireBackup) {
     binaryBytes: binary.length, deployment, managedBuffer: buffer.info ? "partial" : "unfunded",
     bufferAddress: buffer.key?.publicKey.toBase58() ?? null,
     bufferLamports: buffer.info?.lamports ?? 0,
+    bufferProgress: buffer.info ? (() => { const p = planChunks(binary, buffer.info.data.subarray(37)); return { verifiedChunks: p.verifiedChunks, pendingChunks: p.pending.length, totalChunks: p.totalChunks }; })() : null,
     balances, programRent, dataRent, bufferRent, accountRent, topUps, sampleWriteFee, uploadFeeEstimate, feeReserve, needed,
     shortfall: Math.max(0, needed - balances.deployer),
   } };
@@ -204,6 +207,80 @@ export async function deploy(state) {
     const [program, data] = await state.rpc.connection.getMultipleAccountsInfo([ID, DATA], "confirmed");
     check(classify(program, data, state.binary) === "matching", "Deployment not confirmed");
     return { deployed: true, ...await deploymentReceipt(state.rpc.connection, result.signature) };
+  });
+}
+
+// Recovery deliberately requires an already-funded reviewed buffer. It never allocates
+// another buffer, changes authorities, closes accounts, or retries ambiguous writes.
+export async function resume(state) {
+  if (state.deployment === "matching") return { alreadyDeployed: true, ...await deploymentReceipt(state.rpc.connection) };
+  check(state.report.shortfall === 0, "Insufficient Devnet payer balance");
+  check(state.buffer.key && state.buffer.info, "No funded managed buffer to resume");
+  await withProgramKey(async () => {});
+  await requireCluster(state.rpc);
+  const c = state.rpc.connection;
+  const payer = state.roles.deployer.key;
+  const authority = state.roles.upgrade.key;
+  const bufferKey = state.buffer.key.publicKey;
+  const plan = planChunks(state.binary, state.buffer.info.data.subarray(37));
+  console.log(JSON.stringify({ upload: "resume", verifiedChunks: plan.verifiedChunks, pendingChunks: plan.pending.length, totalChunks: plan.totalChunks }));
+  // Bound write attempts and rate to the free RPC tier. Refresh blockhash per
+  // small group; reconcile all signatures before beginning the next group.
+  for (let start = 0; start < plan.pending.length; start += 20) {
+    const group = plan.pending.slice(start, start + 20);
+    const block = await c.getLatestBlockhash("confirmed");
+    const signatures = [];
+    for (const item of group) {
+      const tx = new Transaction({ feePayer: payer.publicKey, recentBlockhash: block.blockhash });
+      tx.add(new TransactionInstruction({ programId: LOADER, keys: [
+        {pubkey: bufferKey, isSigner: false, isWritable: true},
+        {pubkey: authority.publicKey, isSigner: true, isWritable: false},
+      ], data: encodeWrite(item.offset, item.bytes) }));
+      tx.sign(payer, authority);
+      const bytes = tx.serialize();
+      check(bytes.length <= 1232, "Write exceeds packet size");
+      try {
+        signatures.push(await c.sendRawTransaction(bytes, { maxRetries: 0, skipPreflight: false, preflightCommitment: "confirmed" }));
+      } catch (error) {
+        throw new Error(`Buffer write stopped: ${failureCategory(error)}. Run gate4c status`);
+      }
+      await pause(1250);
+    }
+    let complete = false;
+    for (let poll = 0; poll < 25; poll++) {
+      const statuses = (await c.getSignatureStatuses(signatures)).value;
+      check(!statuses.some(status => status?.err), "Buffer write rejected. Run gate4c status");
+      if (statuses.every(status => ["confirmed","finalized"].includes(status?.confirmationStatus))) { complete = true; break; }
+      await pause(1200);
+    }
+    check(complete, "Buffer confirmation pending. Run gate4c status");
+    console.log(JSON.stringify({upload:"confirmed", verifiedChunks:plan.verifiedChunks+start+group.length,totalChunks:plan.totalChunks}));
+  }
+  // Re-read the entire account, not merely signatures, before finalizing.
+  const verified = await inspect(false);
+  if (verified.deployment === "matching") return {alreadyDeployed:true, ...await deploymentReceipt(c)};
+  check(verified.report.shortfall === 0 && verified.buffer.key?.publicKey.equals(bufferKey)
+    && verified.buffer.info?.data.subarray(37).equals(verified.binary), "Buffer not fully verified. Run gate4c status");
+  console.log("Buffer bytes match reviewed binary. Finalizing with authenticated Devnet RPC.");
+  return withProgramKey(async key => {
+    // Private temporary YAML-compatible JSON config: credentials never appear
+    // in argv, output, git, or the user's global Solana configuration.
+    const config = join(dirname(key), "rpc.json");
+    await writeFile(config, JSON.stringify({
+      json_rpc_url: state.rpc.connection.rpcEndpoint,
+      websocket_url: state.rpc.socket,
+      keypair_path: state.roles.deployer.path,
+      commitment: "confirmed", address_labels: {},
+    }), { flag: "wx", mode: 0o600 });
+    check(solana(["genesis-hash"], 30_000, config).trim() === state.rpc.genesis, "CLI RPC is not Devnet");
+    // No ELF argument: CLI finalizes the existing fully verified buffer.
+    const result = JSON.parse(solana(["program", "deploy", "--program-id", key,
+      "--buffer", verified.buffer.path, "--keypair", verified.roles.deployer.path,
+      "--upgrade-authority", verified.roles.upgrade.path, "--max-len", String(verified.binary.length),
+      "--use-rpc", "--output", "json"], 180_000, config));
+    const [program,data] = await c.getMultipleAccountsInfo([ID, DATA], "confirmed");
+    check(classify(program,data,verified.binary) === "matching", "Deployment not confirmed. Run gate4c status");
+    return {deployed:true, ...await deploymentReceipt(c,result.signature)};
   });
 }
 
