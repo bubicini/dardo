@@ -24,10 +24,23 @@ export async function discover(reader, base, signature) {
   return { expected, createdAt, sample };
 }
 
-export function nextObservation(feed, sample, now, createdAt, pool) {
+// Poll more often than the minimum *source timestamp* interval. A five-second
+// wall-clock poll can observe a four-second chain timestamp delta, skip it,
+// then miss the ten-second upper bound. Never change source timestamps.
+export const RELAY_POLL_MS = 2000;
+
+export function observationReason(feed, sample, now, createdAt) {
   const last = asBig(feed.latest.timestamp);
-  if (sample.timestamp < createdAt || sample.timestamp > now || now - sample.timestamp > 15n
-      || sample.sourceSlot <= asBig(feed.sourceSlot) || (last > 0n && sample.timestamp - last < 5n)) return null;
+  if (sample.timestamp < createdAt) return "before-migration";
+  if (sample.timestamp > now) return "source-ahead-of-devnet";
+  if (now - sample.timestamp > 15n) return "source-stale";
+  if (sample.sourceSlot <= asBig(feed.sourceSlot)) return "source-slot-not-advanced";
+  if (last > 0n && sample.timestamp - last < 5n) return "minimum-cadence";
+  return "publish";
+}
+
+export function nextObservation(feed, sample, now, createdAt, pool) {
+  if (observationReason(feed, sample, now, createdAt) !== "publish") return null;
   const prior = BigInt("0x" + feed.latest.markLo.toString(16))
     | (BigInt("0x" + feed.latest.markHi.toString(16)) << 64n);
   const change = prior > sample.mark ? prior - sample.mark : sample.mark - prior;
@@ -37,10 +50,15 @@ export function nextObservation(feed, sample, now, createdAt, pool) {
     mark: sample.mark, depth: sample.depth, volatilityBps: Number(bps > 65535n ? 65535n : bps), sourceValid: true };
 }
 
-export async function relayStep({ reader, expected, readFeed, readClock, createdAt, publish }) {
+export async function relayStep({ reader, expected, readFeed, readClock, createdAt, publish, report = () => {} }) {
   const feed = await readFeed();
   const sample = await observe(reader, expected, Number(asBig(feed.sourceSlot)));
-  const payload = nextObservation(feed, sample, await readClock(), createdAt, expected.pool);
+  const now = await readClock();
+  const last = asBig(feed.latest.timestamp);
+  const reason = observationReason(feed, sample, now, createdAt);
+  report({ reason, sourceSlot: sample.sourceSlot.toString(), sourceTimestamp: sample.timestamp.toString(),
+    sourceAgeSeconds: Number(now - sample.timestamp), gapSeconds: last > 0n ? Number(sample.timestamp - last) : null });
+  const payload = nextObservation(feed, sample, now, createdAt, expected.pool);
   if (!payload) return false;
   await publish(payload);
   return true;
