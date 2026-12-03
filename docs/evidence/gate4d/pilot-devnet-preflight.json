@@ -1,0 +1,25 @@
+{
+  "cluster": "devnet",
+  "slot": 528972081,
+  "program": "GvLxkeuVj4ytT7YQEmRuAJqERcFqKmVWjiGKTk7oXEJM",
+  "programData": "EYnXu1qmsJ5dMfrci11gRYt4GsH2ktNuofzzzfvmMz4g",
+  "upgradeAuthority": "EE3vCjeEFtNjWvVsBMtY7CLrVpptC91WeYGaMTZNfioP",
+  "oldBytes": 640832,
+  "resizeOnUpgrade": true,
+  "removeExtend": false,
+  "extensionBytes": 55072,
+  "pilot": {
+    "bytes": 695904,
+    "sha256": "8cbc0892665699f1495cbe82d6f679490b2c97b7321df9eb4d8cba257854b369"
+  },
+  "exit": {
+    "bytes": 687408,
+    "sha256": "49269d54d0419c5d46dcfeedf268fd9dd2e097a31469eef33002c947095b6f1f"
+  },
+  "idlSha256": "a7e576d53fe58d0c1bebfe1362618bc082a73c33af0f9ac4c6f84ce3bc3aa90d",
+  "payerLamports": 1257791650,
+  "bufferRentLamports": 1792377675,
+  "dataRentIncreaseLamports": 141810400,
+  "conservativePeakRentLamports": 1934188075,
+  "rentShortfallBeforeFeesLamports": 676396425
+}

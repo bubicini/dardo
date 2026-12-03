@@ -22,7 +22,7 @@ export function runFixtureKeeper(options: KeeperOptions) {
 }
 
 export async function runKeeper(options: KeeperOptions & (
-  { mode: "fixture" } | { mode: "live"; preflight: (instruction: TransactionInstruction) => Promise<boolean> }
+  { mode: "fixture" } | { mode: "live" | "pilot"; preflight: (instruction: TransactionInstruction) => Promise<boolean> }
 )) {
   const { client, actor, candidates, snapshot, submit, mode } = options;
   if (candidates.length > 64) throw new RangeError("Keeper batch exceeds 64 candidates");
@@ -59,12 +59,13 @@ export async function runKeeper(options: KeeperOptions & (
     try {
       const coder = client.program.coder.accounts;
       const trade = coder.decode<DardoAccounts["tradePosition"]>("tradePosition", positionAccount.data);
-      const source = mode === "live"
+      const source = mode !== "fixture"
         ? (() => {
             const feed = coder.decode<DardoAccounts["priceFeed"]>("priceFeed", feedAccount.data);
             return { market: feed.market, receivedAt: feed.receivedAt, observedAt: feed.latest.timestamp,
               sequence: feed.latest.sequence, mark: unsigned(feed.latest.markLo) | (unsigned(feed.latest.markHi) << 64n),
-              usable: feed.sourceValid === 1 && (feed.status === 1 || feed.status === 2) };
+              usable: feed.padding === (mode === "pilot" ? 1 : 0)
+                && feed.sourceValid === 1 && (feed.status === 1 || feed.status === 2) };
           })()
         : (() => {
             const feed = coder.decode<DardoAccounts["fixtureFeed"]>("fixtureFeed", feedAccount.data);
@@ -106,7 +107,7 @@ export async function runKeeper(options: KeeperOptions & (
     }
     try {
       const instruction = await client.settle(market, owner, nonce, actor, mode);
-      if (options.mode === "live" && !await options.preflight(instruction)) {
+      if (options.mode !== "fixture" && !await options.preflight(instruction)) {
         results.push("preflight-rejected");
         continue;
       }

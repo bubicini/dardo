@@ -1,7 +1,7 @@
 use anchor_lang::{prelude::*, Discriminator};
 
 use super::custody::{current_mark, initialize_book, CustodyError};
-use crate::state::{custody::*, oracle::*, GlobalConfig, Market, CONFIG_SEED};
+use crate::state::{custody::*, oracle::*, GlobalConfig, Market, CONFIG_SEED, MARKET_VERSION};
 
 pub fn initialize_live_market(
     ctx: Context<InitializeLiveMarket>,
@@ -24,7 +24,8 @@ pub fn initialize_live_market(
         ..
     } = ctx.accounts;
     require!(
-        (5..=10.min(config.max_leverage)).contains(&max_leverage),
+        market.version == MARKET_VERSION
+            && (5..=10.min(config.max_leverage)).contains(&max_leverage),
         CustodyError::RiskLimit
     );
     require!(
@@ -102,6 +103,7 @@ pub struct UsableMark {
     pub age: u64,
     pub volatility_bps: u16,
     pub source_cap: u8,
+    pub pilot: bool,
     publisher: Option<Pubkey>,
 }
 
@@ -145,13 +147,27 @@ pub fn read_mark(
             .checked_sub(feed.source_created_at)
             .and_then(|age| u64::try_from(age).ok())
             .ok_or(OracleError::InvalidTimestamp)?;
+        require!(
+            feed.padding <= super::pilot::PILOT_MODE,
+            OracleError::InvalidFeed
+        );
+        let pilot = feed.padding == super::pilot::PILOT_MODE;
+        let uncertainty = if pilot {
+            assessment
+                .volatility_bps
+                .max(deviation(feed.latest.mark(), assessment.fast))
+                .max(deviation(assessment.fast, assessment.slow))
+        } else {
+            assessment.volatility_bps
+        };
         return Ok(UsableMark {
             mark: feed.latest.mark(),
             sequence: feed.latest.sequence,
             depth: feed.depth,
             age,
-            volatility_bps: assessment.volatility_bps,
+            volatility_bps: uncertainty,
             source_cap: 10,
+            pilot,
             publisher: Some(feed.publisher),
         });
     }
@@ -167,6 +183,7 @@ pub fn read_mark(
         age: 2_592_000,
         volatility_bps: 0,
         source_cap: 100,
+        pilot: false,
         publisher: None,
     })
 }

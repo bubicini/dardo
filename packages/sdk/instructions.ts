@@ -22,7 +22,15 @@ function derive(prefix: string, ...seeds: Uint8Array[]) {
   return PublicKey.findProgramAddressSync([Buffer.from(prefix), ...seeds], DARDO_PROGRAM_ID)[0];
 }
 
-export type SourceMode = "fixture" | "live";
+export type SourceMode = "fixture" | "live" | "pilot";
+
+export function pilotBudgetAddress(market: PublicKey) {
+  return derive("pilot-budget-v1", market.toBytes());
+}
+
+function pilotBudgetMeta(market: PublicKey, mode: SourceMode, isWritable: boolean) {
+  return mode === "pilot" ? [{ pubkey: pilotBudgetAddress(market), isSigner: false, isWritable }] : [];
+}
 export type SourceNetwork = "mainnet" | "devnet";
 
 export function marketAccounts(market: PublicKey, mode: SourceMode = "fixture") {
@@ -32,7 +40,7 @@ export function marketAccounts(market: PublicKey, mode: SourceMode = "fixture") 
     lpVault: derive("lp-vault", key),
     marginVault: derive("margin-vault", key),
     feeVault: derive("fee-vault", key),
-    feed: derive(mode === "live" ? "price-feed" : "fixture-feed", key),
+    feed: derive(mode === "fixture" ? "fixture-feed" : "price-feed", key),
   };
 }
 
@@ -152,7 +160,8 @@ export function dardoInstructions(provider: Pick<AnchorProvider, "connection">) 
       intent: OpenIntent, mode: SourceMode = "fixture") {
       return program.methods.openPosition(...openArgs(side, margin, leverage, intent))
         .accountsStrict({ ...marketAccounts(market, mode), ...traderAccounts(market, owner, intent.nonce),
-          config, owner, rentPayer: owner, systemProgram }).instruction();
+          config, owner, rentPayer: owner, systemProgram })
+        .remainingAccounts(pilotBudgetMeta(market, mode, false)).instruction();
     },
     openDelegated(market: PublicKey, owner: PublicKey, delegate: PublicKey, rentPayer: PublicKey,
       generation: bigint, side: Side, margin: bigint, leverage: number, intent: OpenIntent, mode: SourceMode) {
@@ -161,20 +170,23 @@ export function dardoInstructions(provider: Pick<AnchorProvider, "connection">) 
         .accountsStrict({
           trade: { ...marketAccounts(market, mode), ...trader, config, owner, rentPayer, systemProgram },
           actor: delegate, session: sessionAddress(trader.userMargin),
-        }).instruction();
+        }).remainingAccounts(pilotBudgetMeta(market, mode, false)).instruction();
     },
     close(market: PublicKey, owner: PublicKey, nonce: bigint, intent: CloseIntent, mode: SourceMode = "fixture") {
       return program.methods.closePosition(...closeArgs(nonce, intent))
-        .accountsStrict(finish(market, owner, nonce, owner, mode)).instruction();
+        .accountsStrict(finish(market, owner, nonce, owner, mode))
+        .remainingAccounts(pilotBudgetMeta(market, mode, true)).instruction();
     },
     closeDelegated(market: PublicKey, owner: PublicKey, delegate: PublicKey, generation: bigint,
       nonce: bigint, intent: CloseIntent, mode: SourceMode) {
       const trade = finish(market, owner, nonce, delegate, mode);
       return program.methods.closeDelegated(...closeArgs(nonce, intent), u64(generation))
-        .accountsStrict({ trade, session: sessionAddress(trade.userMargin) }).instruction();
+        .accountsStrict({ trade, session: sessionAddress(trade.userMargin) })
+        .remainingAccounts(pilotBudgetMeta(market, mode, true)).instruction();
     },
     settle(market: PublicKey, owner: PublicKey, nonce: bigint, actor: PublicKey, mode: SourceMode = "fixture") {
-      return program.methods.settlePosition(u64(nonce)).accountsStrict(finish(market, owner, nonce, actor, mode)).instruction();
+      return program.methods.settlePosition(u64(nonce)).accountsStrict(finish(market, owner, nonce, actor, mode))
+        .remainingAccounts(pilotBudgetMeta(market, mode, true)).instruction();
     },
   };
 }

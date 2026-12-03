@@ -3,7 +3,8 @@ use anchor_lang::prelude::*;
 use crate::{
     program::AdaptivePerps,
     state::{
-        GlobalConfig, Market, MarketProposed, CONFIG_SEED, MARKET_SEED, MARKET_VERSION, SOL_QUOTE,
+        GlobalConfig, Market, MarketProposed, CONFIG_SEED, MARKET_SEED, MARKET_VERSION,
+        PILOT_MARKET_VERSION, SOL_QUOTE,
     },
 };
 
@@ -37,7 +38,10 @@ pub fn initialize_config(
 
 pub fn propose_market(ctx: Context<ProposeMarket>, base_mint: Pubkey, version: u16) -> Result<()> {
     require!(
-        base_mint != Pubkey::default() && base_mint != SOL_QUOTE && version == MARKET_VERSION,
+        base_mint != Pubkey::default()
+            && base_mint != SOL_QUOTE
+            && (version == MARKET_VERSION
+                || (cfg!(feature = "gate4d-pilot") && version == PILOT_MARKET_VERSION)),
         MarketError::InvalidMarketIdentity
     );
     let market = &mut ctx.accounts.market;

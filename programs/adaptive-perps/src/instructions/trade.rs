@@ -24,7 +24,15 @@ pub fn open_position(
         ctx.accounts.rent_payer.key(),
         CustodyError::WrongAuthority
     );
-    process_open(ctx.accounts, side, margin, leverage, intent, None)
+    process_open(
+        ctx.accounts,
+        side,
+        margin,
+        leverage,
+        intent,
+        None,
+        ctx.remaining_accounts.first(),
+    )
 }
 
 pub fn open_delegated(
@@ -43,6 +51,7 @@ pub fn open_delegated(
         leverage,
         intent,
         Some((&mut accounts.session, generation, accounts.actor.key())),
+        ctx.remaining_accounts.first(),
     )
 }
 
@@ -53,6 +62,7 @@ fn process_open(
     leverage: u8,
     intent: OpenIntent,
     delegated: Option<(&mut SessionGrant, u64, Pubkey)>,
+    pilot_budget: Option<&AccountInfo>,
 ) -> Result<()> {
     let OpenPosition {
         config,
@@ -112,23 +122,35 @@ fn process_open(
     }
     verify_vaults(book, lp_vault, margin_vault, fee_vault)?;
 
-    let risk = MarketRisk {
-        capital: book.lp_capital,
-        reserved: book.reserved,
-        long_oi: book.long_oi,
-        short_oi: book.short_oi,
-        depth: priced.depth,
-        age: priced.age,
-        volatility_bps: priced.volatility_bps,
-        global_cap: config.max_leverage,
-        market_cap: book.max_leverage,
-        source_cap: priced.source_cap,
-        healthy: true,
-    };
-    require!(
-        leverage <= leverage_limit(risk, side.into(), quote.notional(), quote.reserve()),
-        CustodyError::RiskLimit
-    );
+    if priced.pilot {
+        priced.require_independent_actor(owner.key())?;
+        super::pilot::admit(
+            pilot_budget,
+            book,
+            config.max_leverage,
+            leverage,
+            priced.volatility_bps,
+            quote.reserve(),
+        )?;
+    } else {
+        let risk = MarketRisk {
+            capital: book.lp_capital,
+            reserved: book.reserved,
+            long_oi: book.long_oi,
+            short_oi: book.short_oi,
+            depth: priced.depth,
+            age: priced.age,
+            volatility_bps: priced.volatility_bps,
+            global_cap: config.max_leverage,
+            market_cap: book.max_leverage,
+            source_cap: priced.source_cap,
+            healthy: true,
+        };
+        require!(
+            leverage <= leverage_limit(risk, side.into(), quote.notional(), quote.reserve()),
+            CustodyError::RiskLimit
+        );
+    }
 
     user_margin.free = sub(user_margin.free, debit)?;
     user_margin.locked = add(user_margin.locked, margin)?;
@@ -188,7 +210,13 @@ pub fn close_position(
         intent.expires_at_slot,
         false,
     )?;
-    finish(accounts, priced, false, intent.min_payout)
+    finish(
+        accounts,
+        priced,
+        false,
+        intent.min_payout,
+        ctx.remaining_accounts.first(),
+    )
 }
 
 pub fn close_delegated(
@@ -214,7 +242,13 @@ pub fn close_delegated(
         intent.expires_at_slot,
         false,
     )?;
-    finish(trade, priced, false, intent.min_payout)
+    finish(
+        trade,
+        priced,
+        false,
+        intent.min_payout,
+        ctx.remaining_accounts.first(),
+    )
 }
 
 pub fn settle_position(ctx: Context<FinishPosition>, _nonce: u64) -> Result<()> {
@@ -224,7 +258,13 @@ pub fn settle_position(ctx: Context<FinishPosition>, _nonce: u64) -> Result<()> 
         &Clock::get()?,
         false,
     )?;
-    finish(ctx.accounts, priced, true, 0)
+    finish(
+        ctx.accounts,
+        priced,
+        true,
+        0,
+        ctx.remaining_accounts.first(),
+    )
 }
 
 fn finish(
@@ -232,6 +272,7 @@ fn finish(
     priced: UsableMark,
     permissionless: bool,
     min_payout: u64,
+    pilot_budget: Option<&AccountInfo>,
 ) -> Result<()> {
     let FinishPosition {
         book,
@@ -268,6 +309,14 @@ fn finish(
 
     let pnl_amount =
         u64::try_from(quote.pnl.unsigned_abs()).map_err(|_| CustodyError::Arithmetic)?;
+    if priced.pilot {
+        super::pilot::charge(
+            pilot_budget,
+            book,
+            position.reserve,
+            if quote.pnl > 0 { pnl_amount } else { 0 },
+        )?;
+    }
     book.reserved = sub(book.reserved, position.reserve)?;
     let oi = directional_oi(book, position.side.into());
     *oi = sub(*oi, position.notional)?;

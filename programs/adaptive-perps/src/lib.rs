@@ -6,7 +6,7 @@ pub mod risk;
 pub mod state;
 
 use instructions::markets::*;
-use instructions::{custody::*, oracle::*, session::*, trade::*};
+use instructions::{custody::*, oracle::*, pilot::*, session::*, trade::*};
 use state::{
     custody::{CloseIntent, OpenIntent, TradeSide},
     oracle::{PriceUpdate, SourceNetwork},
@@ -61,6 +61,19 @@ pub mod adaptive_perps {
             created_at,
             network,
         )
+    }
+
+    pub fn initialize_pilot_envelope(ctx: Context<InitializePilotEnvelope>, cap: u64) -> Result<()> {
+        instructions::pilot::initialize_pilot_envelope(ctx, cap)
+    }
+
+    pub fn initialize_pilot_market(
+        ctx: Context<InitializePilotMarket>,
+        cap: u64,
+        initial_capital: u64,
+        publisher: Pubkey,
+    ) -> Result<()> {
+        instructions::pilot::initialize_pilot_market(ctx, cap, initial_capital, publisher)
     }
 
     pub fn update_price(ctx: Context<UpdatePrice>, update: PriceUpdate) -> Result<()> {

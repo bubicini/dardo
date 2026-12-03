@@ -288,7 +288,7 @@ fn duration(end: i64, start: i64) -> u64 {
     end.saturating_sub(start).max(0) as u64
 }
 
-fn deviation(mark: u128, reference: u128) -> u16 {
+pub(crate) fn deviation(mark: u128, reference: u128) -> u16 {
     if reference == 0 {
         return u16::MAX;
     }

@@ -2,7 +2,7 @@ use anchor_lang::{prelude::*, system_program};
 
 use crate::{
     math::{self, shares::Pool, MathError},
-    state::{custody::*, GlobalConfig, Market, CONFIG_SEED},
+    state::{custody::*, GlobalConfig, Market, CONFIG_SEED, MARKET_VERSION},
 };
 
 pub fn initialize_market_vaults(
@@ -11,7 +11,7 @@ pub fn initialize_market_vaults(
     oracle: Pubkey,
 ) -> Result<()> {
     require!(
-        cfg!(feature = "gate2-fixtures"),
+        cfg!(feature = "gate2-fixtures") && ctx.accounts.market.version == MARKET_VERSION,
         CustodyError::FixturesDisabled
     );
     require!(
@@ -76,12 +76,16 @@ pub fn publish_fixture_price(
 }
 
 pub fn activate_market(ctx: Context<ActivateMarket>) -> Result<()> {
-    super::oracle::read_mark(
+    let mark = super::oracle::read_mark(
         &ctx.accounts.feed,
         ctx.accounts.book.market,
         &Clock::get()?,
         true,
     )?;
+    require!(
+        !mark.pilot || cfg!(feature = "gate4d-pilot"),
+        CustodyError::RiskLimit
+    );
     let book = &mut ctx.accounts.book;
     require!(
         book.lp_capital > 0 && book.total_shares > 0,
@@ -190,7 +194,7 @@ fn pool(book: &MarketBook) -> Result<Pool> {
     })
 }
 
-fn deposit<'info>(
+pub(super) fn deposit<'info>(
     owner: &Signer<'info>,
     vault: &Account<'info, NativeVault>,
     system: &Program<'info, System>,

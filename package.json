@@ -8,6 +8,8 @@
   "scripts": {
     "setup:check": "bash scripts/check-toolchain.sh",
     "build:program": "bash scripts/build-program.sh",
+    "build:pilot": "bash scripts/gate4d/build-pilot.sh",
+    "test:pilot": "node --test tests/pilot/*.test.mjs",
     "build:fixture": "bash scripts/build-fixture.sh",
     "generate:idl": "pnpm build:program",
     "test:reference": "python3 -m unittest discover -s reference -v",
@@ -17,7 +19,7 @@
     "build:web": "pnpm --filter @adaptive-perps/web build",
     "typecheck": "pnpm --filter @adaptive-perps/web typecheck",
     "dev": "pnpm --filter @adaptive-perps/web dev",
-    "verify": "pnpm test:math && pnpm test:replay && pnpm build:program && pnpm build:fixture && pnpm test:live && pnpm test:local && pnpm -r typecheck && pnpm build:web && pnpm test:browser && DARDO_VERIFY_UI=1 pnpm test:validator",
+    "verify": "pnpm test:math && pnpm test:replay && pnpm build:program && pnpm build:fixture && pnpm test:live && pnpm test:local && pnpm build:pilot && pnpm test:pilot && pnpm -r typecheck && pnpm build:web && pnpm test:browser && DARDO_VERIFY_UI=1 pnpm test:validator",
     "test:math": "pnpm test:reference && cargo test --locked -p adaptive-perps && node --test tests/fixtures/golden.test.mjs",
     "test:validator": "bash scripts/test-validator.sh",
     "test:replay": "node --test tests/fixtures/replay.test.mjs",

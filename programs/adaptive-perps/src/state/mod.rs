@@ -5,6 +5,7 @@ pub const MARKET_SEED: &[u8] = b"market";
 // Market identity uses Solana's canonical native SOL mint address.
 pub const SOL_QUOTE: Pubkey = pubkey!("So11111111111111111111111111111111111111112");
 pub const MARKET_VERSION: u16 = 1;
+pub const PILOT_MARKET_VERSION: u16 = 3;
 
 #[account]
 #[derive(InitSpace)]

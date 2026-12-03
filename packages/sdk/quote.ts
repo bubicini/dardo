@@ -1,7 +1,8 @@
 const BPS = 10_000n;
 export const U64_MAX = (1n << 64n) - 1n;
+export const MIN_MARGIN = 10_000n;
 export const PRICE_MAX = 100_000_000_000_000_000_000_000n;
-const MAX_NOTIONAL = 1_000_000_000_000_000n;
+export const MAX_NOTIONAL = 1_000_000_000_000_000n;
 
 export type Side = "long" | "short";
 export interface Terms {
@@ -32,7 +33,7 @@ function ceilDiv(a: bigint, b: bigint): bigint {
 export function quote(input: QuoteInput) {
   const { margin, leverage, entry, mark, side, permissionless, terms } = input;
   const { cap, openBps, closeBps, koBps, rewardCap } = terms;
-  if (margin < 10_000n || margin > U64_MAX || leverage < 1n || leverage > 100n ||
+  if (margin < MIN_MARGIN || margin > U64_MAX || leverage < 1n || leverage > 100n ||
       cap < 1n || cap > 4n || entry < 1n || entry > PRICE_MAX ||
       openBps < 0n || openBps > BPS || closeBps < 0n ||
       closeBps > BPS || koBps < 1n || koBps >= BPS || rewardCap < 0n ||

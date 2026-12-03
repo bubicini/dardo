@@ -11,6 +11,7 @@
   },
   "exports": {
     "./quote": "./quote.ts",
+    "./pilot": "./pilot.ts",
     "./local-balances": "./local-balances.ts",
     "./instructions": "./instructions.ts",
     "./replay": "./replay.ts",
