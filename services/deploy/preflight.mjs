@@ -13,6 +13,7 @@ import { PROGRAM_ID, BIN_SHA, IDL_SHA, APPROVED, ROLE_FLOORS, LP_AMOUNT, MARGIN_
 import { LOADER, planChunks, writeChunkSize, writeTransaction, failureCategory, PRIORITY_MICROLAMPORTS } from "./upload-plan.mjs";
 import { awaitExpiry, MAX_WRITE_ATTEMPTS } from "./upload-confirm.mjs";
 import { uploadBuffer } from "./upload.mjs";
+import { findDeploymentReceipt } from "./deployment-receipt.mjs";
 
 const absolutePaths = {
   binary: fileURLToPath(new URL("../../target/deploy/adaptive_perps.so", import.meta.url)),
@@ -278,19 +279,7 @@ export async function finalizeBuffer({ rpc, programKeyPath, programId, bufferPat
 }
 
 async function deploymentReceipt(connection, hint, programId = ID) {
-  const newest = await connection.getSignaturesForAddress(programId, { limit: 12 }, "confirmed");
-  const candidates = new Set([hint, ...newest.filter(row => !row.err).map(row => row.signature)]
-    .filter(s => typeof s === "string" && /^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(s)));
-  for (const signature of candidates) {
-    const tx = await connection.getTransaction(signature, { commitment:"confirmed", maxSupportedTransactionVersion:0 });
-    if (!tx?.meta || tx.meta.err) continue;
-    const msg = tx.transaction.message;
-    const keys = msg.getAccountKeys({ accountKeysFromLookups: tx.meta.loadedAddresses });
-    if (msg.compiledInstructions.some(ix => keys.get(ix.programIdIndex)?.equals(LOADER)
-        && Buffer.from(ix.data).subarray(0,4).equals(Buffer.from([2,0,0,0]))
-        && keys.get(ix.accountKeyIndexes[2])?.equals(programId))) {
-      return { signature, slot: tx.slot, ...(programId.equals(ID) && { explorer: `https://explorer.solana.com/tx/${signature}?cluster=devnet` }) };
-    }
-  }
-  throw new Error("Matching program found but confirmed deployment receipt is unavailable");
+  const receipt = await findDeploymentReceipt(connection, programId, hint);
+  if (!programId.equals(ID)) return receipt;
+  return { ...receipt, explorer: `https://explorer.solana.com/tx/${receipt.signature}?cluster=devnet` };
 }
