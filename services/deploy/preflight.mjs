@@ -5,12 +5,13 @@ import { tmpdir, homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { join, basename, dirname } from "node:path";
 import { execFileSync } from "node:child_process";
-import { Keypair, PublicKey, Transaction, TransactionInstruction } from "@solana/web3.js";
+import { Keypair, PublicKey, Transaction, TransactionInstruction, ComputeBudgetProgram } from "@solana/web3.js";
 import { dardoInstructions } from "../../packages/sdk/instructions.ts";
 import { helius, requireCluster, pause } from "../live/runtime.mjs";
 import { PROGRAM_ID, BIN_SHA, IDL_SHA, APPROVED, ROLE_FLOORS, LP_AMOUNT, MARGIN_AMOUNT } from "./manifest.mjs";
 
-import { planChunks, encodeWrite, failureCategory } from "./upload-plan.mjs";
+import { planChunks, encodeWrite, failureCategory, CHUNK_BYTES } from "./upload-plan.mjs";
+import { awaitBatch, awaitExpiry, remainingGroup, MAX_WRITE_ATTEMPTS, WRITE_GROUP_SIZE, PRIORITY_MICROLAMPORTS } from "./upload-confirm.mjs";
 
 const absolutePaths = {
   binary: fileURLToPath(new URL("../../target/deploy/adaptive_perps.so", import.meta.url)),
@@ -112,12 +113,12 @@ async function withProgramKey(run) {
   }
 }
 
-async function managedBuffer(connection) {
+async function managedBuffer(connection, config = "confirmed") {
   const path = join(custody, "dardo-buffer-keypair.json");
   try {
     await secure(path);
     const key = Keypair.fromSecretKey(Uint8Array.from(JSON.parse(await readFile(path, "utf8"))));
-    const info = await connection.getAccountInfo(key.publicKey);
+    const info = await connection.getAccountInfo(key.publicKey, config);
     if (info) check(info.owner.equals(LOADER) && info.data.length >= 37
       && info.data.readUInt32LE(0) === 1 && info.data[4] === 1
       && new PublicKey(info.data.subarray(5, 37)).toBase58() === APPROVED.upgrade, "Unknown partial buffer state");
@@ -166,14 +167,19 @@ export async function inspect(requireBackup) {
   // upgradeable loader recycles the funded buffer at finalization.
   const { blockhash } = await connection.getLatestBlockhash("confirmed");
   const example = new Transaction({ feePayer: roles.deployer.key.publicKey, recentBlockhash:blockhash });
-  example.add(new TransactionInstruction({ programId:LOADER, data:Buffer.alloc(916), keys:[
+  example.add(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: PRIORITY_MICROLAMPORTS }));
+  example.add(new TransactionInstruction({ programId:LOADER, data:encodeWrite(0, Buffer.alloc(CHUNK_BYTES)), keys:[
     { pubkey: DATA, isSigner:false, isWritable:true },
     { pubkey: roles.upgrade.key.publicKey, isSigner:true, isWritable:false },
   ] }));
   const sampleWriteFee = (await connection.getFeeForMessage(example.compileMessage(),"confirmed")).value;
   check(Number.isSafeInteger(sampleWriteFee) && sampleWriteFee>0,"Unable to quote Devnet upload fee");
-  const uploadFeeEstimate = Math.ceil(binary.length/900)*sampleWriteFee;
-  const feeReserve = Math.max(30_000_000,uploadFeeEstimate*2+64*sampleWriteFee);
+  const totalChunks = Math.ceil(binary.length/CHUNK_BYTES);
+  const uploadFeeEstimate = totalChunks*sampleWriteFee;
+  // Conservative fee ceiling: up to 1.4M compute units, with the fixed price,
+  // in addition to the observed message fee. Reserve all bounded attempts.
+  const worstWriteFee = sampleWriteFee + Math.ceil(1_400_000*PRIORITY_MICROLAMPORTS/1_000_000);
+  const feeReserve = Math.max(30_000_000,totalChunks*MAX_WRITE_ATTEMPTS*worstWriteFee+64*sampleWriteFee);
   const deploymentRent = deployment === "absent" ? Math.max(0, programRent + dataRent - (buffer.info?.lamports ?? 0)) : 0;
   const needed = deploymentRent + accountRent + topUps + LP_AMOUNT + MARGIN_AMOUNT + feeReserve;
   if (requireBackup) await withProgramKey(async () => {});
@@ -211,50 +217,79 @@ export async function deploy(state) {
 }
 
 // Recovery deliberately requires an already-funded reviewed buffer. It never allocates
-// another buffer, changes authorities, closes accounts, or retries ambiguous writes.
+// another buffer, changes authorities, closes accounts, or re-signs unexpired writes.
 export async function resume(state) {
   if (state.deployment === "matching") return { alreadyDeployed: true, ...await deploymentReceipt(state.rpc.connection) };
   check(state.report.shortfall === 0, "Insufficient Devnet payer balance");
   check(state.buffer.key && state.buffer.info, "No funded managed buffer to resume");
   await withProgramKey(async () => {});
   await requireCluster(state.rpc);
+  // Previous uploader did not record blockhashes. Before submitting new
+  // writes, expire a fresh validity window and re-read the funded buffer.
+  // This also prevents an interrupted earlier recovery from being re-signed
+  // while old submissions can still land. Never run two uploaders.
+  if (planChunks(state.binary,state.buffer.info.data.subarray(37)).pending.length) {
+    const barrier = await state.rpc.connection.getLatestBlockhash("confirmed");
+    console.log("Reconciling earlier submissions before new writes.");
+    await awaitExpiry({ readHeight:()=>state.rpc.connection.getBlockHeight("finalized"),
+      lastValidBlockHeight:barrier.lastValidBlockHeight, sleep:pause });
+    state = await inspect(false);
+    if (state.deployment === "matching") return {alreadyDeployed:true, ...await deploymentReceipt(state.rpc.connection)};
+    check(state.report.shortfall === 0 && state.buffer.key && state.buffer.info, "Funded buffer or budget changed. Run gate4c status");
+  }
   const c = state.rpc.connection;
   const payer = state.roles.deployer.key;
   const authority = state.roles.upgrade.key;
   const bufferKey = state.buffer.key.publicKey;
   const plan = planChunks(state.binary, state.buffer.info.data.subarray(37));
-  console.log(JSON.stringify({ upload: "resume", verifiedChunks: plan.verifiedChunks, pendingChunks: plan.pending.length, totalChunks: plan.totalChunks }));
-  // Bound write attempts and rate to the free RPC tier. Refresh blockhash per
-  // small group; reconcile all signatures before beginning the next group.
-  for (let start = 0; start < plan.pending.length; start += 20) {
-    const group = plan.pending.slice(start, start + 20);
-    const block = await c.getLatestBlockhash("confirmed");
-    const signatures = [];
-    for (const item of group) {
-      const tx = new Transaction({ feePayer: payer.publicKey, recentBlockhash: block.blockhash });
-      tx.add(new TransactionInstruction({ programId: LOADER, keys: [
-        {pubkey: bufferKey, isSigner: false, isWritable: true},
-        {pubkey: authority.publicKey, isSigner: true, isWritable: false},
-      ], data: encodeWrite(item.offset, item.bytes) }));
-      tx.sign(payer, authority);
-      const bytes = tx.serialize();
-      check(bytes.length <= 1232, "Write exceeds packet size");
-      try {
-        signatures.push(await c.sendRawTransaction(bytes, { maxRetries: 0, skipPreflight: false, preflightCommitment: "confirmed" }));
-      } catch (error) {
-        throw new Error(`Buffer write stopped: ${failureCategory(error)}. Run gate4c status`);
+  console.log(JSON.stringify({ upload: "resume", verifiedChunks: plan.verifiedChunks, pendingChunks: plan.pending.length, totalChunks: plan.totalChunks,
+    priorityMicroLamports: PRIORITY_MICROLAMPORTS }));
+  // RPC default rebroadcasts the same signed transaction until expiry.
+  // New signatures are allowed only after finalized height exceeds validity
+  // and a fresh account read identifies the still-missing byte ranges.
+  for (let start = 0; start < plan.pending.length; start += WRITE_GROUP_SIZE) {
+    const group = plan.pending.slice(start,start+WRITE_GROUP_SIZE);
+    let missing = group;
+    for (let attempt = 1; missing.length && attempt <= MAX_WRITE_ATTEMPTS; attempt++) {
+      const block = await c.getLatestBlockhash("confirmed");
+      const signatures = [];
+      for (const item of missing) {
+        const tx = new Transaction({ feePayer: payer.publicKey, recentBlockhash: block.blockhash });
+        tx.add(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: PRIORITY_MICROLAMPORTS }));
+        tx.add(new TransactionInstruction({ programId: LOADER, keys: [
+          {pubkey: bufferKey, isSigner: false, isWritable: true},
+          {pubkey: authority.publicKey, isSigner: true, isWritable: false},
+        ], data: encodeWrite(item.offset, item.bytes) }));
+        tx.sign(payer, authority);
+        const bytes = tx.serialize();
+        check(bytes.length <= 1232, "Write exceeds packet size");
+        try {
+          signatures.push(await c.sendRawTransaction(bytes, { skipPreflight:false, preflightCommitment:"confirmed" }));
+        } catch (error) {
+          throw new Error(`Buffer write stopped: ${failureCategory(error)}. Run gate4c status`);
+        }
+        await pause(1250);
       }
-      await pause(1250);
+      console.log(JSON.stringify({upload:"submitted",attempt,count:signatures.length,lastValidBlockHeight:block.lastValidBlockHeight}));
+      const resolution = await awaitBatch({
+        readStatuses:async()=> (await c.getSignatureStatuses(signatures)).value,
+        readHeight:()=>c.getBlockHeight("finalized"),
+        lastValidBlockHeight:block.lastValidBlockHeight, count:signatures.length, sleep:pause,
+        onPending:details=>console.log(JSON.stringify({upload:"awaiting-confirmation",...details})),
+      });
+      const current = await managedBuffer(c,resolution);
+      check(current.key?.publicKey.equals(bufferKey) && current.info, "Managed buffer changed. Run gate4c status");
+      const data = current.info.data.subarray(37);
+      planChunks(state.binary,data); // reject unexpected bytes anywhere
+      missing = remainingGroup(group,data);
+      if (resolution.commitment === "confirmed") {
+        check(missing.length === 0, "Confirmed writes not visible in buffer. Run gate4c status");
+      } else if (missing.length) {
+        console.log(JSON.stringify({upload:"expired",attempt,remaining:missing.length}));
+      }
     }
-    let complete = false;
-    for (let poll = 0; poll < 25; poll++) {
-      const statuses = (await c.getSignatureStatuses(signatures)).value;
-      check(!statuses.some(status => status?.err), "Buffer write rejected. Run gate4c status");
-      if (statuses.every(status => ["confirmed","finalized"].includes(status?.confirmationStatus))) { complete = true; break; }
-      await pause(1200);
-    }
-    check(complete, "Buffer confirmation pending. Run gate4c status");
-    console.log(JSON.stringify({upload:"confirmed", verifiedChunks:plan.verifiedChunks+start+group.length,totalChunks:plan.totalChunks}));
+    check(missing.length === 0, "Bounded buffer retries exhausted. Run gate4c status");
+    console.log(JSON.stringify({upload:"confirmed",verifiedChunks:plan.verifiedChunks+start+group.length,totalChunks:plan.totalChunks}));
   }
   // Re-read the entire account, not merely signatures, before finalizing.
   const verified = await inspect(false);
