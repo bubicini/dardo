@@ -6,6 +6,9 @@ umask 077
 # This review branch keeps the operational Gate 4C build at the deployed tree.
 # Gate 4D and its exit-only binary are built by pnpm build:pilot instead.
 gate4c=4a234bbec5010abfac83cf2f0582fa11a75660ed
+if ! git cat-file -e "$gate4c^{commit}" 2>/dev/null; then
+  git fetch --no-tags --depth=1 origin "$gate4c"
+fi
 root=$PWD
 mkdir -p target/deploy target/idl target/types
 stage=$(mktemp -d "$root/target/gate4c-build.XXXXXX")
