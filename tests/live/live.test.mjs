@@ -161,3 +161,59 @@ test("IDL fee offsets: both accrued fields are independent of fee-mode booleans"
   data[0].data.writeBigUInt64LE(10_205_000_000_000n, 279);
   assert.throws(() => decodeSnapshot(canonical, data), /unbacked-quote-reserve/);
 });
+
+
+test("faster relay polling preserves genuine five-to-ten-second sample gaps under timestamp jitter", async () => {
+  const { RELAY_POLL_MS } = await import("../../services/live/relay.mjs");
+  assert.equal(RELAY_POLL_MS, 2000);
+  const feed = { sourceSlot: 0n, latest: { timestamp: 0n, sequence: 0n, markLo: 0n, markHi: 0n } };
+  let timestamp, slot, now;
+  const published = [], reports = [];
+  const step = () => relayStep({
+    expected: canonical, createdAt: 1n, readFeed: async () => feed, readClock: async () => now,
+    reader: {
+      snapshot: async (_, min) => {
+        assert.equal(min, Number(feed.sourceSlot));
+        return { context: { slot }, value: syntheticAccounts(canonical) };
+      },
+      blockTime: async () => timestamp,
+    },
+    report: details => reports.push(details),
+    publish: async observation => {
+      assert.equal(observation.timestamp, BigInt(timestamp));
+      published.push(observation.timestamp);
+      feed.sourceSlot = observation.sourceSlot;
+      feed.latest = { timestamp: observation.timestamp, sequence: observation.sequence,
+        markLo: observation.mark, markHi: 0n };
+    },
+  });
+  // Deterministic source clock jitter; confirmed timestamps are never fabricated.
+  for (let elapsed=0; elapsed<=330; elapsed+=RELAY_POLL_MS/1000) {
+    now=BigInt(100+elapsed);
+    timestamp=Number(now)-((elapsed/2)%3===1 ? 1 : 0);
+    slot=1000+elapsed;
+    await step();
+  }
+  assert.ok(published.at(-1)-published[0]>=300n);
+  assert.ok(published.slice(1).every((stamp,i)=>stamp-published[i]>=5n && stamp-published[i]<=10n));
+  assert.ok(reports.some(row=>row.reason==="minimum-cadence"));
+  assert.ok(reports.filter(row=>row.reason==="publish").every(row=>row.sourceAgeSeconds>=0 && row.sourceAgeSeconds<=15));
+});
+
+test("oracle skip reasons preserve freshness, monotonicity and genuine recovery after a gap", async () => {
+  const { observationReason, nextObservation } = await import("../../services/live/relay.mjs");
+  const feed={ sourceSlot:10n, latest:{ timestamp:100n, sequence:7n, markLo:10n**18n, markHi:0n } };
+  const sample={ timestamp:105n, sourceSlot:11n, mark:10n**18n, depth:50_000_000_000n };
+  for (const [row, now, reason] of [
+    [{...sample,timestamp:104n},105n,"minimum-cadence"],
+    [{...sample,sourceSlot:10n},105n,"source-slot-not-advanced"],
+    [sample,104n,"source-ahead-of-devnet"],
+    [sample,121n,"source-stale"],
+  ]) {
+    assert.equal(observationReason(feed,row,now,1n),reason);
+    assert.equal(nextObservation(feed,row,now,1n,canonical.pool),null);
+  }
+  // A genuine late observation is permitted; the on-chain ring resets and warms up.
+  const recovery={...sample,timestamp:120n};
+  assert.equal(nextObservation(feed,recovery,120n,1n,canonical.pool).timestamp,120n);
+});
