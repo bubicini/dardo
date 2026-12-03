@@ -32,7 +32,7 @@ try {
   const names = Object.keys(targets);
   const keys = [payer, ...names.map(name => new PublicKey(targets[name][0]))];
   phase = "read confirmed balances and calculate only missing funding";
-  const read = () => c.getMultipleAccountsInfoAndContext(keys, { commitment: "confirmed", minContextSlot: quote.slot });
+  const read = (minContextSlot = quote.slot) => c.getMultipleAccountsInfoAndContext(keys, { commitment: "confirmed", minContextSlot });
   const before = await read();
   const balances = before.value.map(a => a?.lamports ?? 0);
   const floors = names.map(name => Math.max(targets[name][1], quote.demoFloors[name]));
@@ -48,6 +48,7 @@ try {
     requiredReserve: quote.needed, topups: Object.fromEntries(names.map((n,i)=>[n,topups[i]])),
     feeLamports: txFee, missingLamports: Math.max(0,quote.needed + total + txFee - balances[0]) }, null, 2));
   assert(balances[0] >= quote.needed + total + txFee, "Insufficient funds; nothing transferred");
+  let confirmedSlot = before.context.slot;
   if (instructions.length) {
     phase = "verify local deployer signer";
     const handle = await open(join(custody,"dardo-deployer-keypair.json"),constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -61,9 +62,10 @@ try {
     phase = "atomic Devnet-only topups";
     const receipt = await submit(c,instructions,[key],"pilot-role-funding",payer,before.context.slot);
     console.log(JSON.stringify(receipt));
+    confirmedSlot = Math.max(confirmedSlot, receipt.slot);
   }
   phase = "reconcile confirmed balances";
-  const after = await read();
+  const after = await read(confirmedSlot);
   const actual = after.value.map(a=>a?.lamports??0);
   console.log(JSON.stringify({ slot:after.context.slot, deployer:actual[0], ...Object.fromEntries(names.map((n,i)=>[n,actual[i+1]])) },null,2));
   assert(actual[0]>=quote.needed && floors.every((floor,i)=>actual[i+1]>=floor), "Funding not reconciled");
