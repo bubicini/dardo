@@ -23,3 +23,7 @@ Use the already verified candidate artifact and the already installed pinned too
 | Smoke | `bash scripts/gate4c-sbpfv3.sh smoke --confirm` | After separate authorization, checks executable, ProgramData and the receipt before invoking the existing live smoke. |
 
 The new replacement key is stored privately under the existing custody directory and retained across runs. The rotation receipt is discovered through the old buffer address after an interruption. If the output reports an uncertain submission, reconcile status before repeating a write phase. Rotate never initiates an upload or finalization. Devnet publication and smoke remain pending separate authorization.
+
+## Verification
+
+Full `pnpm verify` passed for `a394c31` in the existing CI. Local verification also passed 29 live-service and five LiteSVM tests against the existing candidate. The Agave 4.5.0-rc.1 integration exercised the connected operations, including wrong signers, an aliased replacement, insufficient budget, rejected simulation, atomic rollback, restart and receipt recovery, guarded finalization and the smoke entry guard. The loopback upload recovered 760 ranges for 8056000 lamports, and the pinned CLI receipt was verified at local slot 1019. The two loader simulations consumed 2820 CU each. No Devnet transaction was sent from Cloud. [Passing CI](https://github.com/bubicini/dardo/actions/runs/47041926342)
