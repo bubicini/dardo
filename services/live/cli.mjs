@@ -1,7 +1,7 @@
 import { PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
 import { DARDO_PROGRAM_ID, dardoInstructions, marketAccounts } from "../../packages/sdk/instructions.ts";
 import { AMM, WSOL } from "./pumpswap.mjs";
-import { discover, relayStep, asBig } from "./relay.mjs";
+import { discover, relayStep, asBig, RELAY_POLL_MS } from "./relay.mjs";
 import { liveKeeper } from "./keeper.mjs";
 import { devnetSender, helius, listen, pause, requireCluster, signer, sourceReader } from "./runtime.mjs";
 
@@ -27,8 +27,19 @@ async function checkSocket(rpc) {
   });
 }
 
-async function cycle(name, tick, wss) {
-  let delay = 5000;
+function relayErrorCategory(error) {
+  const message = String(error?.message ?? "");
+  if (/429|rate limit|too many requests/i.test(message)) return "rpc-rate-limit";
+  if (/minimum context slot|minContextSlot/i.test(message)) return "rpc-context-slot";
+  if (/timeout|timed out|aborted/i.test(message) || error?.name === "TimeoutError") return "rpc-timeout";
+  if (/Confirmation pending/i.test(message)) return "confirmation-pending";
+  if (/Transaction rejected|simulation failed/i.test(message)) return "transaction-rejected";
+  if (/unbacked-|unsupported-pool|wrong-account|invalid-vault|missing-source-time|swaps-disabled/i.test(message)) return "source-validation";
+  return "rpc-or-runtime";
+}
+
+async function cycle(name, tick, wss, interval = 5000) {
+  let delay = interval;
   let lastSuccess = null;
   while (!halt.signal.aborted) {
     const start = Date.now();
@@ -36,10 +47,10 @@ async function cycle(name, tick, wss) {
       const data = await tick();
       lastSuccess = new Date().toISOString();
       log(name, "ok", { wss: wss(), lastSuccess, ...data });
-      delay = 5000;
-    } catch {
-      log(name, "degraded", { wss: wss(), lastSuccess, retrySeconds: delay / 1000 });
+      delay = interval;
+    } catch (error) {
       delay = Math.min(delay * 2, 30_000);
+      log(name, "degraded", { wss: wss(), lastSuccess, retrySeconds: delay / 1000, category: relayErrorCategory(error) });
     }
     await pause(Math.max(1000, delay - (Date.now() - start)));
   }
@@ -117,15 +128,17 @@ async function main() {
       || asBig(registered.createdAt) !== createdAt) throw new Error("Registration mismatch");
 
   let wss = false;
-  let hint = null;
   const stop = listen(source.socket, {
     method: "accountSubscribe", params: [expected.quoteVault.toBase58(), { commitment: "confirmed", encoding: "base64" }],
-  }, event => { hint = event?.context?.slot ?? null; }, state => { wss = state; if (!state) hint = null; }, halt.signal);
+  }, () => {}, state => { wss = state; }, halt.signal);
   try {
     await cycle(mode, async () => {
+      let observation;
+      // The confirmed HTTP snapshot must advance the on-chain source slot.
+      // A newer WSS hint is not a required minimum for a different RPC node.
       const published = await relayStep({
-        reader: { ...reader, snapshot: (keys, slot) => reader.snapshot(keys, Math.max(slot ?? 0, hint ?? 0)) },
-        expected, createdAt, readFeed,
+        reader, expected, createdAt, readFeed,
+        report: details => { observation = details; },
         readClock: async () => (await target.connection.getAccountInfo(SYSVAR_CLOCK_PUBKEY)).data.readBigInt64LE(32),
         publish: async observation => {
           const receipt = await sender.submit(await client.updatePrice(market, actor.publicKey, observation));
@@ -133,8 +146,8 @@ async function main() {
             explorer: `https://explorer.solana.com/tx/${receipt.signature}?cluster=devnet` });
         },
       });
-      return { published };
-    }, () => wss);
+      return { published, ...observation };
+    }, () => wss, RELAY_POLL_MS);
   } finally { stop(); }
 }
 
