@@ -15,6 +15,8 @@ use crate::{
 pub const PILOT_GLOBAL: &[u8] = b"pilot-global-v1";
 pub const PILOT_BUDGET: &[u8] = b"pilot-budget-v1";
 pub const PILOT_MODE: u8 = 1;
+// Gate 4C's admission rejects all positive leverage on this book.
+pub const PILOT_BOOK_CAP: u8 = 0;
 pub const PILOT_SOURCE_VERSION: u16 = 2;
 
 #[account]
@@ -77,7 +79,7 @@ pub fn initialize_pilot_market(
         &mut venue.book,
         market,
         venue.config.key(),
-        venue.config.max_leverage,
+        PILOT_BOOK_CAP,
     );
     venue.book.lp_capital = initial_capital;
     venue.book.total_shares = initial_capital;
@@ -118,7 +120,7 @@ pub fn initialize_pilot_market(
     Ok(())
 }
 
-fn load_budget(info: Option<&AccountInfo>, market: Pubkey) -> Result<PilotBudget> {
+pub(super) fn load_budget(info: Option<&AccountInfo>, market: Pubkey) -> Result<PilotBudget> {
     let info = info.ok_or(CustodyError::RiskLimit)?;
     let expected = Pubkey::find_program_address(&[PILOT_BUDGET, market.as_ref()], &crate::ID).0;
     require_keys_eq!(info.key(), expected, CustodyError::RiskLimit);
@@ -140,7 +142,7 @@ pub(super) fn admit(
     require!(cfg!(feature = "gate4d-pilot"), CustodyError::RiskLimit);
     let budget = load_budget(info, book.market)?;
     require!(
-        leverage <= pilot::leverage_ceiling(global, book.max_leverage, error_bps)
+        leverage <= pilot::leverage_ceiling(global, 100, error_bps)
             && pilot::available_reserve(book.lp_capital, budget.cap, budget.spent, book.reserved)
                 .is_some_and(|available| reserve <= available),
         CustodyError::RiskLimit

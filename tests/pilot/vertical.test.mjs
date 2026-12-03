@@ -100,9 +100,12 @@ test("candidate SBPFv3 executes liability admission, owner and permissionless se
       const owner = user.publicKey;
       const userMargin = marginAddress(market, owner);
       send(user, await ix("initializeUserMargin", [], { book, userMargin, owner, systemProgram }));
-      send(user, await ix("depositMargin", [bn(user === publisher ? SOL / 4n : 210n * SOL)], {
+      const deposit = await ix("depositMargin", [bn(user === publisher ? SOL / 4n : 210n * SOL)], {
         book, marginVault, userMargin, owner, systemProgram,
-      }));
+      });
+      reject(user, deposit, /RiskLimit/);
+      deposit.keys.push({ pubkey: budgetKey, isSigner: false, isWritable: false });
+      send(user, deposit);
     }
     let sequence = 0n;
     const activation = await ix("activateMarket", [], { config, book, lpVault, feed, admin: admin.publicKey });
@@ -308,7 +311,10 @@ test("candidate SBPFv3 executes liability admission, owner and permissionless se
   reject(bob, await small.open(bob, available.maxMargin, 100), /RiskLimit/);
   const book = small.ledger();
   const deposit = SOL * 80n;
-  send(admin, await ix("depositLp", [bn(deposit), bn(0)], small.lpAccounts));
+  const lpDeposit = await ix("depositLp", [bn(deposit), bn(0)], small.lpAccounts);
+  reject(admin, lpDeposit, /RiskLimit/);
+  lpDeposit.keys.push({ pubkey: pilotBudgetAddress(small.market), isSigner: false, isWritable: false });
+  send(admin, lpDeposit);
   assert.ok(value(small.ledger().lpCapital) > value(book.lpCapital));
   reject(bob, await small.open(bob, available.maxMargin + 1n, 100), /RiskLimit/);
   const boundary = small.nextNonce(bob);
@@ -339,6 +345,12 @@ test("candidate SBPFv3 executes liability admission, owner and permissionless se
   assert.equal(value(small.ledger().reserved), 0n);
   assert.equal(value(small.ledger().longOi), 0n);
   assert.equal(value(small.ledger().shortOi), 0n);
+
+  // Even if the original executable is made to activate the flat pilot book,
+  // its legacy risk engine sees a permanent 0x ceiling.
+  svm.addProgramFromFile(program.programId, "target/deploy/adaptive_perps.so");
+  send(admin, small.activation);
+  reject(bob, await small.open(bob, 10_000n, 5), /RiskLimit/);
 
   t.diagnostic(`Peak CU ${[...cu].map(([name, units]) => `${name}=${units}`).join(", ")}`);
   t.diagnostic(`Account bytes envelope=${svm.getAccount(pilot.envelope).data.length}, budget=${svm.getAccount(pilotBudgetAddress(market.market)).data.length}, feed=${svm.getAccount(market.feed).data.length}, book=${svm.getAccount(market.book).data.length}`);

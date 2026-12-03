@@ -127,6 +127,10 @@ pub fn deposit_margin(ctx: Context<ChangeMargin>, amount: u64) -> Result<()> {
         owner,
         system_program,
     } = ctx.accounts;
+    if book.max_leverage == super::pilot::PILOT_BOOK_CAP {
+        require!(cfg!(feature = "gate4d-pilot"), CustodyError::RiskLimit);
+        super::pilot::load_budget(ctx.remaining_accounts.first(), book.market)?;
+    }
     require!(amount > 0, CustodyError::InvalidAmount);
     require_backing(margin_vault, add(book.total_free, book.total_locked)?)?;
     user_margin.free = add(user_margin.free, amount)?;
@@ -159,6 +163,10 @@ pub fn deposit_lp(ctx: Context<ChangeLp>, amount: u64, min_shares: u64) -> Resul
         owner,
         system_program,
     } = ctx.accounts;
+    if book.max_leverage == super::pilot::PILOT_BOOK_CAP {
+        require!(cfg!(feature = "gate4d-pilot"), CustodyError::RiskLimit);
+        super::pilot::load_budget(ctx.remaining_accounts.first(), book.market)?;
+    }
     require_backing(lp_vault, book.lp_capital)?;
     let issued = pool(book)?.mint(amount, min_shares).map_err(map_math)?;
     book.lp_capital = add(book.lp_capital, amount)?;

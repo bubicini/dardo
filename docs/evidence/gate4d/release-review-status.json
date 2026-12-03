@@ -1,0 +1,63 @@
+{
+  "slot": 528975427,
+  "phase": "baseline",
+  "lamports": 1650587875,
+  "features": {
+    "enableV3": 461808000,
+    "disableLegacyDeploy": 528768000
+  },
+  "hashes": {
+    "pilot": "e7700c153a34c753c910c3aef62ef597d3f704280fb1f33c0aa9fa71936d530c",
+    "exit": "dceeae0c340505fa548d8ab11f31d141c749b3b103b04ed952c4ebd535f01108",
+    "idl": "a7e576d53fe58d0c1bebfe1362618bc082a73c33af0f9ac4c6f84ce3bc3aa90d",
+    "baseline": "d6ec0d80f8c154569b2ed821a167af7fa005bf9da4a32a45c1ac0a2a7937b2b9"
+  },
+  "steps": {
+    "pilot": {
+      "buffer": "CS2NgGXk2SC8MwrHqdAMX5jRz1f1U1qVP6jPMPSbE1qp",
+      "bufferRent": 1793263475,
+      "newBufferRent": 1793263475,
+      "pending": 829,
+      "writeFee": 10600,
+      "createFee": 5000,
+      "upgradeFee": 10000,
+      "feeEstimate": 8802400,
+      "maximumFees": 26377200
+    },
+    "exit": {
+      "buffer": "GWEZ7B2hQ4kJ8TdHHtwNw9m1RCDqHYEzuK4TFEAaZUK5",
+      "bufferRent": 1772004275,
+      "newBufferRent": 1772004275,
+      "pending": 820,
+      "writeFee": 10600,
+      "createFee": 5000,
+      "upgradeFee": 10000,
+      "feeEstimate": 8707000,
+      "maximumFees": 26091000
+    },
+    "baseline": {
+      "buffer": "4LAyvwkmsJr5aZtpp69WaJaxvT5pJEHmNtxVDGfi56wM",
+      "bufferRent": 1650567275,
+      "newBufferRent": 1650567275,
+      "pending": 763,
+      "writeFee": 10600,
+      "createFee": 5000,
+      "upgradeFee": 10000,
+      "feeEstimate": 8102800,
+      "maximumFees": 24278400
+    }
+  },
+  "resizeRent": 142696200,
+  "balance": 1257791650,
+  "needed": 5435277825,
+  "shortfall": 4177486175,
+  "demoFloors": {
+    "admin": 110909225,
+    "trader": 12673925,
+    "publisher": 920000,
+    "keeper": 10000
+  },
+  "baseFee": 5000,
+  "adminBalance": 30000000,
+  "replayRoleBalances": "Check the dedicated trader, publisher and keeper wallets in Codespaces"
+}

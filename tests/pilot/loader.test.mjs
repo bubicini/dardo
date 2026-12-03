@@ -2,14 +2,15 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
-  Keypair, PublicKey, SystemProgram, SYSVAR_CLOCK_PUBKEY, SYSVAR_RENT_PUBKEY, Transaction, TransactionInstruction,
+  Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction,
 } from "@solana/web3.js";
 import { FailedTransactionMetadata, TransactionMetadata } from "litesvm";
 import { unsignedFinalization } from "../../services/deploy/finalization-message.mjs";
-import { LOADER } from "../../services/deploy/upload-plan.mjs";
+import { LOADER, planChunks, writeTransaction } from "../../services/deploy/upload-plan.mjs";
+import { bufferPayload, createBuffer, upgradeInstruction } from "../../scripts/gate4d/release-loader.mjs";
 import { createSvm } from "../support/litesvm.cjs";
 
-test("loader extends Gate 4C ProgramData and can upgrade and restore without changing Program ID", t => {
+test("loader extends Gate 4C ProgramData and can upgrade and restore without changing Program ID", async t => {
   const svm = createSvm();
   svm.warpToSlot(10n);
   const payer = Keypair.generate();
@@ -51,15 +52,33 @@ test("loader extends Gate 4C ProgramData and can upgrade and restore without cha
   }
   function transaction(ix, extra = []) {
     advance();
-    const tx = new Transaction({ feePayer: payer.publicKey, recentBlockhash: svm.latestBlockhash() }).add(ix);
+    const tx = new Transaction({ feePayer: payer.publicKey, recentBlockhash: svm.latestBlockhash() }).add(...[ix].flat());
     tx.sign(payer, ...extra);
     return tx;
   }
-  const pending = buffer(candidate);
-  const upgrade = key => instruction(3, [
-    meta(programData, true), meta(program.publicKey, true), meta(key, true), meta(payer.publicKey, true),
-    meta(SYSVAR_RENT_PUBKEY), meta(SYSVAR_CLOCK_PUBKEY), meta(authority.publicKey, false, true),
-  ]);
+  const keys = { payer: payer.publicKey, authority: authority.publicKey,
+    program: program.publicKey, data: programData };
+  const seed = "dardo4d-loader-test";
+  const pending = await PublicKey.createWithSeed(keys.payer, seed, LOADER);
+  const created = svm.sendTransaction(transaction(createBuffer({ buffer: pending, seed }, candidate,
+    rent(37 + candidate.length), keys)));
+  assert.ok(created instanceof TransactionMetadata, created.meta?.().logs().join("\n"));
+  const bytes = Buffer.alloc(candidate.length);
+  bytes.set(candidate.subarray(0, 840));
+  // Use one real loader Write, then reconstruct and reconcile a partial stage.
+  advance();
+  const write = writeTransaction({ payer: keys.payer, authority: keys.authority,
+    buffer: pending, blockhash: svm.latestBlockhash() }, 0, candidate.subarray(0, 840));
+  write.sign(payer, authority);
+  assert.ok(svm.sendTransaction(write) instanceof TransactionMetadata);
+  const staged = svm.getAccount(pending);
+  assert.deepEqual(bufferPayload(staged, candidate, 840, keys.authority), bytes);
+  assert.ok(!planChunks(candidate, bytes, 840).pending.some(row => row.offset === 0));
+  assert.throws(() => bufferPayload(staged, candidate, 840, keys.payer), /Unexpected loader buffer/);
+  // Populate the remaining ranges for the upgrade and rollback assertions.
+  candidate.copy(staged.data, 37);
+  svm.setAccount(pending, staged);
+  const upgrade = buffer => upgradeInstruction(buffer, keys);
   const tooBig = svm.simulateTransaction(transaction(upgrade(pending), [authority]));
   assert.ok(tooBig instanceof FailedTransactionMetadata);
   assert.match(tooBig.meta().logs().join("\n"), /too small|not large enough/i);
