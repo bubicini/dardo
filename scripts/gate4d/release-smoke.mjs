@@ -1,11 +1,12 @@
-import { BN } from "@coral-xyz/anchor";
-import { PublicKey, SYSVAR_CLOCK_PUBKEY, SystemProgram } from "@solana/web3.js";
+import { BN, utils } from "@coral-xyz/anchor";
+import { PublicKey, SYSVAR_CLOCK_PUBKEY, SystemProgram, VersionedTransaction } from "@solana/web3.js";
 import { dardoInstructions, marginAddress, marketAccounts, pilotBudgetAddress, traderAccounts } from "../../packages/sdk/instructions.ts";
 import { pilotInstructions } from "../../packages/sdk/pilot.ts";
 import { quote, U64_MAX } from "../../packages/sdk/quote.ts";
 import { check, ID } from "../../services/deploy/preflight.mjs";
 import { pause } from "../../services/live/runtime.mjs";
-import { submit } from "./release-loader.mjs";
+import { submit, message } from "./release-loader.mjs";
+import { confirmRecoveryPrice } from "./recovery-confirm.mjs";
 
 const SYSTEM = SystemProgram.programId;
 const QUOTE = new PublicKey("So11111111111111111111111111111111111111112");
@@ -80,9 +81,52 @@ export async function replayDemo(connection, roles, drain = false) {
       check(state.padding === 1 && state.market.equals(market), "Not an experimental feed");
       const now = clock.data.readBigInt64LE(32);
       if (now >= toInt(state.latest.timestamp) + 5n && BigInt(context.slot) > toInt(state.sourceSlot)) {
-        return send("price", await pilot.publishSyntheticPrice(market, signer(publisher), {
-          sourceSlot: BigInt(context.slot), timestamp: now, sequence: toInt(state.latest.sequence) + 1n, mark,
-        }), publisher);
+        const sequence = toInt(state.latest.sequence) + 1n;
+        const instruction = await pilot.publishSyntheticPrice(market, signer(publisher), {
+          sourceSlot: BigInt(context.slot), timestamp: now, sequence, mark,
+        });
+        if (!drain) return send("price", instruction, publisher);
+        // Only the existing synthetic recovery mark can be republished. No new
+        // positions or financial instructions use this retry path.
+        const existingMark = (toInt(state.latest.markHi) << 64n) + toInt(state.latest.markLo);
+        check(existingMark === mark, "Recovery mark changed");
+        const sampledAt = Date.now();
+        const block = await connection.getLatestBlockhash({commitment:"confirmed",minContextSlot:context.slot});
+        const tx = new VersionedTransaction(message(block.blockhash,[instruction],signer(publisher)));
+        const simulation = await connection.simulateTransaction(tx,{sigVerify:false,commitment:"confirmed",minContextSlot:context.slot});
+        if (simulation.value.err !== null) {
+          console.error(JSON.stringify({label:"recovery-price-simulation",err:simulation.value.err}));
+          throw Error("Recovery price simulation rejected");
+        }
+        tx.sign([publisher]);
+        const signature = utils.bytes.bs58.encode(tx.signatures[0]);
+        const bytes = tx.serialize();
+        console.log(JSON.stringify({label:"recovery-price",signature,sequence:sequence.toString(),lastValidBlockHeight:block.lastValidBlockHeight}));
+        const result = await confirmRecoveryPrice({
+          signature,lastValidBlockHeight:block.lastValidBlockHeight,resendUntil:sampledAt+8000,
+          readStatus:async sig=>(await connection.getSignatureStatuses([sig],{searchTransactionHistory:true})).value[0],
+          readHeight:()=>connection.getBlockHeight("finalized"),sleep:pause,
+          broadcast:()=>connection.sendRawTransaction(bytes,{maxRetries:0,skipPreflight:false,preflightCommitment:"confirmed",minContextSlot:context.slot}),
+          report:event=>console.log(JSON.stringify({label:"recovery-price-transport",signature,event}))
+        });
+        if (result.kind === "expired") {
+          const finalizedSlot = await connection.getSlot("finalized");
+          const fresh = await connection.getAccountInfo(feed,{commitment:"finalized",minContextSlot:finalizedSlot});
+          check(fresh?.owner.equals(ID),"Expired recovery feed unavailable");
+          const latest = program.coder.accounts.decode("priceFeed",fresh.data).latest;
+          check(toInt(latest.sequence) === sequence-1n &&
+            ((toInt(latest.markHi)<<64n)+toInt(latest.markLo)) === mark,
+            "Expired recovery price changed the finalized feed; inspect before resuming");
+          console.log(JSON.stringify({label:"recovery-price-expired",signature}));
+          return result;
+        }
+        const fresh = await connection.getAccountInfo(feed,{commitment:"confirmed",minContextSlot:result.slot});
+        check(fresh?.owner.equals(ID),"Confirmed recovery feed unavailable");
+        const latest = program.coder.accounts.decode("priceFeed",fresh.data).latest;
+        check(toInt(latest.sequence)===sequence && ((toInt(latest.markHi)<<64n)+toInt(latest.markLo))===mark,
+          "Confirmed recovery feed mismatch");
+        console.log(JSON.stringify({label:"recovery-price-confirmed",...result,sequence:sequence.toString()}));
+        return result;
       }
       await pause(1000);
     }
@@ -99,9 +143,18 @@ export async function replayDemo(connection, roles, drain = false) {
   };
   const close = async nonce => send("voluntary-close", await sdk.close(market, signer(trader), nonce, await current(), "pilot"), trader);
   const warm = async mark => {
-    for (let i = 0; i < 72; i++) {
-      await publish(mark);
-      if (i >= 62 && (await read("priceFeed", feed)).status === 1) return;
+    const maximum = drain ? 200 : 72;
+    for (let i = 0; i < maximum; i++) {
+      const result = await publish(mark);
+      if (drain && result.kind === "expired") continue;
+      if (drain) {
+        const {value:[clock,account]} = await connection.getMultipleAccountsInfoAndContext(
+          [SYSVAR_CLOCK_PUBKEY,feed], {commitment:"confirmed",minContextSlot:result.slot});
+        check(clock?.data.length===40 && account?.owner.equals(ID),"Recovery readiness unavailable");
+        const state = program.coder.accounts.decode("priceFeed",account.data);
+        const age = clock.data.readBigInt64LE(32)-toInt(state.latest.timestamp);
+        if (state.status===1 && age>=0n && age<=5n) return;
+      } else if (i >= 62 && (await read("priceFeed", feed)).status === 1) return;
     }
     throw new Error("Replay TWAP did not become active within the bounded window");
   };
