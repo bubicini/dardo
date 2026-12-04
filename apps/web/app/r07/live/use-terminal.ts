@@ -7,7 +7,7 @@ import { terminalConnection, verifyDevnet } from "./devnet";
 import { verifyLighthouseDeployment } from "./lighthouse";
 import { terminalProtocol } from "./protocol";
 import type { TerminalState } from "./state";
-import { accountRents, assertReviewCurrent, assertWalletFunds, recheckPlan, ReviewError, simulate, type Action, type Plan } from "./transaction";
+import { accountRents, assertReviewCurrent, assertTradeConsent, assertWalletFunds, refreshTradePlan, recheckPlan, ReviewError, simulate, type Action, type Plan } from "./transaction";
 import { clearPending, confirmedNetworkFee, pendingFor, statusOf, storePending } from "./wallet";
 import { computeLimit, unsignedWire, verifiedDevnetFee } from "./reviewed-wire";
 import { decodeTerminal } from "./wire";
@@ -53,6 +53,7 @@ type Review = {
   session: WalletSession;
   diagnostic: boolean;
   context: number;
+  reviewedAt: number;
 };
 
 type Feedback = {
@@ -227,7 +228,7 @@ export function useTerminal() {
       wallet.assertCurrent(session);
       setFeedback(null);
       revision.current = Math.max(revision.current, fresh.context);
-      setReview({ plan, fee, rent, rents, maxFee, maxDebit, session, diagnostic, context: fresh.context });
+      setReview({ plan, fee, rent, rents, maxFee, maxDebit, session, diagnostic, context: fresh.context, reviewedAt: performance.now() });
     } catch (error) {
       if (wallet.sessionRef.current === session) {
         setFeedback({ text: reviewFailure(error, session.wallet.name, stage), tone: "error" });
@@ -239,7 +240,20 @@ export function useTerminal() {
   }
 
   async function confirm(review: Review) {
-    const { plan, session } = review;
+    let plan = review.plan;
+    const { session } = review;
+    const started = performance.now();
+    const trace = (stage: string, state?: TerminalState, slot?: bigint) => {
+      if (!new URLSearchParams(window.location.search).has("rpc-metrics") ||
+          new URLSearchParams(window.location.search).get("rpc-metrics") !== "1") return;
+      // No keys, RPC URLs, signed packets or raw provider errors.
+      console.info("terminal-execution", {
+        stage, elapsedMs: Math.round(performance.now() - started), action: plan.action.kind,
+        deadline: String(plan.slot), reviewedSequence: plan.trade && String(plan.trade.sequence),
+        clockSlot: state && String(state.slot), context: state?.context,
+        currentSequence: state && String(state.oracle.sequence), checkedSlot: slot?.toString(),
+      });
+    };
     const diagnostic = review.diagnostic || budgetDiagnostic();
     if (locked.current) return;
     locked.current = true;
@@ -252,10 +266,18 @@ export function useTerminal() {
       await navigator.locks.request(`dardo:devnet:${plan.owner}`, { ifAvailable: true }, async lock => {
         if (!lock) throw new ReviewError("Another tab holds the transaction lock. Close its review and review again.");
         if (pendingFor(plan.owner)) throw new ReviewError("Wait for the previous transaction to reconcile.");
+        if (plan.trade) assertTradeConsent(performance.now() - review.reviewedAt);
         stage = "account";
+        trace("owner-read-start");
         setFeedback({ text: "Rechecking review · Reading the current owner account…", tone: "working" });
         const fresh = await phase("owner-confirm-read", () => readState(plan.owner, Math.max(review.context, revision.current)));
         stage = "review";
+        trace("owner-read-complete", fresh);
+        if (plan.trade) {
+          assertTradeConsent(performance.now() - review.reviewedAt);
+          plan = await phase("fresh-trade-intent", () => refreshTradePlan(rpc, plan, fresh));
+          trace("intent-refreshed", fresh);
+        }
         const prepared = await phase("confirm-preparation", () => terminalProtocol.prepare(rpc, plan, fresh));
         if (prepared.fee !== review.fee || prepared.rent !== review.rent ||
             prepared.rents.some((rent, index) => rent !== review.rents[index]) ||
@@ -265,7 +287,9 @@ export function useTerminal() {
         stage = "unsigned";
         setFeedback({ text: "Simulating transaction before requesting a signature…", tone: "working" });
         await phase("unsigned-simulation", () => simulate(rpc, unsignedWire(prepared.transaction), false));
-        assertReviewCurrent(plan.action, plan.slot, BigInt(await rpc.getSlot("confirmed")));
+        const preSignSlot = BigInt(await rpc.getSlot({ commitment: "confirmed", minContextSlot: fresh.context }));
+        trace("before-wallet", undefined, preSignSlot);
+        assertReviewCurrent(plan.action, plan.slot, preSignSlot);
         wallet.assertCurrent(session);
         stage = "wallet";
         const walletStarted = performance.now();
@@ -280,18 +304,23 @@ export function useTerminal() {
           measure("wallet-interaction", walletStarted);
         });
         measure("signed-wire-validation", signedAt);
+        trace("wallet-returned");
         wallet.assertCurrent(session);
         stage = "signed";
         setFeedback({ text: "Verifying and simulating the signed transaction…", tone: "working" });
         const transactionId = encodeSignature(packet.signature);
-        const height = await rpc.getBlockHeight("confirmed");
+        const [height] = await Promise.all([
+          rpc.getBlockHeight("confirmed"),
+          phase("signed-simulation", () => simulate(rpc, packet.transaction, true, packet.firstGuard)),
+        ]);
         if (height > prepared.lastValidBlockHeight) throw new ReviewError("Blockhash expired. Review again.");
-        await phase("signed-simulation", () => simulate(rpc, packet.transaction, true, packet.firstGuard));
-        const [confirmed, fee, rents] = await Promise.all([
+        trace("signed-simulation-complete");
+        const [confirmed, fee, rents] = await phase("post-sign-recheck", () => Promise.all([
           readState(plan.owner, Math.max(fresh.context, revision.current)),
           verifiedDevnetFee(rpc, packet.message),
           accountRents(rpc, plan.rentSizes),
-        ]);
+        ]));
+        trace("post-sign-state", confirmed);
         await recheckPlan(rpc, plan, confirmed);
         if (rents.some((rent, index) => rent !== review.rents[index])) {
           throw new ReviewError("Account rent changed. Review again.");
@@ -308,7 +337,9 @@ export function useTerminal() {
           if (verifiedSlot === null) throw new ReviewError("The Lighthouse deployment changed or could not be verified. Report this category before retrying.");
           submissionContext = verifiedSlot;
         }
-        assertReviewCurrent(plan.action, plan.slot, BigInt(await rpc.getSlot({ commitment: "confirmed", minContextSlot: submissionContext })));
+        const submissionSlot = BigInt(await rpc.getSlot({ commitment: "confirmed", minContextSlot: submissionContext }));
+        trace("before-broadcast", confirmed, submissionSlot);
+        assertReviewCurrent(plan.action, plan.slot, submissionSlot);
         wallet.assertCurrent(session);
         if (pendingFor(plan.owner)) throw new ReviewError("Wait for the previous transaction to reconcile.");
         stage = "broadcast";
@@ -334,6 +365,7 @@ export function useTerminal() {
         }
       });
     } catch (error) {
+      trace("rejected-" + stage);
       if (wallet.sessionRef.current === session) {
         const retry = diagnostic || (error instanceof ReviewError && error.message.startsWith("Wait for the previous")) ? undefined : plan.action;
         setFeedback({ text: reviewFailure(error, session.wallet.name, stage), tone: "error", retry });
@@ -351,10 +383,11 @@ export function useTerminal() {
     title: review.plan.title,
     description: review.diagnostic
       ? "Compute Budget diagnostic only. The wallet will ask for one signature. Dardo will discard the signed transaction without submitting it."
-      : `Review this Solana Devnet transaction. ${review.session.wallet.name} will ask you to sign it. Your wallet may adjust the priority fee within the maximum shown.${review.plan.trade ? " The trade may use a newer oracle mark within the reviewed entry or payout limits." : ""} It may append up to four verified Lighthouse balance checks on reviewed accounts.`,
+      : `Review this Solana Devnet transaction. ${review.session.wallet.name} will ask you to sign it. Your wallet may adjust the priority fee within the maximum shown.${review.plan.trade ? " Confirm within 60 seconds. Before requesting your signature, Dardo refreshes only the oracle sequence and execution deadline, keeping the approved price or payout, fees, funding and account limits. Once signed, these terms are immutable; execution permits at most three further oracle publications and 128 slots." : ""} It may append up to four verified Lighthouse balance checks on reviewed accounts.`,
     confirmLabel: feedback?.tone === "error" ? "Review again" : `Sign with ${review.session.wallet.name}`,
     rows: [
-      ...review.plan.rows,
+      ...review.plan.rows.filter(([label]) => !review.plan.trade || !["Oracle sequence", "Expires at slot"].includes(label)),
+      ...(review.plan.trade ? [["Review validity", "60 seconds"], ["Execution window", "128 slots · max 3 oracle updates"]] : []),
       ["Compute limit", `${computeLimit.toLocaleString("en-US")} CU`],
       ["Estimated network fee", sol(review.fee)],
       ["Maximum network fee", sol(review.maxFee)],
