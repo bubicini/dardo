@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 
 export type DialogContent = {
   title: string;
+  compactReview?: boolean;
   description: string;
   rows?: readonly (readonly [string, string])[];
   onConfirm?: () => void;
@@ -23,6 +24,10 @@ export function PreviewDialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const open = content !== null;
+  const advancedLabels = new Set(["Oracle sequence", "Expires at slot", "Review expires at slot", "Review window", "Compute limit", "Minimum shares", "Shares"]);
+  const rows = content?.rows ?? [];
+  const advanced = content?.compactReview ? rows.filter(([label]) => advancedLabels.has(label)) : [];
+  const summary = content?.compactReview ? rows.filter(([label]) => !advancedLabels.has(label)) : rows;
   useEffect(() => {
     const dialog = ref.current;
     if (open && dialog && !dialog.open) dialog.showModal();
@@ -32,7 +37,7 @@ export function PreviewDialog({
   return (
     <dialog
       id="dialog"
-      className={content?.actions ? "wallet-chooser" : undefined}
+      className={content?.actions ? "wallet-chooser" : content?.compactReview ? "compact-review" : undefined}
       ref={ref}
       aria-labelledby="dialogTitle"
       aria-describedby="dialogText"
@@ -48,13 +53,19 @@ export function PreviewDialog({
         className="dialog-summary"
         hidden={!content?.rows}
       >
-        {content?.rows?.map(([label, value]) => (
+        {summary.map(([label, value]) => (
           <div className="row between" key={label}>
             <span>{label}</span>
             <b>{value}</b>
           </div>
         ))}
       </div>
+      {advanced.length > 0 && <details className="review-advanced">
+        <summary>Advanced details</summary>
+        {advanced.map(([label, value]) => <div className="row between" key={label}>
+          <span className="muted">{label}</span><b>{value}</b>
+        </div>)}
+      </details>}
       {content?.actions ? (
         <form key="wallets" method="dialog" className="wallet-options">
           <button className="wallet-close" autoFocus aria-label="Close wallet chooser">×</button>
