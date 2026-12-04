@@ -7,6 +7,61 @@ use crate::{
 };
 
 pub const SESSION: &[u8] = b"session";
+pub const RESERVED_SESSION: &[u8] = b"reserved-session";
+
+#[account]
+#[derive(InitSpace)]
+pub struct ReservedSession {
+    pub user_margin: Pubkey,
+    pub generation: u64,
+    pub max_reserve: u64,
+    pub budget: u64,
+    pub spent: u64,
+}
+
+pub fn authorize_reserved_session(ctx: Context<AuthorizeReservedSession>, generation: u64, max_reserve: u64, budget: u64) -> Result<()> {
+    let session = &ctx.accounts.session;
+    require!(session.active && session.generation == generation && session.limits.allow_open, SessionError::WrongGeneration);
+    require!(Clock::get()?.slot < session.limits.expires_at_slot, SessionError::Expired);
+    require!(max_reserve > 0 && budget >= max_reserve, SessionError::Limit);
+    ctx.accounts.permit.set_inner(ReservedSession {user_margin:ctx.accounts.user_margin.key(), generation, max_reserve, budget, spent:0});
+    Ok(())
+}
+
+pub fn close_reserved_session(ctx: Context<CloseReservedSession>, generation: u64) -> Result<()> {
+    let session = &ctx.accounts.session;
+    require!(session.generation != generation || !session.active || Clock::get()?.slot >= session.limits.expires_at_slot,
+        SessionError::WrongGeneration);
+    Ok(())
+}
+
+#[derive(Accounts)]
+#[instruction(generation:u64)]
+pub struct AuthorizeReservedSession<'info> {
+    #[account(seeds=[USER_MARGIN,user_margin.market.as_ref(),owner.key().as_ref()], bump, has_one=owner)]
+    pub user_margin: Account<'info,UserMargin>,
+    #[account(seeds=[SESSION,user_margin.key().as_ref()], bump, has_one=user_margin)]
+    pub session: Account<'info,SessionGrant>,
+    #[account(init,payer=owner,space=8+ReservedSession::INIT_SPACE,seeds=[RESERVED_SESSION,user_margin.key().as_ref(),&generation.to_le_bytes()],bump)]
+    pub permit: Account<'info,ReservedSession>,
+    #[account(mut)]
+    pub owner: Signer<'info>,
+    pub system_program: Program<'info,System>,
+}
+
+#[derive(Accounts)]
+#[instruction(generation:u64)]
+pub struct CloseReservedSession<'info> {
+    #[account(seeds=[USER_MARGIN,user_margin.market.as_ref(),owner.key().as_ref()],bump,has_one=owner)]
+    pub user_margin: Account<'info,UserMargin>,
+    #[account(seeds=[SESSION,user_margin.key().as_ref()],bump,has_one=user_margin)]
+    pub session: Account<'info,SessionGrant>,
+    #[account(mut,close=owner,seeds=[RESERVED_SESSION,user_margin.key().as_ref(),&generation.to_le_bytes()],bump,has_one=user_margin,constraint=permit.generation==generation)]
+    pub permit: Account<'info,ReservedSession>,
+    #[account(mut)]
+    pub owner: Signer<'info>,
+}
+
 const MAX_SESSION_SLOTS: u64 = 216_000;
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, InitSpace)]

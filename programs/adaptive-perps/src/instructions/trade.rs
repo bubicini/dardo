@@ -2,7 +2,7 @@ use anchor_lang::prelude::*;
 
 use super::custody::{add, map_math, move_from_vault, require_backing, sub, CustodyError};
 use super::oracle::{read_mark, UsableMark};
-use super::session::{SessionGrant, SESSION};
+use super::session::{SessionGrant, ReservedSession, SessionError, SESSION, RESERVED_SESSION};
 use crate::{
     math::{
         self,
@@ -62,6 +62,44 @@ pub fn initialize_profit_policy(
     Ok(())
 }
 
+// Changes affect only new exposure. Outstanding position terms and absolute
+// reserve remain untouched. A relaxation needs both authorities, paused
+// market and no outstanding positions; tightening may occur while active.
+fn tightening(old: &ProfitLimits, new: &ProfitLimits) -> bool {
+    new.max_position_reserve <= old.max_position_reserve &&
+    new.max_total_reserved <= old.max_total_reserved &&
+    new.max_position_notional <= old.max_position_notional &&
+    new.max_gross_oi <= old.max_gross_oi && new.max_skew <= old.max_skew &&
+    new.min_depth >= old.min_depth && new.min_age >= old.min_age &&
+    new.max_volatility_bps <= old.max_volatility_bps &&
+    new.max_leverage <= old.max_leverage && new.utilization_bps <= old.utilization_bps
+}
+pub fn update_profit_policy(ctx: Context<UpdateProfitPolicy>, expected: ProfitLimits, limits: ProfitLimits) -> Result<()> {
+    let book = &ctx.accounts.book;
+    let policy = &mut ctx.accounts.policy;
+    require!(book.terms.cap==0 && policy.limits==expected && valid_profit_limits(&limits)
+        && limits.max_total_reserved <= book.lp_capital && limits.max_total_reserved >= book.reserved
+        && limits.max_leverage <= book.max_leverage.min(ctx.accounts.config.max_leverage), CustodyError::RiskLimit);
+    require!(tightening(&expected,&limits) ||
+        (!book.active && book.reserved==0 && book.long_oi==0 && book.short_oi==0), CustodyError::RiskLimit);
+    policy.limits=limits;
+    Ok(())
+}
+
+pub fn open_reserved_delegated(ctx: Context<OpenReservedDelegated>, side: TradeSide, margin:u64, leverage:u8,
+    intent:OpenIntent, profit_reserve:u64, generation:u64) -> Result<()> {
+    let accounts=ctx.accounts;
+    require!(accounts.trade.book.terms.cap==0, CustodyError::RiskLimit);
+    require!(accounts.permit.generation==generation && accounts.session.generation==generation, SessionError::WrongGeneration);
+    require!(profit_reserve>0 && profit_reserve<=accounts.permit.max_reserve, SessionError::Limit);
+    let spent=add(accounts.permit.spent,profit_reserve)?;
+    require!(spent<=accounts.permit.budget,SessionError::Budget);
+    accounts.permit.spent=spent;
+    process_open(&mut accounts.trade,side,margin,leverage,intent,
+        Some((&mut accounts.session,generation,accounts.actor.key())),
+        Some((profit_reserve,accounts.policy.limits)))
+}
+
 pub fn open_delegated(
     ctx: Context<OpenDelegated>,
     side: TradeSide,
@@ -115,6 +153,7 @@ fn process_open(
         intent.expires_at_slot,
         true,
     )?;
+    priced.require_independent_actor(owner.key())?;
     priced.require_independent_actor(
         delegated
             .as_ref()
@@ -463,6 +502,32 @@ pub struct OpenReservedPosition<'info> {
     pub trade: OpenPosition<'info>,
     #[account(seeds = [PROFIT_POLICY, trade.book.market.as_ref()], bump, constraint = policy.market == trade.book.market)]
     pub policy: Account<'info, ProfitPolicy>,
+}
+
+#[derive(Accounts)]
+pub struct UpdateProfitPolicy<'info> {
+    #[account(seeds=[CONFIG_SEED],bump=config.bump,has_one=admin,has_one=risk_authority)]
+    pub config: Box<Account<'info,GlobalConfig>>,
+    #[account(seeds=[BOOK,book.market.as_ref()],bump,has_one=config)]
+    pub book: Box<Account<'info,MarketBook>>,
+    #[account(mut,seeds=[PROFIT_POLICY,book.market.as_ref()],bump,constraint=policy.market==book.market)]
+    pub policy: Account<'info,ProfitPolicy>,
+    pub admin: Signer<'info>,
+    pub risk_authority: Signer<'info>,
+}
+
+#[derive(Accounts)]
+#[instruction(side:TradeSide,margin:u64,leverage:u8,intent:OpenIntent,profit_reserve:u64,generation:u64)]
+pub struct OpenReservedDelegated<'info> {
+    pub trade: OpenPosition<'info>,
+    #[account(seeds=[PROFIT_POLICY,trade.book.market.as_ref()],bump,constraint=policy.market==trade.book.market)]
+    pub policy: Account<'info,ProfitPolicy>,
+    #[account(mut,seeds=[SESSION,trade.user_margin.key().as_ref()],bump,constraint=session.user_margin==trade.user_margin.key())]
+    pub session: Account<'info,SessionGrant>,
+    #[account(mut,seeds=[RESERVED_SESSION,trade.user_margin.key().as_ref(),&generation.to_le_bytes()],bump,
+        constraint=permit.user_margin==trade.user_margin.key(),constraint=permit.generation==generation)]
+    pub permit: Account<'info,ReservedSession>,
+    pub actor: Signer<'info>,
 }
 
 #[derive(Accounts)]

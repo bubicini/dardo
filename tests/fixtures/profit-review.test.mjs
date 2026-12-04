@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {Keypair,Transaction,Connection} from "@solana/web3.js";
 import {dardoInstructions,decodeReservedOpen,decodeProfitPolicy,profitPolicyAddress,DARDO_PROGRAM_ID} from "../../packages/sdk/instructions.ts";
-import {MARKET} from "../../apps/web/app/r07/live/devnet.ts";
+import {MARKET,MINT} from "../../apps/web/app/r07/live/devnet.ts";
 import {openQuote,marginRange} from "../../apps/web/app/r07/live/admission.ts";
 import {planAction,refreshTradePlan,recheckPlan} from "../../apps/web/app/r07/live/transaction.ts";
 import {withReviewedBudget} from "../../apps/web/app/r07/live/reviewed-wire.ts";
@@ -10,7 +10,7 @@ import {validatePacket} from "../../apps/web/app/api/terminal/packet.ts";
 const SOL=1000000000n,owner=Keypair.generate(),blockhash=Keypair.generate().publicKey.toBase58();
 const p={maxPositionReserve:100n*SOL,maxTotalReserved:300n*SOL,maxPositionNotional:100n*SOL,
   maxGrossOi:200n*SOL,maxSkew:100n*SOL,minDepth:SOL/4n,minAge:3600n,maxVolatility:300n,maxLeverage:10,utilization:4000n};
-const state={owner:owner.publicKey.toBase58(),margin:{free:20n*SOL,nonce:0n},walletSol:0n,
+const state={mint:MINT.toBase58(),market:MARKET.toBase58(),owner:owner.publicKey.toBase58(),margin:{free:20n*SOL,nonce:0n},walletSol:0n,
   oracle:{status:"Active",age:86400n,depth:SOL/2n,volatility:10n,mark:1000000000n,sequence:1n},
   active:true,cap:10,capital:1000n*SOL,reserved:0n,longOi:0n,shortOi:0n,slot:1n,context:1,
   terms:{cap:0n,openBps:6n,closeBps:6n,koBps:8500n,rewardCap:10000000n},profitPolicy:p};

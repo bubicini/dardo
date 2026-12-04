@@ -15,7 +15,7 @@ pub struct ProfitPolicy {
 
 // Explicit governance-approved market budgets, NOT inferred from gross TVL.
 // A separate account preserves the existing book and position layouts.
-#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, InitSpace)]
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, InitSpace, PartialEq, Eq)]
 pub struct ProfitLimits {
     pub max_position_reserve: u64,
     pub max_total_reserved: u64,

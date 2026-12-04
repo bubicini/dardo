@@ -160,6 +160,22 @@ pub mod adaptive_perps {
         instructions::session::revoke_session(ctx, expected_generation)
     }
 
+    pub fn update_profit_policy(ctx: Context<UpdateProfitPolicy>, expected:ProfitLimits, limits:ProfitLimits) -> Result<()> {
+        instructions::trade::update_profit_policy(ctx,expected,limits)
+    }
+
+    pub fn authorize_reserved_session(ctx:Context<AuthorizeReservedSession>, generation:u64,max_reserve:u64,budget:u64) -> Result<()> {
+        instructions::session::authorize_reserved_session(ctx,generation,max_reserve,budget)
+    }
+
+    pub fn close_reserved_session(ctx:Context<CloseReservedSession>,generation:u64) -> Result<()> {
+        instructions::session::close_reserved_session(ctx,generation)
+    }
+
+    pub fn open_reserved_delegated(ctx:Context<OpenReservedDelegated>,side:TradeSide,margin:u64,leverage:u8,intent:OpenIntent,profit_reserve:u64,generation:u64) -> Result<()> {
+        instructions::trade::open_reserved_delegated(ctx,side,margin,leverage,intent,profit_reserve,generation)
+    }
+
     pub fn open_delegated(
         ctx: Context<OpenDelegated>,
         side: TradeSide,
