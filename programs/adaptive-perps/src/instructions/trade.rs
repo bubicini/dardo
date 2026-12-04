@@ -263,7 +263,24 @@ pub fn close_position(
     _nonce: u64,
     intent: CloseIntent,
 ) -> Result<()> {
-    let accounts = ctx.accounts;
+    close_owner(ctx.accounts, intent, false)
+}
+
+/// Owner-only settlement with the actual realized payout sent to the wallet.
+/// Existing free margin and other open positions are not swept or modified.
+pub fn close_position_to_wallet(
+    ctx: Context<FinishPosition>,
+    _nonce: u64,
+    intent: CloseIntent,
+) -> Result<()> {
+    close_owner(ctx.accounts, intent, true)
+}
+
+fn close_owner(
+    accounts: &mut FinishPosition<'_>,
+    intent: CloseIntent,
+    to_wallet: bool,
+) -> Result<()> {
     require_keys_eq!(
         accounts.owner.key(),
         accounts.actor.key(),
@@ -277,7 +294,7 @@ pub fn close_position(
         intent.expires_at_slot,
         false,
     )?;
-    finish(accounts, priced, false, intent.min_payout)
+    finish(accounts, priced, false, intent.min_payout, to_wallet)
 }
 
 pub fn close_delegated(
@@ -304,7 +321,7 @@ pub fn close_delegated(
         intent.expires_at_slot,
         false,
     )?;
-    finish(trade, priced, false, intent.min_payout)
+    finish(trade, priced, false, intent.min_payout, false)
 }
 
 pub fn settle_position(ctx: Context<FinishPosition>, _nonce: u64) -> Result<()> {
@@ -315,7 +332,7 @@ pub fn settle_position(ctx: Context<FinishPosition>, _nonce: u64) -> Result<()> 
         false,
         ctx.accounts.book.max_leverage,
     )?;
-    finish(ctx.accounts, priced, true, 0)
+    finish(ctx.accounts, priced, true, 0, false)
 }
 
 fn finish(
@@ -323,6 +340,7 @@ fn finish(
     priced: UsableMark,
     permissionless: bool,
     min_payout: u64,
+    to_wallet: bool,
 ) -> Result<()> {
     let FinishPosition {
         book,
@@ -365,9 +383,11 @@ fn finish(
     let oi = directional_oi(book, position.side.into());
     *oi = sub(*oi, position.notional)?;
     user_margin.locked = sub(user_margin.locked, position.margin)?;
-    user_margin.free = add(user_margin.free, quote.payout)?;
     book.total_locked = sub(book.total_locked, position.margin)?;
-    book.total_free = add(book.total_free, quote.payout)?;
+    if !to_wallet {
+        user_margin.free = add(user_margin.free, quote.payout)?;
+        book.total_free = add(book.total_free, quote.payout)?;
+    }
     book.protocol_fees = add(book.protocol_fees, quote.close_fee)?;
     if quote.pnl > 0 {
         book.lp_capital = sub(book.lp_capital, pnl_amount)?;
@@ -378,6 +398,11 @@ fn finish(
     }
     move_from_vault(margin_vault, &fee_vault.to_account_info(), quote.close_fee)?;
     move_from_vault(margin_vault, &actor.to_account_info(), quote.reward)?;
+    if to_wallet {
+        require!(!permissionless, CustodyError::WrongAuthority);
+        require_keys_eq!(owner.key(), actor.key(), CustodyError::WrongAuthority);
+        move_from_vault(margin_vault, &owner.to_account_info(), quote.payout)?;
+    }
     verify_vaults(book, lp_vault, margin_vault, fee_vault)?;
 
     emit!(TradeSettled {
