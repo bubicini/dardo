@@ -57,7 +57,7 @@ test(`R07 ${walletName} signs both sides, native SOL, LP shares and a revoked se
         publishDuringRpc = false;
         await fixture.publish();
       };
-      if (label === "Review long" && process.env.DARDO_LIGHTHOUSE_ELF) {
+      if (label === "Open Long" && process.env.DARDO_LIGHTHOUSE_ELF) {
         await page.evaluate(() => { window.terminalTest.mutate = "guard-valid"; });
       }
     }
@@ -112,7 +112,7 @@ test(`R07 ${walletName} signs both sides, native SOL, LP shares and a revoked se
     await page.getByRole("button", { name: side, exact: true }).click();
     await margin.fill("0.5");
     await expect(page.locator("#limitText")).toHaveText("10× max");
-    await exercise(`Review ${side.toLowerCase()}`, quote => expect(quote.getByText("0.0003 SOL", { exact: true }).first()).toBeVisible(), true);
+    await exercise(`Open ${side}`, quote => expect(quote.getByText("0.0003 SOL", { exact: true }).first()).toBeVisible(), true);
     let state = await fixture.state();
     expect(state.trades).toHaveLength(1);
     expect(state.trades[0].side).toBe(side.toLowerCase());
@@ -188,7 +188,7 @@ test(`${walletName} opens from new, partially funded and fully funded accounts i
     await leverage.press("Home");
     if (newMargin) await leverage.press("ArrowRight");
     await expect(leverage).toHaveValue(newMargin ? "2" : "1");
-    const approval = await review(page, `Review ${side.toLowerCase()}`);
+    const approval = await review(page, `Open ${side}`);
     const rent = positionRent + (newMargin ? marginRent : 0n);
     await expect(approval.getByText("Auto funding from wallet")).toHaveCount(shortfall > 0n ? 1 : 0);
     if (shortfall > 0n) await expect(approval.getByText(sol(shortfall), { exact: true }).first()).toBeVisible();
@@ -505,7 +505,7 @@ test(`${walletName} fails closed on wrong cluster, declined signature, account c
   await expect(page.locator("#submit")).toBeDisabled();
   await page.getByLabel("Margin in SOL", { exact: true }).fill("0.5");
   fixture.publishOnSign = 4;
-  const stale = await review(page, "Review long");
+  const stale = await review(page, "Open Long");
   await stale.getByRole("button", { name: /^Sign with / }).click();
   await expect(page.getByRole("status")).toContainText("price sequence does not match");
   expect(fixture.sent).toBe(2);
