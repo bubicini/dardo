@@ -11,7 +11,8 @@ function charge(method, params) {
   if (method === "getProgramAccountsV2") return ["scan", 1];
   if (method === "sendTransaction") return ["send", 1];
   if (method === "getTransactionsForAddress") {
-    return ["enhanced", 10 * Math.max(1, Math.ceil((params?.[1]?.limit ?? 100) / 100))];
+    // Conservative until dashboard reconciliation verifies current archival billing.
+    return ["enhanced", Math.max(100, 10 * Math.ceil((params?.[1]?.limit ?? 100) / 100))];
   }
   if (["getAsset", "getAssetsByOwner", "searchAssets", "getEnhancedTransactions"].includes(method)) return ["enhanced", 10];
   return ["rpc", 1];
