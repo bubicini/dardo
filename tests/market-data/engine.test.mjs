@@ -626,3 +626,59 @@ test("optional oldest-first archival lookup still requires a native migration pr
   assert.equal((await source.resolve(old)).signature, second);
   assert.equal(archives, 1);
 });
+
+test("pinned boost buy-and-burn authenticates paired events and exact transfer/burn, counts once", async t => {
+  const mint = new PublicKey("ki5BRf3ELmBXmZQShhBESjutNkaKMk3qCJqxnthpump");
+  const canonical = canonicalPool(mint, TOKEN_2022);
+  const m = { ...market, mint: String(mint), pool: String(canonical.pool), tokenProgram: String(TOKEN_2022) };
+  const boostAuthority = PublicKey.findProgramAddressSync([Buffer.from("boost_vault"), canonical.pool.toBuffer()], AMM)[0];
+  const boostVault = associatedToken(boostAuthority, WSOL);
+  const payload = Buffer.from("3caa126b000000000b326a4569a095b8017aaf41a3bfe994765cfd7ebeffd44767eac31d1ad98cef306fe1f1780b5b951e8dffd1d1efbf3539f9646461543a7713bd9b3dd8a4d98215856372cbf1b89dabe6263279df56da5ed86da11e38ae18bd3c49b71443560ff4846287c1d2fcabd6f1815f697f540056fd165568611b00d3cae97482c12c6518f8a82d0000000018f8a82d000000004905a2c000000000b1411e180400000000000000000000000b8d6acbd7010000e79299f3d60700000000000000000000","hex");
+  const operator = new PublicKey(payload.subarray(104,136));
+  const quote = 766048280n, base = 3231843657n;
+  const build = (mutate = "") => {
+    const keys = [];
+    const index = x => { x = String(x); if (!keys.includes(x)) keys.push(x); return keys.indexOf(x); };
+    const ix = (program, accounts, bytes, depth) => ({ programIdIndex: index(program), accounts: accounts.map(index),
+      data: utils.bytes.bs58.encode(bytes), stackHeight: depth });
+    const args = Buffer.from("694406af000723a218f8a82d00000000d25100b700000000", "hex");
+    const parent = ix(AMM, [canonical.pool, operator, canonical.global, mint, WSOL, canonical.baseVault, canonical.quoteVault,
+      boostAuthority, boostVault, TOKEN_2022, TOKEN, authority, AMM], args, 1);
+    const transfer = Buffer.alloc(10); transfer[0] = 12; transfer[9] = 9;
+    transfer.writeBigUInt64LE(quote + BigInt(mutate === "transfer"), 1);
+    const burn = Buffer.alloc(9); burn[0] = 8; burn.writeBigUInt64LE(base + BigInt(mutate === "burn"), 1);
+    const buy = Buffer.alloc(504); buy.writeBigInt64LE(payload.readBigInt64LE(0), 0);
+    buy.writeBigUInt64LE(base,8);
+    for (const off of [56,96,104]) buy.writeBigUInt64LE(quote + BigInt(mutate === "buy"), off);
+    buy.set(canonical.pool.toBuffer(),112);
+    buy.writeUInt32LE(18,393); buy.write("boost_buy_and_burn",397);
+    const makeEvent = (name, bytes) => ix(AMM, [authority], Buffer.concat([Buffer.from("e445a52e51cb9a1d","hex"), tag("event:"+name), bytes]), 2);
+    const boost = Buffer.from(payload);
+    if (mutate === "event") boost[144] ^= 1;
+    const calls = [
+      ix(TOKEN, [boostVault, WSOL, canonical.quoteVault, boostAuthority], transfer, 2),
+      ix(TOKEN_2022, [canonical.baseVault, mint, mutate === "signer" ? signer : canonical.pool], burn, 2),
+      makeEvent("BuyEvent", buy),
+      ...(mutate === "missing-event" ? [] : [makeEvent("BoostBuyAndBurnEvent", boost)]),
+    ];
+    if (mutate === "duplicate") calls.push(makeEvent("BoostBuyAndBurnEvent", boost));
+    return { slot:477364763, blockTime:1796385340, meta:{err:null, innerInstructions:[{index:0,instructions:calls}]},
+      transaction:{signatures:[second],message:{accountKeys:keys,instructions:[parent]}} };
+  };
+  const [trade] = decodeSwaps(build(), second, m, 0, observedAmm);
+  assert.equal(decodeSwaps(build(), second, m, 0, observedAmm).length, 1);
+  assert.deepEqual([trade.base,trade.quote,trade.kind,trade.amountProof], [String(base),String(quote),"boost-buy-burn","spl-cpi-burn"]);
+  for (const mutate of ["transfer","burn","buy","event","signer","missing-event","duplicate"])
+    assert.throws(() => decodeSwaps(build(mutate),second,m,0,observedAmm), /boost/);
+  assert.throws(() => decodeSwaps(build(),second,m,0,null), /unsupported-boost-revision/);
+  const path = join(directory(t),"boost.sqlite");
+  let store = storeAt(path);
+  store.register(m);
+  const coverage = { since:1796385340, through:1796385340, gap:false, verifiedAt:Date.now() };
+  store.apply(m.mint,[trade,trade],coverage,{head:second});
+  store.close(); store = storeAt(path); t.after(()=>store.close());
+  assert.equal(store.trades(m.mint,Number.MAX_SAFE_INTEGER).length,1);
+  assert.equal(store.trades(m.mint,Number.MAX_SAFE_INTEGER)[0].kind,"boost-buy-burn");
+  assert.equal(store.snapshot(m.mint,"5m").candles[0].quote,String(quote));
+  assert.equal(store.snapshot(m.mint,"5m").candles[0].trades,1);
+});
