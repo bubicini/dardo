@@ -291,3 +291,56 @@ test("private Codespaces rewritten origin remains narrowly scoped", () => {
   assert.equal(check({ "sec-fetch-site": "cross-site" }), false);
   assert.equal(check({ "sec-fetch-site": "same-site" }), false);
 });
+
+test("source outage blocks signed and unsigned openings, rechecks at send, and preserves valid exits", async t => {
+  const counts = { sim: 0, send: 0 };
+  const connection = new Connection("http://127.0.0.1:1", { fetch: async (_url, request) => {
+    const { method, id } = JSON.parse(request.body);
+    assert.equal(method, "getFeeForMessage");
+    return Response.json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: 5000 } });
+  } });
+  const sdk = dardoInstructions({ connection });
+  const owner = Keypair.generate();
+  const review = { sequence: 3n, expiresAtSlot: 100n, nonce: 0n };
+  const open = await sdk.open(MARKET, owner.publicKey, "long", 100000n, 1, { ...review, limitPrice: 1000n, maxOpenFee: 60n }, "live");
+  const close = await sdk.close(MARKET, owner.publicKey, 0n, { ...review, minPayout: 1n }, "live");
+  const { encodeSignature } = await import("../../packages/sdk/instructions.ts");
+  let checks = [];
+  const gateway = createGateway({ connection: () => connection, call: async body => {
+    if (body.method === "sendTransaction") {
+      counts.send++;
+      return { result: encodeSignature(Transaction.from(Buffer.from(body.params[0], "base64")).signature) };
+    }
+    counts.sim++;
+    return { result: { value: { err: null } } };
+  } }, async () => checks.shift() === true);
+  const tx = (ix, sign) => {
+    const transaction = withReviewedBudget(new Transaction({ feePayer: owner.publicKey,
+      recentBlockhash: Keypair.generate().publicKey.toBase58() }).add(ix));
+    if (sign) transaction.sign(owner);
+    return transaction.serialize({ requireAllSignatures: sign, verifySignatures: sign }).toString("base64");
+  };
+  const call = (method, params) => gateway({ jsonrpc: "2.0", id: 6, method, params });
+  const simulate = (wire, signed) => call("simulateTransaction", [wire, { commitment: "confirmed", encoding: "base64", sigVerify: signed, replaceRecentBlockhash: false }]);
+  const send = wire => call("sendTransaction", [wire, { encoding: "base64", maxRetries: 2, preflightCommitment: "confirmed", minContextSlot: 1 }]);
+  await assert.rejects(simulate(tx(open, false), false), /opening_suspended/);
+  await assert.rejects(simulate(tx(open, true), true), /opening_suspended/);
+  const signed = tx(open, true);
+  checks = [true, false];
+  await assert.rejects(send(signed), /opening_suspended/);
+  assert.deepEqual(counts, { sim: 0, send: 0 });
+  checks = [true, true];
+  await send(signed);
+  await send(tx(close, true));
+  assert.equal(counts.send, 2);
+  const batch = Array.from({ length: 12 }, (_, index) => ({ signed: index % 2 === 0, wire: tx(close, index % 2 === 0) }));
+  const durations = await Promise.all(batch.map(async item => {
+    const start = performance.now();
+    await simulate(item.wire, item.signed);
+    return performance.now() - start;
+  }));
+  durations.sort((a, b) => a - b);
+  assert.deepEqual(counts, { sim: 12, send: 2 });
+  t.diagnostic(JSON.stringify({ concurrentSimulations: batch.length, signed: 6, unsigned: 6,
+    p50: Number(durations[5].toFixed(2)), p95: Number(durations[11].toFixed(2)), upstream: "fixture" }));
+});

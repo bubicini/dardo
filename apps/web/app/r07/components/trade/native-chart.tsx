@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
   CandlestickSeries, ColorType, HistogramSeries, createChart, type IChartApi, type IPriceLine,
-  type ISeriesApi, type UTCTimestamp,
+  type ISeriesApi, type Time, type UTCTimestamp,
 } from "lightweight-charts";
 import { intervals, useNativeSeries, type Candle, type Interval } from "../../live/market-data";
-import { price } from "../../live/admission";
+import { price, sol } from "../../live/admission";
 
 type Overlay = { label: string; price: string; color: string };
 const decimal = (value: string) => Number(value) / 1e18;
@@ -33,11 +33,11 @@ export function NativeChart({ mint, active, overlays }: { mint: string; active: 
       autoSize: true, layout: { background: { type: ColorType.Solid, color: "#060607" }, textColor: "#a5aca8", attributionLogo: true },
       grid: { vertLines: { color: "#151719" }, horzLines: { color: "#151719" } },
       rightPriceScale: { borderColor: "#242426" }, timeScale: { timeVisible: true, borderColor: "#242426", rightOffset: 3 },
-      localization: { locale: "en-GB", timeFormatter: time => typeof time === "number" ? timeFormat.format(time * 1000) + " UTC" : String(time) },
+      localization: { locale: "en-GB", timeFormatter: (time: Time) => typeof time === "number" ? timeFormat.format(time * 1000) + " UTC" : String(time) },
     });
     const trades = chart.addSeries(CandlestickSeries, {
       upColor: "#00ff8d", downColor: "#ff676e", borderVisible: false, wickUpColor: "#00ff8d", wickDownColor: "#ff676e",
-      priceFormat: { type: "custom", minMove: 1e-18, formatter: format },
+      priceFormat: { type: "custom", minMove: 1e-18, base: 1e18, formatter: format },
     });
     const histogram = chart.addSeries(HistogramSeries, { priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false }, 1);
     chart.panes()[1]?.setHeight(62);
@@ -85,7 +85,7 @@ export function NativeChart({ mint, active, overlays }: { mint: string; active: 
       view.trades.createPriceLine({ price: decimal(row.price), color: row.color, title: row.label, lineWidth: 1, axisLabelVisible: true }));
   }, [overlayKey, hasData, mint]);
 
-  const state = connection === "disconnected" || snapshot?.state === "stale" ? "Stale / disconnected" :
+  const state = connection === "disconnected" || snapshot?.state === "stale" ? snapshot?.candles.length ? "Stale / disconnected" : "Source unavailable" :
     connection === "loading" ? "Loading" : snapshot?.state === "partial" ? "Recovering historical coverage" :
       snapshot?.state === "empty" ? "No verified swaps in coverage" : "Finalized";
   return (
@@ -95,7 +95,7 @@ export function NativeChart({ mint, active, overlays }: { mint: string; active: 
           {intervals.map(value => <button key={value} type="button" aria-pressed={timeframe === value}
             className={timeframe === value ? "active" : undefined} onClick={() => setTimeframe(value)}>{value}</button>)}
         </div>
-        <span className="tiny muted" role="status" aria-label="Market data connection">{state}</span>
+        <span className="tiny muted" role="region" aria-label="Market data connection" aria-live="polite">{state}</span>
       </div>
       <div className="row between native-chart-summary">
         <b>{snapshot?.spot ? `Spot ${price(BigInt(snapshot.spot.price))} SOL` : "Spot unavailable"}</b>
@@ -107,11 +107,15 @@ export function NativeChart({ mint, active, overlays }: { mint: string; active: 
         {snapshot.coverage.since ? timeFormat.format(snapshot.coverage.since * 1000) + " → " : ""}
         {timeFormat.format(snapshot.coverage.through * 1000)} UTC · Verified coverage{snapshot.coverage.gap ? " · Gap pending" : ""}
       </p>}
-      {snapshot?.market.reference && <p className="native-coverage muted">
-        Reserve reference {price(BigInt(snapshot.market.reference.price))} SOL · slot {snapshot.market.reference.slot}
+      {snapshot?.market?.reference && <p className="native-coverage muted">
+        Reserve reference {price(BigInt(snapshot.market.reference.price))} SOL · 1% depth floor {sol(BigInt(snapshot.market.reference.depth))}
       </p>}
       {snapshot?.metrics && <p className="native-coverage muted">24h verified volume {Number(snapshot.metrics.volume24h) / 1e9} SOL
         {snapshot.metrics.change24hBps != null ? ` · 24h ${Number(snapshot.metrics.change24hBps) / 100}%` : ""}</p>}
+      {overlays.length > 0 && <details className="native-coverage muted">
+        <summary>Position levels · SOL</summary>
+        <ul>{overlays.map(level => <li key={level.label}>{level.label} · {price(BigInt(level.price))}</li>)}</ul>
+      </details>}
       <a className="native-attribution" href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noreferrer">Charts by TradingView ↗</a>
     </section>
   );

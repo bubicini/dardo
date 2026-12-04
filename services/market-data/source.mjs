@@ -173,31 +173,37 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
   let health = null, retryAt = 0;
   async function verify(force = false) {
     if (!force && health && Date.now() - health.checkedAt < 5000) return health;
-    health = null;
-    health = await guard.check();
-    return health;
+    try { return health = await guard.check(); }
+    catch (error) { health = null; throw error; }
   }
-  const tx = signature => rpc("getTransaction", [signature, { ...finalized, encoding: "json", maxSupportedTransactionVersion: 0 }], 2);
+  const tx = (signature, priority) => rpc("getTransaction", [signature, { ...finalized, encoding: "json", maxSupportedTransactionVersion: 0 }], priority);
   const history = (address, cursor, floor, priority) => rpc("getSignaturesForAddress",
     [address, { ...finalized, minContextSlot: floor, before: cursor ?? undefined, limit: historyPage }], priority);
-  const receipt = async row => {
+  const receipt = async (row, priority = 2) => {
     assert(signaturePattern.test(row.signature), "invalid-receipt-signature");
-    const item = await tx(row.signature);
+    const item = await tx(row.signature, priority);
     assert(item?.slot === row.slot, "missing-finalized-receipt");
     return item;
   };
-  const proofFrom = async signature => migrationProof(await tx(signature), signature);
-  async function register(proof) {
-    if (store.market(proof.mint)) return store.market(proof.mint);
-    const expected = canonicalPool(new PublicKey(proof.mint));
-    const keys = [expected.pool, expected.base, WSOL, expected.baseVault, expected.quoteVault, expected.global, metadataAddress(proof.mint)];
+  const proofFrom = async signature => migrationProof(await tx(signature, 3), signature);
+  async function reserves(market, checked, includeMetadata = false) {
+    const expected = canonicalPool(new PublicKey(market.mint));
+    const keys = [expected.pool, expected.base, WSOL, expected.baseVault, expected.quoteVault, expected.global];
+    if (includeMetadata) keys.push(metadataAddress(market.mint));
+    const floor = Math.max(checked.context, market.slot);
     const snapshot = await rpc("getMultipleAccounts", [keys.map(String),
-      { ...finalized, minContextSlot: Math.max((await verify()).context, proof.slot), encoding: "base64" }], 3);
-    assert(snapshot.context.slot >= proof.slot, "pool-predates-migration");
+      { ...finalized, minContextSlot: floor, encoding: "base64" }], includeMetadata ? 3 : 2);
+    assert(snapshot.context.slot >= floor, "pool-predates-migration");
     const values = snapshot.value.map(info);
     const { decimals, mark, depth, base, sol } = decodeSnapshot(expected, values);
-    const item = { ...proof, ...tokenMetadata(values[6], proof.mint), decimals,
+    assert(includeMetadata || decimals === market.decimals, "market-decimals-changed");
+    return { ...market, ...(includeMetadata ? tokenMetadata(values[6], market.mint) : {}), decimals,
       reference: { price: String(mark), depth: String(depth), base: String(base), quote: String(sol), slot: snapshot.context.slot } };
+  }
+
+  async function register(proof) {
+    if (store.market(proof.mint)) return store.market(proof.mint);
+    const item = await reserves(proof, await verify(), true);
     store.register(item);
     changed(proof.mint);
     return item;
@@ -220,9 +226,9 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
       let before;
       for (let page = 0; page < 3; page++) {
         const rows = await history(pool, before, checked.context, 3);
-        for (const row of rows.slice(-3).reverse()) {
+        for (const row of [...rows].reverse()) {
           if (row.err) continue;
-          const result = migrationProof(await receipt(row), row.signature).find(proof => proof.mint === mint);
+          const result = migrationProof(await receipt(row, 3), row.signature).find(proof => proof.mint === mint);
           if (result) return register(result);
         }
         if (rows.length < historyPage) return null;
@@ -237,10 +243,10 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
     return task;
   }
 
-  async function getOrder(slot, signature) {
+  async function getOrder(slot, signature, priority = 2) {
     let row = blockOrder.get(slot);
     if (!row) {
-      const block = await rpc("getBlock", [slot, { ...finalized, transactionDetails: "signatures", rewards: false }], 2);
+      const block = await rpc("getBlock", [slot, { ...finalized, maxSupportedTransactionVersion: 0, transactionDetails: "signatures", rewards: false }], priority);
       assert(Array.isArray(block?.signatures) && block.signatures.length <= 25000, "missing-block-order");
       row = new Map(block.signatures.map((sig, offset) => [sig, offset]));
       if (blockOrder.size >= 32) blockOrder.delete(blockOrder.keys().next().value);
@@ -253,9 +259,10 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
 
   async function page(address, key, checked, consume) {
     const old = store.get(key) ?? {};
-    const watermark = old.flight?.watermark ?? await rpc("getSlot", [finalized], 2);
+    const priority = key.startsWith("sync:") ? 2 : 3;
+    const watermark = old.flight?.watermark ?? await rpc("getSlot", [finalized], priority);
     assert(Number.isSafeInteger(watermark) && (old.flight || watermark >= checked.context), "invalid-finalized-watermark");
-    const rows = await history(address, old.flight?.before, Math.max(watermark, checked.context), key.startsWith("sync:") ? 2 : 3);
+    const rows = await history(address, old.flight?.before, Math.max(watermark, checked.context), priority);
     assert(Array.isArray(rows) && rows.length <= historyPage && rows.every(row => signaturePattern.test(row.signature)), "invalid-history");
     const anchor = rows.findIndex(row => row.signature === old.head);
     const unseen = anchor < 0 ? rows : rows.slice(0, anchor);
@@ -264,7 +271,7 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
     const caughtUp = anchor >= 0 || (!old.head && !old.flight) || (!old.head && rows.length < historyPage);
     const exhausted = !caughtUp && rows.length < historyPage;
     if (exhausted) throw new Error("history-anchor-unavailable");
-    const clock = caughtUp ? await rpc("getBlockTime", [watermark], 2) : null;
+    const clock = caughtUp ? await rpc("getBlockTime", [watermark], priority) : null;
     if (caughtUp) assert(Number.isSafeInteger(clock) && clock > 0, "unavailable-block-time");
     const next = caughtUp ? { head: first, watermark } :
       { ...old, flight: { before: oldest.signature, head: first, watermark } };
@@ -289,13 +296,14 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
         }
         return output;
       });
+      const refreshed = result.caughtUp ? await reserves(item, checked) : null;
       await verify(true);
       const prior = store.get(`coverage:${mint}`);
       const since = prior?.since ?? (Number.isSafeInteger(result.oldest?.blockTime) ? result.oldest.blockTime + 1 : result.clock);
       store.apply(mint, result.events, { since, through: result.clock ?? prior?.through ?? null,
-        gap: !result.caughtUp, verifiedAt: result.caughtUp ? Date.now() : prior?.verifiedAt ?? null }, result.next);
+        gap: !result.caughtUp, verifiedAt: result.caughtUp ? Date.now() : prior?.verifiedAt ?? null }, result.next, refreshed);
       if (!prior && result.oldest) store.set(`backfill:${mint}`, { before: result.oldest.signature });
-      if (result.events.length || !prior || prior.gap !== !result.caughtUp) changed(mint);
+      if (refreshed || result.events.length || !prior || prior.gap !== !result.caughtUp) changed(mint);
       return { events: result.events.length, caughtUp: result.caughtUp };
     } catch (error) {
       const prior = store.get(`coverage:${mint}`);
@@ -316,7 +324,7 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
     const events = [];
     for (const row of eligible) {
       if (row.err) continue;
-      events.push(...decodeSwaps(await receipt(row), row.signature, item, await getOrder(row.slot, row.signature)));
+      events.push(...decodeSwaps(await receipt(row, 4), row.signature, item, await getOrder(row.slot, row.signature, 4)));
     }
     await verify(true);
     const oldest = eligible.at(-1);
@@ -339,7 +347,7 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
     const result = await page(address, key, checked, async rows => {
       for (const row of rows) {
         if (row.err) continue;
-        for (const proof of migrationProof(await receipt(row), row.signature)) {
+        for (const proof of migrationProof(await receipt(row, 3), row.signature)) {
           await register(proof);
         }
       }

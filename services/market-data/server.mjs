@@ -52,7 +52,10 @@ export function marketServer(store, { source, status = () => ({ open: false }), 
   }
   const heartbeat = setInterval(() => {
     publish();
-    for (const group of groups.values()) for (const client of group.clients) send(client, ": ping\n\n");
+    for (const group of groups.values()) {
+      watch(group.mint);
+      for (const client of group.clients) send(client, ": ping\n\n");
+    }
   }, 10_000);
   heartbeat.unref();
 

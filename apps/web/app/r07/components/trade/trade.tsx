@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { changeClass } from "../../preview/fixtures";
 import { Chart } from "./chart";
 import { MarketPicker } from "./market-picker";
@@ -13,6 +13,8 @@ export function Trade({
   openInterest,
   health,
   positions,
+  nativeChart,
+  watchOnly,
 }: {
   active: boolean;
   picker: ComponentProps<typeof MarketPicker>;
@@ -21,18 +23,20 @@ export function Trade({
   openInterest: string;
   health: string;
   positions?: ComponentProps<typeof Positions>;
+  nativeChart?: ReactNode;
+  watchOnly?: boolean;
 }) {
   const { market } = picker;
   return (
     <section id="trade" className={`view${active ? " show" : ""}`}>
-      <div className="workspace">
+      <div className={`workspace${watchOnly ? " workspace-watch" : ""}`}>
         <div className="center">
           <section className="panel">
             <div className="market-header">
               <MarketPicker {...picker} />
-              <div className="stats">
+              {!watchOnly && <div className="stats">
                 <div className="stat mark">
-                  <div className="label">Mark price · SOL</div>
+                  <div className="label">{nativeChart ? "Oracle mark · SOL" : "Mark price · SOL"}</div>
                   <b className="mono" id="markPrice">
                     {market.price}
                   </b>
@@ -51,16 +55,16 @@ export function Trade({
                   <div className="label">Max leverage</div>
                   <b id="maxLev">{market.max ? `${market.max}×` : "—"}</b>
                 </div>
-              </div>
-              <span className="market-health" data-health={health === "Active" ? "active" : /^stale|warmup|reduce only|reading/i.test(health) ? "warning" : "error"}>
+              </div>}
+              <span className="market-health" data-health={watchOnly || health === "Active" ? "active" : /^stale|warmup|reduce only|reading/i.test(health) ? "warning" : "error"}>
                 <i className="dot" /> {health}
               </span>
             </div>
-            <Chart {...chart} />
+            {nativeChart ?? <Chart {...chart} />}
           </section>
-          <Positions {...positions} />
+          {!watchOnly && <Positions {...positions} />}
         </div>
-        <Ticket {...ticket} />
+        {!watchOnly && <Ticket {...ticket} />}
       </div>
     </section>
   );

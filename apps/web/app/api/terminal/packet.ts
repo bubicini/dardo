@@ -89,7 +89,7 @@ export async function validatePacket(connection: Connection, value: unknown, sig
   const packet = signed ? verifyWalletWire(approved, wire, approved.accountKeys[0], true) : null;
   if (!signed) requireRpc(transaction.signatures.every(sig => !sig.some(Boolean)) && Buffer.from(approved.serialize()).equals(message.serialize()));
   if (opens && allowOpen && !await allowOpen()) throw new RpcFailure(503, "opening_suspended");
-  return packet;
+  return packet && { ...packet, opens };
 }
 
 export async function validateFeeMessage(connection: Connection, value: unknown) {

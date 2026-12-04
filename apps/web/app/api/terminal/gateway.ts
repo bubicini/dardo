@@ -98,6 +98,7 @@ export function createGateway(upstream: ReturnType<typeof heliusTransport>, allo
           packet.firstGuard === undefined ? config.minContextSlot : verifyLighthouseDeployment(connection, config.minContextSlot),
         ]);
         if (guardSlot === null) throw new RpcFailure(-32000, "lighthouse_identity");
+        if (packet.opens && allowOpen && !await allowOpen()) throw new RpcFailure(503, "opening_suspended");
         if (submitted.has(id)) throw new RpcFailure(-32000, "submission_already_attempted");
         if (submitted.size >= 128) throw new RpcFailure(429, "submission_budget");
         signal?.throwIfAborted();

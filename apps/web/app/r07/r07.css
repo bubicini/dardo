@@ -4591,3 +4591,17 @@ body:has(> .r07) {
   .r07-live .closed-history .history-caption { display: block; color: var(--muted); font-size: 10px; }
   .r07-live .history-receipts { flex-wrap: wrap; gap: 5px 10px; }
 }
+
+.r07-live .workspace-watch { grid-template-columns: minmax(0, 1fr); }
+.r07-live .native-chart { padding: 10px 14px; min-width: 0; }
+.r07-live .native-chart-header, .r07-live .native-chart-summary { gap: 8px; flex-wrap: wrap; }
+.r07-live .native-chart-summary { margin: 8px 0; font-size: 12px; }
+.r07-live .native-chart-surface { width: 100%; height: clamp(248px, 39vh, 418px); }
+.r07-live .native-ohlc { display: block; min-height: 16px; font: 10px/1.5 var(--mono, monospace); overflow-wrap: anywhere; }
+.r07-live .native-chart-empty { min-height: 165px; display: grid; place-items: center; margin: 0; font-size: 13px; }
+.r07-live .native-coverage, .r07-live .native-attribution { font-size: 10px; margin: 5px 0; }
+.r07-live .native-attribution { display: inline-block; color: #a5aca8; }
+@media (max-width: 560px) {
+  .r07-live .native-chart { padding: 8px; }
+  .r07-live .native-chart-surface { height: 260px; }
+}

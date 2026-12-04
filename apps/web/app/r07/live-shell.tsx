@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { PRICE_MAX, type Side } from "@adaptive-perps/sdk/quote";
+import { PRICE_MAX, quote as protocolQuote, type Side } from "@adaptive-perps/sdk/quote";
 import { useNavigation } from "./use-navigation";
 import { Header, Footer } from "./components/layout/chrome";
 import { PreviewDialog } from "./components/layout/preview-dialog";
@@ -9,17 +9,26 @@ import { Landing } from "./components/landing/landing";
 import { Markets } from "./components/markets/markets";
 import { Protocol } from "./components/protocol/protocol";
 import { Trade } from "./components/trade/trade";
+import { NativeChart } from "./components/trade/native-chart";
 import { Vaults } from "./components/vaults/vaults";
-import { amount, availableLeverage, formatUnits, marginRange, openQuote, poolLocked, positionQuote, price, sol } from "./live/admission";
+import { amount, availableLeverage, formatUnits, liquidationLevel, marginRange, openQuote, poolLocked, positionQuote, price, sol } from "./live/admission";
 import { LpControls, MarginControls } from "./live/controls";
 import { useTerminal } from "./live/use-terminal";
 import { closedPositions } from "./live/activity";
 import { walletPicker } from "./live/wallet-picker";
+import { MINT } from "./live/devnet";
+import { useCatalog } from "./live/market-data";
+import type { PreviewMarket } from "./preview/fixtures";
 import "./r07.css";
+
+const executionMint = MINT.toBase58();
 
 export function LiveShell() {
   const { view, navigate } = useNavigation();
   const terminal = useTerminal();
+  const catalog = useCatalog();
+  const [selected, setSelected] = useState<PreviewMarket | null>(null);
+  const watchOnly = selected !== null;
   const [picking, setPicking] = useState(false);
   const { owner, stale } = terminal;
   const state = terminal.state?.owner === owner ? terminal.state : null;
@@ -36,15 +45,28 @@ export function LiveShell() {
   const marketCapacity = state ? {
     ...state, margin: { free: (1n << 64n) - 1n, locked: 0n, nonce: 0n },
   } : null;
-  const market = {
-    symbol: state ? "TROLL" : "",
-    name: state ? "Troll" : "Verified market data unavailable",
+  const registered: PreviewMarket = {
+    mint: executionMint,
+    symbol: "TROLL",
+    name: "Troll",
     price: usableMark ? price(state.oracle.mark) : "—",
     change: "—",
     max: marketCapacity ? Math.max(availableLeverage(marketCapacity, "long", 0n), availableLeverage(marketCapacity, "short", 0n)) : 0,
     color: "",
     watch: false,
   };
+  const markets = [registered, ...catalog.markets.filter(token => token.mint !== executionMint).map(token => ({
+    mint: token.mint, symbol: token.symbol, name: token.name, watchOnly: true, watch: false,
+    price: "—", change: "—", max: 0, color: "",
+  }))];
+  const market = selected ?? registered;
+  function selectMarket(mint: string) {
+    const next = markets.find(row => row.mint === mint);
+    if (!next || terminal.busy) return;
+    terminal.closeReview();
+    setSelected(next.watchOnly ? next : null);
+    navigate("trade");
+  }
   const noData = terminal.reading ? "Reading Devnet…" : "Devnet data unavailable";
   const health = stale && state ? "Stale snapshot" : state ? (state.active ? state.oracle.status : "Market paused") : noData;
   const lpLocked = state ? poolLocked(state) : true;
@@ -78,6 +100,18 @@ export function LiveShell() {
       };
     } catch (error) { quote.action = stale ? "Reconnecting…" : error instanceof Error ? error.message : "Quote unavailable"; }
   }
+  if (catalog.openingAllowed === false) {
+    quote.disabled = true;
+    quote.action = "New positions temporarily unavailable";
+  }
+  const overlays = !watchOnly && !stale && owner && state ? state.trades.slice(0, 8).flatMap(position => {
+    const { closeFee } = protocolQuote({ ...position, leverage: BigInt(position.leverage), mark: position.entry, permissionless: false });
+    const liquidation = liquidationLevel(position.side, position.entry, position.margin, position.notional, position.terms.koBps, closeFee);
+    return [
+      { price: position.entry.toString(), label: `Entry #${position.nonce}`, color: "#00ff8d" },
+      ...(liquidation > 0n && liquidation <= PRICE_MAX ? [{ price: liquidation.toString(), label: `Liquidation #${position.nonce}`, color: "#ff676e" }] : []),
+    ];
+  }) : [];
   const positions = (state?.trades ?? []).map(position => {
     let pnl = "—";
     if (usableMark) pnl = sol(positionQuote(state!, position).pnl);
@@ -150,8 +184,9 @@ export function LiveShell() {
           </time>}
         </div>}
         <Trade active={view === "trade"} openInterest={state ? sol(state.longOi + state.shortOi) : "—"}
-          health={health}
-          picker={{ active: view === "trade", market, markets: state ? [market] : [], onSelect: () => {} }}
+          health={watchOnly ? "Watch only" : health} watchOnly={watchOnly}
+          picker={{ active: view === "trade", market, markets, onSelect: selectMarket, onResolve: catalog.resolve, lookup: catalog.lookup }}
+          nativeChart={<NativeChart key={market.mint} mint={market.mint ?? executionMint} active={view === "trade"} overlays={overlays} />}
           chart={{ active: view === "trade", market, candles: [], depthRows: [],
             liveDepth: usableMark ? sol(state.oracle.depth) : "Unavailable", onRisk: () => navigate("risk") }}
           positions={{ live: { rows: positions, stale, empty: !owner ? "Connect a wallet to view positions" :
@@ -184,13 +219,12 @@ export function LiveShell() {
             leverage, limit, quote, onSide: setSide, onMargin: setInput, onLeverage: setLeverage,
             maxEnabled: !stale && Boolean(maxRange),
             onMax: () => { if (maxRange) setInput(formatUnits(maxRange.upper, 9)); },
-            onReview: () => void terminal.startReview({ kind: "open", side, margin, leverage }),
+            onReview: () => { if (!watchOnly && catalog.openingAllowed !== false) void terminal.startReview({ kind: "open", side, margin, leverage }); },
             session: state?.session?.active && state.session.expires > state.slot ? "Active grant · wallet signing" : "Wallet signing",
             walletActions: <MarginControls key={owner} {...controls} />,
           }} />
         <Landing active={view === "landing"} navigate={navigate} live />
-        <Markets active={view === "markets"} navigate={navigate} markets={state ? [market] : []}
-          onTrade={() => navigate("trade")} />
+        <Markets active={view === "markets"} navigate={navigate} markets={markets} onTrade={selectMarket} />
         <Vaults active={view === "vaults"} navigate={navigate} example={vault}
           status={stale ? "Reconnecting" : !state ? "Unavailable" : lpLocked ? "Locked" : "Open"}
           controls={<LpControls key={owner} {...controls} />} />

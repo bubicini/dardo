@@ -72,7 +72,7 @@ export function storeAt(path) {
       assert(market(item.mint) || count.get().n < 128, "catalog-capacity");
       saveMarket.run(item.mint, item.pool, item.symbol, item.name, JSON.stringify(item));
     },
-    apply(mint, events, coverage, sync) {
+    apply(mint, events, coverage, sync, refreshed = null) {
       db.exec("BEGIN IMMEDIATE");
       try {
         for (const event of events) {
@@ -82,6 +82,7 @@ export function storeAt(path) {
         }
         set(`coverage:${mint}`, coverage);
         set(`sync:${mint}`, sync);
+        if (refreshed) saveMarket.run(refreshed.mint, refreshed.pool, refreshed.symbol, refreshed.name, JSON.stringify(refreshed));
         db.exec("COMMIT");
       } catch (error) {
         db.exec("ROLLBACK");
@@ -98,7 +99,7 @@ export function storeAt(path) {
       const stale = !coverage?.verifiedAt || now - coverage.verifiedAt > seriesMillis;
       const end = Math.floor((coverage?.through ?? 0) / 60) * 60;
       const start = end - 86400;
-      const full = !stale && !coverage?.gap && coverage?.since <= start;
+      const full = !stale && !coverage?.gap && Number.isSafeInteger(coverage?.since) && coverage.since <= start;
       const reference = full && previous.get(mint, start - 1);
       const completedPrice = full && previous.get(mint, end - 1);
       return { mint, timeframe, market: item, state: stale ? "stale" : coverage.gap ? "partial" : spot ? "live" : "empty",

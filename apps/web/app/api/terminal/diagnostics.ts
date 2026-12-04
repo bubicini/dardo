@@ -6,7 +6,7 @@ const stages = new Set<string>(["snapshot", "oracle-observation", "ingress", "si
   "getMinimumBalanceForRentExemption", "getFeeForMessage", "getSignatureStatuses", "getTransaction", "sendTransaction"]);
 const reasons = new Set(["ok", "rate_limited", "local_budget", "unavailable", "timeout", "transport", "gateway", "stale_context",
   "invalid_response", "upstream_rpc", "upstream_http", "wrong_cluster", "payload_size", "invalid_parameters", "signature",
-  "simulation_rejected", "snapshot_rejected", "upstream_preflight", "active", "stale", "warmup", "reduce_only", "halted", "unknown"]);
+  "simulation_rejected", "snapshot_rejected", "upstream_preflight", "opening_suspended", "active", "stale", "warmup", "reduce_only", "halted", "unknown"]);
 
 type Event = { source: "server" | "client-unverified"; stage: string; reason: string; elapsedMs: number; at: number };
 

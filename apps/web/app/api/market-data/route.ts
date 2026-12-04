@@ -29,6 +29,11 @@ export async function GET(request: NextRequest) {
     return Response.json({ error: "private_lookup_required" }, { status: 403, headers });
   }
   const stream = params.get("stream") === "1";
+  if (!workerRequired) {
+    if (stream) return new Response(null, { status: 204, headers });
+    return Response.json(isCatalog ? { markets: [], state: "stale" } :
+      { mint, timeframe: interval, state: "stale", candles: [], spot: null, coverage: null, metrics: null }, { headers });
+  }
   try {
     const upstream = await workerRequest(isCatalog ? "/catalog" : stream ? "/stream" : "/snapshot", params,
       stream ? request.signal : AbortSignal.any([request.signal, AbortSignal.timeout(params.has("resolve") ? 12_000 : 2500)]));

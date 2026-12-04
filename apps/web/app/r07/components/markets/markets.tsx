@@ -65,23 +65,24 @@ export function Markets({
           </thead>
           <tbody id="marketTable">
             {visibleMarkets.map((market) => (
-              <tr key={market.symbol}>
+              <tr key={market.mint ?? market.symbol}>
                 <td>
                   <div className="row">
                     <TokenIcon market={market} />
                     <b>{market.symbol} / SOL</b>
+                    {market.watchOnly && market.mint && <small className="muted" title={market.mint}>{market.mint.slice(0, 4)}…{market.mint.slice(-4)}</small>}
                   </div>
                 </td>
                 <td className="mono">{market.price}</td>
                 <td className={changeClass(market)}>{market.change}</td>
                 <td>{market.max ? `${market.max}×` : "—"}</td>
-                <td>Isolated SOL</td>
+                <td>{market.watchOnly ? "Watch only" : "Isolated SOL"}</td>
                 <td>
                   <button
                     className="trade-link"
-                    onClick={() => onTrade(market.symbol)}
+                    onClick={() => onTrade(market.mint ?? market.symbol)}
                   >
-                    Trade →
+                    {market.watchOnly ? "Observe →" : "Trade →"}
                   </button>
                 </td>
               </tr>

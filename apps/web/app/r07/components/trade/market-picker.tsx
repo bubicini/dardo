@@ -5,17 +5,22 @@ import {
   type PreviewMarket,
 } from "../../preview/fixtures";
 import { TokenIcon } from "../brand/token-icon";
+import { mintPattern } from "../../live/market-data";
 
 export function MarketPicker({
   market,
   markets,
   active,
   onSelect,
+  onResolve,
+  lookup,
 }: {
   market: PreviewMarket;
   markets: readonly PreviewMarket[];
   active: boolean;
   onSelect: (symbol: PreviewMarket["symbol"]) => void;
+  onResolve?: (mint: string) => void;
+  lookup?: string;
 }) {
   const picker = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -90,7 +95,7 @@ export function MarketPicker({
         <span className="market-names">
           <strong id="marketTitle">{market.symbol ? `${market.symbol} / SOL` : "Market unavailable"}</strong>
           <span className="muted tiny" id="marketName">
-            {`${market.name} · isolated`}
+            {`${market.name} · ${market.watchOnly ? "Watch only" : "isolated"}`}
           </span>
         </span>
         <span className="chevron" aria-hidden="true">
@@ -157,20 +162,20 @@ export function MarketPicker({
           {visible.map((item) => (
             <button
               type="button"
-              className={`market${market.symbol === item.symbol ? " selected" : ""}`}
-              key={item.symbol}
+              className={`market${(market.mint ?? market.symbol) === (item.mint ?? item.symbol) ? " selected" : ""}`}
+              key={item.mint ?? item.symbol}
               data-market={item.symbol}
-              aria-label={`Select ${item.symbol}`}
+              aria-label={item.watchOnly && item.mint ? `Observe ${item.symbol} ${item.mint}` : `Select ${item.symbol}`}
               onClick={() => {
-                onSelect(item.symbol);
+                onSelect(item.mint ?? item.symbol);
                 closeAndReturnFocus();
               }}
             >
               <TokenIcon market={item} />
               <span className="grow">
                 <strong>{item.symbol}</strong>{" "}
-                <span className="pill">{item.max ? `${item.max}×` : "—"}</span>
-                <span className="sub">{item.name}</span>
+                <span className="pill">{item.watchOnly ? "Watch only" : item.max ? `${item.max}×` : "—"}</span>
+                <span className="sub">{item.name}{item.watchOnly && item.mint ? ` · ${item.mint.slice(0, 4)}…${item.mint.slice(-4)}` : ""}</span>
               </span>
               <span className="price mono">
                 {item.price}
@@ -180,9 +185,10 @@ export function MarketPicker({
               </span>
             </button>
           ))}
-          {!visible.length && (
-            <p className="muted tiny">No matching markets.</p>
-          )}
+          {!visible.length && <p className="muted tiny">No matching markets.</p>}
+          {onResolve && !visible.length && mintPattern.test(query.trim()) &&
+            <button type="button" className="text-button" onClick={() => onResolve(query.trim())}>Verify mint on-chain</button>}
+          {lookup && <p className="muted tiny" aria-live="polite">{lookup}</p>}
         </div>
       </div>
     </div>

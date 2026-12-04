@@ -8,6 +8,7 @@ const criticalReserve = 100_000;
 
 function charge(method, params) {
   if (method === "getProgramAccounts") return ["scan", 10];
+  if (method === "getProgramAccountsV2") return ["scan", 1];
   if (method === "sendTransaction") return ["send", 1];
   if (method === "getTransactionsForAddress") {
     return ["enhanced", 10 * Math.max(1, Math.ceil((params?.[1]?.limit ?? 100) / 100))];
@@ -20,23 +21,34 @@ export function governorAt(path, cycle = cycleDefault, clock = Date.now) {
   if (!Object.values(cycle).every(Number.isSafeInteger) || cycle.start >= cycle.end || cycle.baseline < 0 ||
       cycle.ceiling > 10_000_000 || cycle.ceiling <= cycle.baseline) throw new Error("Invalid Helius cycle baseline");
   const db = new DatabaseSync(path);
-  db.exec(`PRAGMA busy_timeout=250; PRAGMA journal_mode=WAL;
+  db.exec(`PRAGMA busy_timeout=250; PRAGMA journal_mode=WAL; BEGIN IMMEDIATE;
     CREATE TABLE IF NOT EXISTS billing (start INTEGER PRIMARY KEY, ends INTEGER, ceiling INTEGER, baseline INTEGER, created INTEGER);
     CREATE TABLE IF NOT EXISTS usage (cycle INTEGER, minute INTEGER, priority INTEGER, calls INTEGER, credits INTEGER, bytes INTEGER,
       PRIMARY KEY(cycle,minute,priority));
     CREATE TABLE IF NOT EXISTS requests (at INTEGER, category TEXT);
     CREATE INDEX IF NOT EXISTS requests_time ON requests(at);
-    CREATE TABLE IF NOT EXISTS streaming (id TEXT PRIMARY KEY, expires INTEGER, subscriptions INTEGER);`);
+    CREATE TABLE IF NOT EXISTS streaming (id TEXT PRIMARY KEY, expires INTEGER, subscriptions INTEGER);
+    CREATE TABLE IF NOT EXISTS dashboard (cycle INTEGER PRIMARY KEY, observed INTEGER, consumed INTEGER, local_credits INTEGER);
+    CREATE TABLE IF NOT EXISTS checkpoints_usage (cycle INTEGER PRIMARY KEY, calls INTEGER, credits INTEGER, bytes INTEGER);
+    INSERT OR IGNORE INTO checkpoints_usage SELECT cycle,sum(calls),sum(credits),sum(bytes) FROM usage GROUP BY cycle;
+    CREATE TRIGGER IF NOT EXISTS usage_insert AFTER INSERT ON usage BEGIN
+      INSERT INTO checkpoints_usage VALUES(new.cycle,new.calls,new.credits,new.bytes) ON CONFLICT(cycle)
+        DO UPDATE SET calls=calls+new.calls,credits=credits+new.credits,bytes=bytes+new.bytes;
+    END;
+    CREATE TRIGGER IF NOT EXISTS usage_update AFTER UPDATE ON usage BEGIN
+      UPDATE checkpoints_usage SET calls=calls+new.calls-old.calls, credits=credits+new.credits-old.credits,
+        bytes=bytes+new.bytes-old.bytes WHERE cycle=new.cycle;
+    END; COMMIT;`);
   const baseline = db.prepare("SELECT * FROM billing WHERE start=?");
   db.prepare("INSERT OR IGNORE INTO billing VALUES(?,?,?,?,?)").run(cycle.start, cycle.end, cycle.ceiling, cycle.baseline, clock());
   const current = baseline.get(cycle.start);
   if (current.ends !== cycle.end || current.ceiling !== cycle.ceiling || current.baseline !== cycle.baseline)
     throw new Error("Shared Helius cycle configuration mismatch");
-  const usage = db.prepare(`SELECT coalesce(sum(credits),0) AS credits, coalesce(sum(calls),0) AS calls,
-    coalesce(sum(bytes),0) AS bytes,
-    coalesce(sum(CASE WHEN minute>=? THEN credits ELSE 0 END),0) AS recent,
-    coalesce(sum(CASE WHEN minute>=? AND priority<=1 THEN credits ELSE 0 END),0) AS critical
-    FROM usage WHERE cycle=?`);
+  const totals = db.prepare("SELECT calls,credits,bytes FROM checkpoints_usage WHERE cycle=?");
+  const usage = db.prepare(`SELECT coalesce(sum(credits),0) AS recent,
+    coalesce(sum(CASE WHEN priority<=1 THEN credits ELSE 0 END),0) AS critical FROM usage WHERE cycle=? AND minute>=?`);
+  const providerUsage = db.prepare("SELECT observed,consumed,local_credits FROM dashboard WHERE cycle=?");
+  const saveProviderUsage = db.prepare("INSERT OR REPLACE INTO dashboard VALUES(?,?,?,?)");
   const add = db.prepare(`INSERT INTO usage VALUES(?,?,?,?,?,?) ON CONFLICT(cycle,minute,priority)
     DO UPDATE SET calls=calls+excluded.calls, credits=credits+excluded.credits, bytes=bytes+excluded.bytes`);
   const expire = db.prepare("DELETE FROM requests WHERE at<=?");
@@ -46,15 +58,25 @@ export function governorAt(path, cycle = cycleDefault, clock = Date.now) {
   const setSocket = db.prepare("INSERT OR REPLACE INTO streaming VALUES(?,?,?)");
   const sockets = db.prepare("SELECT count(*) AS connections, coalesce(sum(subscriptions),0) AS subscriptions FROM streaming");
 
+  let projectedAt = -Infinity;
+  let projection;
   function stats(now) {
     const start = Math.floor((now - day) / minute) * minute;
-    const meters = usage.get(start, start, cycle.start);
-    const remaining = Math.max(0, cycle.ceiling - cycle.baseline - meters.credits);
+    if (!projection || now - projectedAt >= 5000) {
+      projectedAt = now;
+      projection = usage.get(cycle.start, start);
+    }
+    const meters = { ...(totals.get(cycle.start) ?? { credits: 0, calls: 0, bytes: 0 }), ...projection };
+    const provider = providerUsage.get(cycle.start);
+    const consumed = Math.max(cycle.baseline + meters.credits, provider ? provider.consumed + meters.credits - provider.local_credits : 0);
+    const remaining = Math.max(0, cycle.ceiling - consumed);
     const elapsed = Math.min(day, Math.max(0, now - current.created));
     const forecast = elapsed >= 3_600_000 ? Math.ceil(meters.recent / elapsed * Math.max(0, cycle.end - now)) : null;
     const criticalProjection = elapsed >= 3_600_000 ? Math.ceil(meters.critical / elapsed * Math.min(day, Math.max(0, cycle.end - now))) : 0;
     const active = now >= cycle.start && now < cycle.end;
-    return { ...meters, remaining, forecast, active, open: active && remaining > criticalReserve + criticalProjection,
+    const projectedOpen = forecast === null || remaining - forecast > criticalReserve + criticalProjection;
+    return { ...meters, consumed, remaining, forecast, active, open: active && projectedOpen && remaining > criticalReserve + criticalProjection,
+      provider: provider ?? null, warning: [95, 85, 70].find(percent => consumed * 100 >= cycle.ceiling * percent) ?? null,
       ...sockets.get() };
   }
 
@@ -70,8 +92,8 @@ export function governorAt(path, cycle = cycleDefault, clock = Date.now) {
       return atomic(() => {
         const [kind, credits] = charge(method, params);
         const report = stats(now);
-        if (!report.active || report.remaining < credits || (priority >= 2 &&
-            (!report.open || (priority >= 3 && report.forecast !== null && report.forecast >= report.remaining)))) return "credit_budget";
+        if (!report.active || report.remaining < credits || (priority >= 2 && report.remaining <= criticalReserve) ||
+            (priority >= 3 && !report.open)) return "credit_budget";
         expire.run(now - 1000);
         const byCategory = Object.fromEntries(counts.all().map(row => [row.category, row.n]));
         const all = Object.values(byCategory).reduce((total, n) => total + n, 0);
@@ -86,10 +108,12 @@ export function governorAt(path, cycle = cycleDefault, clock = Date.now) {
       return atomic(() => {
         deleteSockets.run(now);
         // Renew an existing lease without counting it twice.
-        const present = db.prepare("SELECT id FROM streaming WHERE id=?").get(id);
+        const present = db.prepare("SELECT subscriptions FROM streaming WHERE id=?").get(id);
         const report = stats(now);
         if (!report.active || (priority >= 2 ? !report.open : report.remaining <= 0) ||
-            (!present && sockets.get().connections >= (priority >= 2 ? maxConnections - 1 : maxConnections))) return false;
+            !Number.isSafeInteger(subscriptions) || subscriptions < 1 || subscriptions > 100 ||
+            report.subscriptions - (present?.subscriptions ?? 0) + subscriptions > 100 ||
+            (!present && report.connections >= (priority >= 2 ? maxConnections - 1 : maxConnections))) return false;
         setSocket.run(id, now + 25_000, subscriptions);
         return true;
       });
@@ -105,6 +129,19 @@ export function governorAt(path, cycle = cycleDefault, clock = Date.now) {
       });
     },
     releaseStream(id) { db.prepare("DELETE FROM streaming WHERE id=?").run(id); },
+    reconcile(consumed, observed) {
+      const now = clock();
+      if (!Number.isSafeInteger(consumed) || consumed < cycle.baseline || !Number.isSafeInteger(observed) ||
+          observed < cycle.start || observed > now || now >= cycle.end) throw new Error("Invalid Helius usage observation");
+      return atomic(() => {
+        const prior = providerUsage.get(cycle.start);
+        if (prior && (observed <= prior.observed || consumed < prior.consumed)) throw new Error("Stale Helius usage observation");
+        const local = db.prepare("SELECT coalesce(sum(credits),0) AS credits FROM usage WHERE cycle=? AND minute<?")
+          .get(cycle.start, Math.floor(observed / minute) * minute).credits;
+        saveProviderUsage.run(cycle.start, observed, consumed, local);
+        return stats(now);
+      });
+    },
     status() { deleteSockets.run(clock()); return stats(clock()); },
     close() { db.close(); },
   };

@@ -1,6 +1,6 @@
 const rawPort = process.env.DARDO_MARKET_DATA_PORT;
 const port = Number(rawPort);
-export const workerRequired = Boolean(rawPort);
+export const workerRequired = Boolean(rawPort || process.env.DARDO_PRIVATE_RPC === "1");
 
 export function workerRequest(path: string, params: URLSearchParams = new URLSearchParams(), signal?: AbortSignal) {
   if (!Number.isSafeInteger(port) || port < 1024 || port > 65535) throw new Error("market_data_unconfigured");
@@ -11,6 +11,7 @@ export function workerRequest(path: string, params: URLSearchParams = new URLSea
 
 export async function exposureAvailable() {
   if (!workerRequired) return true;
+  if (!process.env.DARDO_HELIUS_BUDGET_DB) return false;
   try {
     const reply = await workerRequest("/status");
     return reply.ok && (await reply.json()).open === true;

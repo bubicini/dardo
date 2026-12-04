@@ -26,7 +26,13 @@
     "live:discover": "NODE_USE_ENV_PROXY=1 node services/live/cli.mjs discover",
     "live:relay": "NODE_USE_ENV_PROXY=1 node services/live/cli.mjs relay",
     "live:keeper": "NODE_USE_ENV_PROXY=1 node services/live/cli.mjs keeper",
-    "test:live": "node --test tests/live/*.test.mjs"
+    "test:live": "node --test tests/live/*.test.mjs",
+    "market:serve": "NODE_USE_ENV_PROXY=1 node services/market-data/worker.mjs serve",
+    "market:check": "NODE_USE_ENV_PROXY=1 node services/market-data/worker.mjs once",
+    "market:fingerprint": "NODE_USE_ENV_PROXY=1 node services/market-data/worker.mjs fingerprint",
+    "market:shadow": "NODE_USE_ENV_PROXY=1 node services/market-data/worker.mjs shadow",
+    "market:reconcile": "node services/market-data/worker.mjs reconcile",
+    "test:market": "node --test tests/market-data/*.test.mjs"
   },
   "devDependencies": {
     "@coral-xyz/anchor": "0.32.1",

@@ -19,6 +19,12 @@ export function formatUnits(value: bigint, decimals: number) {
 export const sol = (value: bigint) => `${formatUnits(value, 9)} SOL`;
 export const price = (value: bigint) => formatUnits(value, 18);
 
+export function liquidationLevel(side: Side, entry: bigint, margin: bigint, notional: bigint, koBps: bigint, closeFee: bigint) {
+  const direction = side === "long" ? 1n : -1n;
+  const lossAtKnockout = margin * koBps / BPS - closeFee;
+  return entry - direction * ((lossAtKnockout - 1n) * entry / notional + 1n);
+}
+
 export function amount(input: string, units: "sol" | "shares") {
   if (!(units === "sol" ? /^\d{1,20}(\.\d{0,9})?$/ : /^\d{1,20}$/).test(input)) return 0n;
   const [whole, fraction = ""] = input.split(".");
@@ -66,8 +72,7 @@ export function openQuote(state: TerminalState, side: Side, margin: bigint, leve
   const range = marginRange(state, side, leverage);
   if (!range || margin < range.lower || margin > range.upper) throw new Error("Market risk limit");
   const direction = side === "long" ? 1n : -1n;
-  const lossAtKnockout = margin * state.terms.koBps / BPS - values.closeFee;
-  const liquidation = mark - direction * ((lossAtKnockout - 1n) * mark / values.notional + 1n);
+  const liquidation = liquidationLevel(side, mark, margin, values.notional, state.terms.koBps, values.closeFee);
   const capPrice = mark + direction * ceilDiv(values.reserve * mark, values.notional);
   return { ...values, margin, liquidation, capPrice, mark, shortfall };
 }

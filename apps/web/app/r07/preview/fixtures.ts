@@ -8,6 +8,8 @@ export type PreviewMarket = {
   color: string;
   watch: boolean;
   icon?: string;
+  mint?: string;
+  watchOnly?: boolean;
 };
 
 export const previewMarkets: readonly PreviewMarket[] = [
@@ -73,7 +75,7 @@ export type DepthRow = (typeof previewDepth)[number];
 export function matchesMarket(market: PreviewMarket, query: string) {
   return `${market.symbol} ${market.name}`
     .toLowerCase()
-    .includes(query.toLowerCase());
+    .includes(query.toLowerCase()) || Boolean(market.mint?.includes(query));
 }
 
 export function changeClass(market: PreviewMarket) {

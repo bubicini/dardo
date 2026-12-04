@@ -72,6 +72,7 @@ async function main() {
     return;
   }
   if (!["discover", "relay", "keeper"].includes(mode)) throw new Error("Unknown mode");
+  if (mode !== "discover" && !configuredGovernor()) throw new Error("Shared Helius budget required");
   const base = new PublicKey(process.argv[3]);
   const market = PublicKey.findProgramAddressSync(
     [Buffer.from("market"), base.toBuffer(), WSOL.toBuffer(), Buffer.from([1, 0])], DARDO_PROGRAM_ID,
@@ -98,7 +99,8 @@ async function main() {
   const source = helius("mainnet");
   await requireCluster(source);
   let guard;
-  if (mode === "relay" && (process.env.DARDO_MARKET_DATA_PORT || process.env.DARDO_SOURCE_PINS)) {
+  if (mode === "relay") {
+    if (!process.env.DARDO_SOURCE_PINS) throw new Error("Approved source pins required");
     const pins = JSON.parse(await readFile(process.env.DARDO_SOURCE_PINS, "utf8"));
     const read = mainnetRead(process.env.HELIUS_API_KEY, configuredGovernor());
     await read("getGenesisHash", [], 0);
@@ -144,7 +146,7 @@ async function main() {
   }, () => {}, state => { wss = state; }, halt.signal);
   try {
     await cycle(mode, async () => {
-      await guard?.check();
+      await guard.check();
       let observation;
       // The confirmed HTTP snapshot must advance the on-chain source slot.
       // A newer WSS hint is not a required minimum for a different RPC node.
@@ -153,7 +155,7 @@ async function main() {
         report: details => { observation = details; },
         readClock: async () => (await target.connection.getAccountInfo(SYSVAR_CLOCK_PUBKEY)).data.readBigInt64LE(32),
         publish: async observation => {
-          await guard?.check();
+          await guard.check();
           const receipt = await sender.submit(await client.updatePrice(market, actor.publicKey, observation));
           log("relay", "published", { ...receipt, sequence: observation.sequence.toString(),
             explorer: `https://explorer.solana.com/tx/${receipt.signature}?cluster=devnet` });
