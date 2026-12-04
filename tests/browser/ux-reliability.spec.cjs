@@ -62,7 +62,7 @@ for (const [width, height, wallet] of [[1440, 900, "Phantom"], [390, 844, "Solfl
     const leverage = page.getByRole("slider", { name: "Leverage" });
     await leverage.press("Home");
     await leverage.press("ArrowRight");
-    await review(page, "Review long");
+    await review(page, "Open Long");
     await expect(dialog(page)).toHaveAccessibleName("Open LONG · 2×");
     for (const label of ["Margin", "Position size", "Maximum entry · SOL", "Maximum open fee", "Auto funding from wallet", "Maximum network fee", "Maximum total debit"]) {
       await expect(dialog(page).getByText(label, { exact: true })).toBeVisible();
@@ -162,7 +162,7 @@ test("a post-sign RPC outage is diagnosed without sending and a wallet epoch dro
   await page.goto("/?rpc-metrics=1#trade");
   await choose(page, "Solflare");
   await page.getByLabel("Margin in SOL", { exact: true }).fill("0.5");
-  await review(page, "Review long");
+  await review(page, "Open Long");
   await sign(page);
   await review(page, "Review close");
   fixture.failAfterSign = true;
