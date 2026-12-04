@@ -152,6 +152,14 @@ pub mod adaptive_perps {
         instructions::trade::close_position(ctx, nonce, intent)
     }
 
+    pub fn close_position_to_wallet(
+        ctx: Context<FinishPosition>,
+        nonce: u64,
+        intent: CloseIntent,
+    ) -> Result<()> {
+        instructions::trade::close_position_to_wallet(ctx, nonce, intent)
+    }
+
     pub fn initialize_session(ctx: Context<InitializeSession>) -> Result<()> {
         instructions::session::initialize_session(ctx)
     }
