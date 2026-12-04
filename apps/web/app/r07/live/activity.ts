@@ -1,3 +1,4 @@
+import { DEFAULT_MINT } from "./devnet.ts";
 import type { TradeFact } from "./history-receipt.ts";
 import type { Action } from "./transaction.ts";
 
@@ -7,13 +8,13 @@ const actions = {
 } satisfies Record<Action["kind"], string>;
 
 export type Activity = { signature: string; confirmedAt: number; label: string; trade?: TradeFact };
-const storageKey = (owner: string) => `dardo:devnet:activity:${owner}`;
+const storageKey = (owner: string, mint: string) => `dardo:devnet:activity:${owner}${mint === DEFAULT_MINT ? "" : `:${mint}`}`;
 const limit = 20;
 const labels = new Set([...Object.values(actions), "Confirmed transaction"]);
 
-export function readActivity(owner: string): Activity[] {
+export function readActivity(owner: string, mint = DEFAULT_MINT): Activity[] {
   try {
-    const raw = localStorage.getItem(storageKey(owner));
+    const raw = localStorage.getItem(storageKey(owner, mint));
     if (!raw || raw.length > 24000) return [];
     const entries: unknown = JSON.parse(raw);
     if (!Array.isArray(entries)) return [];
@@ -34,20 +35,20 @@ export function validFact(value: unknown): value is TradeFact {
       v.kind === "close" && typeof v.pnl === "string" && /^-?\d{1,20}$/.test(v.pnl) && uint(v.closeFee) && uint(v.minPayout));
 }
 
-export function mergeActivity(owner: string, incoming: Activity[]) {
-  const rows = new Map(readActivity(owner).map(row => [row.signature, row]));
+export function mergeActivity(owner: string, incoming: Activity[], mint = DEFAULT_MINT) {
+  const rows = new Map(readActivity(owner, mint).map(row => [row.signature, row]));
   for (const row of incoming) {
     const previous = rows.get(row.signature);
     rows.set(row.signature, { ...previous, ...row, trade: row.trade ?? previous?.trade });
   }
   const entries = [...rows.values()].sort((a, b) => b.confirmedAt - a.confirmedAt).slice(0, limit);
-  try { localStorage.setItem(storageKey(owner), JSON.stringify(entries)); } catch { /* Keep in memory. */ }
+  try { localStorage.setItem(storageKey(owner, mint), JSON.stringify(entries)); } catch { /* Keep in memory. */ }
   return entries;
 }
 
-export function rememberActivity(owner: string, signature: string, action: unknown, trade?: TradeFact) {
+export function rememberActivity(owner: string, signature: string, action: unknown, trade?: TradeFact, mint = DEFAULT_MINT) {
   const label = typeof action === "string" && Object.hasOwn(actions, action) ? actions[action as keyof typeof actions] : "Confirmed transaction";
-  return mergeActivity(owner, [{ signature, label, confirmedAt: Date.now(), trade }]);
+  return mergeActivity(owner, [{ signature, label, confirmedAt: Date.now(), trade }], mint);
 }
 
 

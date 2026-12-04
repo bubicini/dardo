@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { PublicKey } from "@solana/web3.js";
 import { encodeSignature } from "@adaptive-perps/sdk/instructions";
 import { sol } from "./admission";
 import { readActivity, rememberActivity, mergeActivity, validFact, type Activity } from "./activity";
 import { tradeFact } from "./history-receipt";
 import { reportFailure, type ClientReason, type ClientStage } from "./diagnostic-events";
-import { terminalConnection, verifyDevnet } from "./devnet";
+import { DEFAULT_MINT, terminalConnection, verifyDevnet } from "./devnet";
 import { verifyLighthouseDeployment } from "./lighthouse";
 import { terminalProtocol } from "./protocol";
 import type { TerminalState } from "./state";
@@ -17,7 +18,6 @@ import { decodeTerminal } from "./wire";
 import { useWalletSession } from "./use-wallet-session";
 import { signReviewedTransaction, WalletSignatureError, type WalletName, type WalletSession } from "./wallet-provider";
 
-const rpc = terminalConnection();
 const budgetDiagnostic = () => new URLSearchParams(window.location.search).get("wallet-budget-diagnostic") === "1";
 const snapshotLifetime = 35_000;
 const reviewTotals = new Set(["Margin", "Position size", "Minimum payout", "Maximum entry · SOL", "Minimum entry · SOL",
@@ -46,8 +46,9 @@ async function phase<T>(name: ClientStage, operation: () => Promise<T>) {
   }
 }
 
-async function readState(owner: string | null, minContextSlot: number, signal?: AbortSignal) {
+async function readState(owner: string | null, minContextSlot: number, mint: string, signal?: AbortSignal) {
   const params = new URLSearchParams({ minContextSlot: String(minContextSlot) });
+  if (mint !== DEFAULT_MINT) params.set("mint", mint);
   if (owner) params.set("owner", owner);
   const deadline = AbortSignal.timeout(17_000);
   const response = await fetch(`/api/terminal?${params}`, {
@@ -55,11 +56,14 @@ async function readState(owner: string | null, minContextSlot: number, signal?: 
   });
   if (!response.ok) throw new SnapshotUnavailable(response.status);
   const result = decodeTerminal(await response.text());
-  if (result.owner !== owner || result.context < minContextSlot) throw new Error("The wallet snapshot changed.");
+  if (result.owner !== owner || result.mint !== mint || result.context < minContextSlot) throw new Error("The wallet snapshot changed.");
   return result;
 }
 
+type Selection = { mint: string; enabled: boolean };
+
 type Review = {
+  selection: Selection;
   plan: Plan;
   fee: bigint;
   rent: bigint;
@@ -98,7 +102,12 @@ function reviewFailure(error: unknown, name: WalletName, stage: keyof typeof sta
 }
 
 export function useTerminal() {
+  const [mint, setMint] = useState(DEFAULT_MINT);
+  const [enabled, setEnabled] = useState(true);
+  const selection = useRef<Selection>({ mint: DEFAULT_MINT, enabled: true });
+  const rpc = useMemo(() => terminalConnection(mint), [mint]);
   const [state, setState] = useState<TerminalState | null>(null);
+  const [unregistered, setUnregistered] = useState(false);
   const [reading, setReading] = useState(true);
   const [stale, setStale] = useState(false);
   const [verifiedAt, setVerifiedAt] = useState<number | null>(null);
@@ -114,9 +123,10 @@ export function useTerminal() {
   const unavailable = useRef(false);
   const wakePoll = useRef<() => void>(() => {});
 
-  const wallet = useWalletSession("solana:devnet", () => {
+  function invalidate() {
     revision.current = 0;
     setState(null);
+    setUnregistered(false);
     setReview(null);
     setReceipt(null);
     setActivity([]);
@@ -127,7 +137,20 @@ export function useTerminal() {
     setVerifiedAt(null);
     setStale(false);
     setReading(true);
-  }, () => verifyDevnet(rpc));
+  }
+  const wallet = useWalletSession("solana:devnet", invalidate, () => verifyDevnet(terminalConnection()));
+  function selectMarket(next: string, executable: boolean) {
+    if (locked.current) return false;
+    if (selection.current.mint === next && selection.current.enabled === executable) return true;
+    selection.current = { mint: next, enabled: executable };
+    invalidate();
+    setMint(next);
+    setEnabled(executable);
+    return true;
+  }
+  function assertMarket(expected: string) {
+    if (selection.current.mint !== expected || !selection.current.enabled) throw new ReviewError("The selected market changed. Review again.");
+  }
   const owner = wallet.session?.owner ?? null;
 
   function loseConnection() {
@@ -142,6 +165,7 @@ export function useTerminal() {
     lastVerified.current = now;
     unavailable.current = false;
     setState(fresh);
+    setUnregistered(false);
     setVerifiedAt(now);
     setStale(false);
   }
@@ -153,7 +177,8 @@ export function useTerminal() {
   async function readOwner(session: WalletSession, floor: number) {
     const previous = lastVerified.current;
     try {
-      const fresh = await readState(session.owner, floor);
+      const fresh = await readState(session.owner, floor, mint);
+      assertMarket(mint);
       wallet.assertCurrent(session);
       acceptSnapshot(fresh);
       return fresh;
@@ -173,15 +198,17 @@ export function useTerminal() {
 
   useEffect(() => {
     const controller = new AbortController();
+    const selected = selection.current;
     const generation = wallet.epoch.current;
-    const current = () => !controller.signal.aborted && generation === wallet.epoch.current;
+    const current = () => !controller.signal.aborted && selection.current === selected && generation === wallet.epoch.current;
     let timer: ReturnType<typeof setTimeout>;
     let running = false, queued = false, pendingPolls = 0, failures = 0, lastRead = -Infinity;
-    if (owner) {
-      setActivity(readActivity(owner));
+    if (owner && enabled) {
+      setActivity(readActivity(owner, mint));
       // Optional owner-scoped, locally prepared history from finalized receipts.
       // No upstream requests are made by this route.
-      void fetch(`/api/terminal/history?owner=${encodeURIComponent(owner)}`, {
+      const marketQuery = mint === DEFAULT_MINT ? "" : `&mint=${encodeURIComponent(mint)}`;
+      void fetch(`/api/terminal/history?owner=${encodeURIComponent(owner)}${marketQuery}`, {
         cache: "no-store", signal: controller.signal,
       }).then(response => response.ok ? response.json() : null).then(value => {
         if (!current() || !Array.isArray(value) || value.length > 20) return;
@@ -189,7 +216,7 @@ export function useTerminal() {
           /^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(row.signature) &&
           Number.isSafeInteger(row.confirmedAt) && row.confirmedAt > 0 && row.confirmedAt <= Date.now() &&
           (row.label === "Open position" || row.label === "Close position") && validFact(row.trade));
-        if (rows.length) setActivity(mergeActivity(owner, rows));
+        if (rows.length) setActivity(mergeActivity(owner, rows, mint));
       }).catch(() => {});
     }
     function wake() {
@@ -213,21 +240,25 @@ export function useTerminal() {
             const outcome = await statusOf(rpc, record);
             if (!current()) return;
             if (outcome.kind !== "pending") {
+              const origin = record.mint ?? DEFAULT_MINT;
               setFeedback({ text: "Reconciling the transaction with confirmed account balances…", tone: "working" });
               const [fresh, confirmedTx] = await phase("reconciliation", () => Promise.all([
-                readState(owner, Math.max(revision.current, outcome.slot ?? 0), controller.signal),
-                outcome.kind === "confirmed" ? confirmedReceipt(rpc, record, owner, outcome.slot) : null,
+                readState(owner, Math.max(revision.current, outcome.slot ?? 0), origin, controller.signal),
+                outcome.kind === "confirmed" ? confirmedReceipt(origin === mint ? rpc : terminalConnection(origin), record, owner, outcome.slot) : null,
               ]));
               const paidFee = confirmedTx?.meta ? BigInt(confirmedTx.meta.fee) : null;
-              const fact = confirmedTx ? await tradeFact(rpc, confirmedTx, owner) : undefined;
+              const fact = confirmedTx ? await tradeFact(rpc, confirmedTx, owner, new PublicKey(origin)) : undefined;
               if (!current()) return;
               waiting = false;
               pendingPolls = 0;
-              acceptSnapshot(fresh);
+              if (mint === origin && enabled) acceptSnapshot(fresh);
               clearPending(owner, record);
               setPending(false);
-              setReceipt(outcome.kind === "confirmed" ? record.signature : null);
-              if (outcome.kind === "confirmed") setActivity(rememberActivity(owner, record.signature, record.action, fact));
+              if (mint === origin && enabled) setReceipt(outcome.kind === "confirmed" ? record.signature : null);
+              if (outcome.kind === "confirmed") {
+                const rows = rememberActivity(owner, record.signature, record.action, fact, origin);
+                if (mint === origin && enabled) setActivity(rows);
+              }
               const status = outcome.kind === "confirmed" ? "Confirmed on Devnet." :
                 outcome.kind === "failed" ? "Devnet rejected the transaction. Account state refreshed." :
                   "Blockhash expired. Account state refreshed. Review a new transaction to retry.";
@@ -245,17 +276,23 @@ export function useTerminal() {
           if (Date.now() - lastRead < 15_000) return;
         }
         // A new wallet epoch still needs its first snapshot while an older review unwinds.
-        if ((locked.current && revision.current !== 0) || document.visibilityState === "hidden") return;
+        if (!enabled || (locked.current && revision.current !== 0) || document.visibilityState === "hidden") return;
         if (!waiting) setPending(false);
         lastRead = Date.now();
-        const fresh = await readState(owner, revision.current, controller.signal);
+        const fresh = await readState(owner, revision.current, mint, controller.signal);
         if (!current()) return;
         failures = 0;
         acceptSnapshot(fresh);
-      } catch {
+      } catch (error) {
         if (!current()) return;
         failures++;
-        if (lastVerified.current === previous) loseConnection();
+        if (error instanceof SnapshotUnavailable && error.status === 404) {
+          setUnregistered(true);
+          setState(null);
+          lastVerified.current = null;
+          setVerifiedAt(null);
+          setStale(false);
+        } else if (lastVerified.current === previous) loseConnection();
       } finally {
         running = false;
         if (current()) {
@@ -284,11 +321,12 @@ export function useTerminal() {
       window.removeEventListener("online", wake);
       window.removeEventListener("offline", onOffline);
     };
-  }, [owner, wallet.version]);
+  }, [owner, wallet.version, mint, enabled, rpc]);
 
   async function startReview(action: Action) {
     const session = wallet.sessionRef.current;
-    if (!session || locked.current || !canReview()) return;
+    if (!session || selection.current.mint !== mint || !selection.current.enabled || locked.current || !canReview()) return;
+    const reviewedSelection = selection.current;
     const address = session.owner;
     const diagnostic = budgetDiagnostic();
     locked.current = true;
@@ -306,7 +344,7 @@ export function useTerminal() {
       wallet.assertCurrent(session);
       setFeedback(null);
       revision.current = Math.max(revision.current, fresh.context);
-      setReview({ plan, fee, rent, rents, maxFee, maxDebit, session, diagnostic, context: fresh.context, reviewedAt: performance.now() });
+      setReview({ selection: reviewedSelection, plan, fee, rent, rents, maxFee, maxDebit, session, diagnostic, context: fresh.context, reviewedAt: performance.now() });
     } catch (error) {
       if (wallet.sessionRef.current === session) {
         setFeedback({ text: reviewFailure(error, session.wallet.name, stage), tone: "error" });
@@ -321,7 +359,7 @@ export function useTerminal() {
     let plan = review.plan;
     const { session } = review;
     const diagnostic = review.diagnostic || budgetDiagnostic();
-    if (locked.current || !canReview()) return;
+    if (locked.current || selection.current !== review.selection || !canReview()) return;
     locked.current = true;
     setBusy(true);
     setFeedback({ text: "Rechecking review · Acquiring the transaction lock…", tone: "working" });
@@ -354,6 +392,7 @@ export function useTerminal() {
         assertReviewCurrent(plan.action, plan.slot, preSignSlot);
         if (plan.trade) assertTradeConsent(performance.now() - review.reviewedAt);
         wallet.assertCurrent(session);
+        assertMarket(plan.mint);
         stage = "wallet";
         const packet = await phase("wallet", () => signReviewedTransaction(session, prepared.transaction, "solana:devnet", () => {
           setReview(null);
@@ -403,8 +442,9 @@ export function useTerminal() {
         });
         wallet.assertCurrent(session);
         if (pendingFor(plan.owner)) throw new ReviewError("Wait for the previous transaction to reconcile.");
+        assertMarket(plan.mint);
         stage = "broadcast";
-        storePending(plan.owner, { signature: transactionId, lastValidBlockHeight: prepared.lastValidBlockHeight,
+        storePending(plan.owner, { mint: plan.mint, signature: transactionId, lastValidBlockHeight: prepared.lastValidBlockHeight,
           signedWith: session.wallet.name, feeLamports: Number(fee), action: plan.action.kind });
         setPending(true);
         const confirming: Feedback = { text: `Confirming Devnet transaction signed with ${session.wallet.name}…`, tone: "working" };
@@ -464,6 +504,6 @@ export function useTerminal() {
     onConfirm: feedback?.tone === "error" ? retryReview ?? (() => {}) : () => void confirm(review),
   };
 
-  return { owner, state, busy, pending, reading, stale, verifiedAt, feedback, receipt, activity, wallet, startReview, reviewDialog, retryReview,
+  return { mint, selectMarket, owner, state, busy, pending, reading, unregistered, stale, verifiedAt, feedback, receipt, activity, wallet, startReview, reviewDialog, retryReview,
     closeReview: () => { if (!locked.current) setReview(null); } };
 }

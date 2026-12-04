@@ -9,7 +9,7 @@ const programs = [PUMP, AMM];
 const dataAddresses = programs.map(program => PublicKey.findProgramAddressSync([program.toBuffer()], loader)[0]);
 const global = PublicKey.findProgramAddressSync([Buffer.from("global")], PUMP)[0];
 const finalized = { commitment: "finalized" };
-const methods = new Set(["getGenesisHash", "getMultipleAccounts", "getAccountInfo", "getSignaturesForAddress", "getTransactionsForAddress", "getTransaction", "getBlock", "getSlot", "getBlockTime"]);
+const methods = new Set(["getGenesisHash", "getMultipleAccounts", "getAccountInfo", "getSignaturesForAddress", "getTransactionsForAddress", "getTransaction", "getBlock", "getSlot", "getBlockTime", "getProgramAccountsV2"]);
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 // Solana accounts can be up to 10 MiB; base64 for a full account can
 // exceed the bounded RPC response size. Read immutable finalized revisions

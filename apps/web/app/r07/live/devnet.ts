@@ -1,17 +1,18 @@
 import { Connection, PublicKey } from "@solana/web3.js";
+import { DEFAULT_MINT, marketIdentity, PUMPSWAP_PROGRAM } from "@adaptive-perps/sdk/market";
 
 export const DEVNET_RPC = "https://api.devnet.solana.com";
 export const DEVNET_GENESIS = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
-export const MARKET = new PublicKey("6tHufjgeaZdhTvDqSv1aMGBEVz69isf1aEavZqfY8WgB");
-export const MINT = new PublicKey("5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2");
-export const SOURCE_POOL = new PublicKey("4w2cysotX6czaUGmmWg13hDpY4QEMG2CzeKYEQyK9Ama");
-export const SOURCE_PROGRAM = new PublicKey("pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA");
+export { DEFAULT_MINT };
+export const MINT = new PublicKey(DEFAULT_MINT);
+export const { market: MARKET, pool: SOURCE_POOL } = marketIdentity(MINT);
+export const SOURCE_PROGRAM = PUMPSWAP_PROGRAM;
 
-export function terminalConnection() {
+export function terminalConnection(mint = DEFAULT_MINT) {
   return new Connection("http://127.0.0.1:1", {
     commitment: "confirmed",
     disableRetryOnRateLimit: true,
-    fetch: (_url, options) => fetch("/api/terminal", {
+    fetch: (_url, options) => fetch(mint === DEFAULT_MINT ? "/api/terminal" : `/api/terminal?mint=${encodeURIComponent(mint)}`, {
       ...options, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(18_000),
     }),
   });

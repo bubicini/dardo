@@ -1,3 +1,6 @@
+import { MarketNotRegistered } from "../../r07/live/state";
+import { executionMints } from "@adaptive-perps/sdk/market";
+import { DEFAULT_MINT } from "../../r07/live/devnet";
 import { type NextRequest } from "next/server";
 import { PublicKey } from "@solana/web3.js";
 import { terminalProtocol } from "../../r07/live/protocol";
@@ -14,6 +17,12 @@ const headers = { "Content-Type": "application/json", "Cache-Control": "no-store
 const config = privateRpcConfig(process.env);
 const upstream = config && heliusTransport(config.endpoint);
 const gateway = upstream && createGateway(upstream, workerRequired ? exposureAvailable : undefined);
+const configuredMints = executionMints(process.env.DARDO_EXECUTION_MINTS);
+function requestedMint(params: URLSearchParams) {
+  const mint = params.get("mint") ?? DEFAULT_MINT;
+  if (params.getAll("mint").length > 1 || !configuredMints.includes(mint)) throw new Error("Market not configured");
+  return new PublicKey(mint);
+}
 let active = 0;
 let requests = 0, windowStart = Date.now();
 const diagnosticRequest = (request: NextRequest) => request.nextUrl.search === "?diagnostics=1";
@@ -38,14 +47,19 @@ export async function GET(request: NextRequest) {
   if (blocked === 429) terminalDiagnostics.record("ingress", "local_budget", 0);
   if (blocked || !upstream) return Response.json({ error: "Verified Devnet data is unavailable." }, { status: blocked ?? 503, headers });
   const params = request.nextUrl.searchParams;
+  if (params.toString() === "markets=1") {
+    return Response.json({ mints: configuredMints }, { headers });
+  }
   const raw = params.get("owner");
   const rawSlot = params.get("minContextSlot");
   let owner: PublicKey | null = null;
+  let mint: PublicKey;
   let minContextSlot: number | undefined;
   try {
-    if ([...params.keys()].some(key => key !== "owner" && key !== "minContextSlot") ||
+    if ([...params.keys()].some(key => key !== "owner" && key !== "minContextSlot" && key !== "mint") ||
         params.getAll("owner").length > 1 || params.getAll("minContextSlot").length > 1 ||
         (raw !== null && !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(raw))) throw new Error();
+    mint = requestedMint(params);
     if (raw !== null) owner = new PublicKey(raw);
     if (rawSlot !== null) {
       if (!/^\d{1,16}$/.test(rawSlot) || !validSlot(Number(rawSlot))) throw new Error();
@@ -58,12 +72,13 @@ export async function GET(request: NextRequest) {
   const started = performance.now();
   try {
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]);
-    const state = await terminalProtocol.read(upstream.connection(signal), owner, minContextSlot);
+    const state = await terminalProtocol.read(upstream.connection(signal), owner, minContextSlot, mint);
     terminalDiagnostics.record("snapshot", "ok", performance.now() - started);
     const age = state.oracle.observed > 0n ? Number(state.clockTime - state.oracle.observed) * 1000 : 0;
     terminalDiagnostics.record("oracle-observation", state.oracle.status.toLowerCase().replace(" ", "_"), age);
     return new Response(encodeTerminal(state), { headers });
   } catch (error) {
+    if (error instanceof MarketNotRegistered) return Response.json({ registration: "missing" }, { status: 404, headers });
     terminalDiagnostics.record("snapshot", error instanceof RpcFailure ? error.category : "snapshot_rejected", performance.now() - started);
     return Response.json({ error: "Verified Devnet data is unavailable." }, { status: 503, headers });
   } finally {
@@ -87,7 +102,15 @@ export async function POST(request: NextRequest) {
   const blocked = checkIngress(request);
   if (blocked === 429) terminalDiagnostics.record("ingress", "local_budget", 0);
   if (blocked || !gateway) return Response.json({ error: "Verified Devnet RPC is unavailable." }, { status: blocked ?? 503, headers });
-  if (request.nextUrl.search || request.headers.get("content-type")?.split(";")[0] !== "application/json") {
+  let mint: PublicKey;
+  try {
+    const params = request.nextUrl.searchParams;
+    if ([...params.keys()].some(key => key !== "mint")) throw new Error();
+    mint = requestedMint(params);
+  } catch {
+    return Response.json({ error: "Invalid execution market." }, { status: 400, headers });
+  }
+  if (request.headers.get("content-type")?.split(";")[0] !== "application/json") {
     return Response.json({ error: "Invalid Devnet RPC request." }, { status: 400, headers });
   }
   active++;
@@ -101,7 +124,7 @@ export async function POST(request: NextRequest) {
       (input.params?.[1]?.sigVerify === true ? "signed-simulation" : "unsigned-simulation") : input.method;
     const candidate = (body as { id?: unknown } | null)?.id;
     if (typeof candidate === "string" && /^[\w-]{1,64}$/.test(candidate) || validSlot(candidate)) id = candidate;
-    const result = await gateway(body, AbortSignal.any([request.signal, AbortSignal.timeout(14_000)]));
+    const result = await gateway(body, AbortSignal.any([request.signal, AbortSignal.timeout(14_000)]), mint);
     if (operation === "signed-simulation" || operation === "unsigned-simulation") {
       const failure = (result.result as { value?: { err?: unknown } } | null)?.value?.err;
       terminalDiagnostics.record(operation, failure === null ? "ok" : "simulation_rejected", performance.now() - started);

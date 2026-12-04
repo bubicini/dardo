@@ -9,11 +9,11 @@ export function workerRequest(path: string, params: URLSearchParams = new URLSea
   return fetch(url, { cache: "no-store", redirect: "error", signal: signal ?? AbortSignal.timeout(1500) });
 }
 
-export async function exposureAvailable() {
+export async function exposureAvailable(mint?: string) {
   if (!workerRequired) return true;
   if (!process.env.DARDO_HELIUS_BUDGET_DB) return false;
   try {
-    const reply = await workerRequest("/status");
+    const reply = await workerRequest("/status", mint ? new URLSearchParams({ mint }) : undefined);
     return reply.ok && (await reply.json()).open === true;
   } catch { return false; }
 }

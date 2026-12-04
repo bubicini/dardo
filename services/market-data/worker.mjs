@@ -1,3 +1,4 @@
+import { executionMints } from "../../packages/sdk/market.ts";
 import { readFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -8,6 +9,7 @@ import { seriesMillis, storeAt } from "./store.mjs";
 import { TROLL } from "./wire.mjs";
 
 const env = process.env;
+const configured = new Set(executionMints(env.DARDO_EXECUTION_MINTS));
 const path = env.DARDO_MARKET_DB || ".dardo-data/markets.sqlite";
 const port = Number(env.DARDO_MARKET_DATA_PORT || 3180);
 const mode = process.argv[2] ?? "serve";
@@ -131,10 +133,12 @@ async function main() {
   }
   server = marketServer(store, {
     source, watch: touch,
-    status() {
+    status(mint) {
       if (Date.now() - meteredAt >= 500) { allowance = governor?.status(); meteredAt = Date.now(); }
-      const coverage = store.get(`coverage:${TROLL}`);
-      return { open: Boolean(source?.healthy() && allowance?.open && !coverage?.gap &&
+      const coverage = store.get(`coverage:${mint}`);
+      const market = store.market(mint);
+      if (market && configured.has(mint)) touch(mint);
+      return { open: Boolean(configured.has(mint) && source?.healthy() && allowance?.open && (mint === TROLL || market?.poolMode === "standard-observation") && !coverage?.gap &&
           coverage?.verifiedAt && Date.now() - coverage.verifiedAt <= seriesMillis), verified: Boolean(source?.healthy()),
         readers: server.viewers() };
     },

@@ -11,8 +11,12 @@ const config = privateRpcConfig(process.env);
 
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
-  if (params.toString() === "status=1") {
-    return Response.json({ required: workerRequired, open: await exposureAvailable() }, { headers });
+  if (params.has("status")) {
+    const mint = params.get("mint") ?? undefined;
+    if (params.getAll("status").length !== 1 || params.get("status") !== "1" || params.size !== (mint === undefined ? 1 : 2) || (mint !== undefined && !key.test(mint))) {
+      return Response.json({ error: "invalid_query" }, { status: 400, headers });
+    }
+    return Response.json({ required: workerRequired, open: await exposureAvailable(mint) }, { headers });
   }
   if ([...params.keys()].some(name => !["mint", "interval", "stream", "q", "resolve", "offset", "history", "through"].includes(name) ||
       params.getAll(name).length !== 1)) return Response.json({ error: "invalid_query" }, { status: 400, headers });

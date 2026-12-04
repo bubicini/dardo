@@ -1,7 +1,7 @@
 import type { Connection } from "@solana/web3.js";
 import type { WalletName } from "./wallet-provider.ts";
 
-export type Pending = { signature: string; lastValidBlockHeight: number; signedWith?: WalletName; feeLamports?: number; action?: string };
+export type Pending = { mint?: string; signature: string; lastValidBlockHeight: number; signedWith?: WalletName; feeLamports?: number; action?: string };
 
 type PendingScope = "devnet" | "localnet";
 
@@ -13,7 +13,8 @@ export function pendingFor(owner: string, scope: PendingScope = "devnet"): Pendi
   const value = localStorage.getItem(pendingKey(owner, scope));
   if (!value) return null;
   const record = JSON.parse(value) as Pending;
-  if (!/^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(record.signature) || !Number.isSafeInteger(record.lastValidBlockHeight)) {
+  if (!/^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(record.signature) || !Number.isSafeInteger(record.lastValidBlockHeight) ||
+      (record.mint !== undefined && !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(record.mint))) {
     throw new Error("Stored transaction status is invalid.");
   }
   if (record.signedWith !== "Phantom" && record.signedWith !== "Solflare") delete record.signedWith;

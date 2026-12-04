@@ -1,6 +1,7 @@
 import { ComputeBudgetProgram, PublicKey, type Connection, type VersionedTransactionResponse } from "@solana/web3.js";
 import { DARDO_PROGRAM_ID, dardoInstructions, marketAccounts } from "@adaptive-perps/sdk/instructions";
-import { MARKET } from "./devnet.ts";
+import { marketIdentity } from "@adaptive-perps/sdk/market";
+import { MINT } from "./devnet.ts";
 import { lighthouseProgram } from "./lighthouse.ts";
 
 export type TradeFact =
@@ -9,8 +10,9 @@ export type TradeFact =
 
 // Read confirmed transaction metadata, not the review's estimated PnL.
 // Only the canonical owner-signed legacy trade composition is supported.
-export async function tradeFact(connection: Connection, receipt: VersionedTransactionResponse, owner: string): Promise<TradeFact | undefined> {
+export async function tradeFact(connection: Connection, receipt: VersionedTransactionResponse, owner: string, mint = MINT): Promise<TradeFact | undefined> {
   try {
+    const { market } = marketIdentity(mint);
     const { meta, transaction, slot } = receipt;
     const message = transaction.message;
     const keys = message.staticAccountKeys;
@@ -19,7 +21,7 @@ export async function tradeFact(connection: Connection, receipt: VersionedTransa
         !Number.isSafeInteger(slot) || slot < 0) return;
     const sdk = dardoInstructions({ connection });
     const actor = new PublicKey(owner);
-    const { lpVault, marginVault, feeVault } = marketAccounts(MARKET, "live");
+    const { lpVault, marginVault, feeVault } = marketAccounts(market, "live");
     const delta = (key: PublicKey) => {
       const i = keys.findIndex(k => k.equals(key));
       if (i < 0 || !Number.isSafeInteger(meta.preBalances[i]) || !Number.isSafeInteger(meta.postBalances[i])) throw new Error("Unknown vault balance");
@@ -51,7 +53,7 @@ export async function tradeFact(connection: Connection, receipt: VersionedTransa
       const side = data.side && "long" in data.side ? "long" : data.side && "short" in data.side ? "short" : null;
       const nonce = BigInt(intent.nonce.toString()), margin = BigInt(data.margin.toString()), leverage = Number(data.leverage);
       if (!side || margin <= 0n || fee > BigInt(intent.maxOpenFee.toString()) || delta(lpVault) !== 0n) return;
-      const expected = await sdk.open(MARKET, actor, side, margin, leverage, {
+      const expected = await sdk.open(market, actor, side, margin, leverage, {
         nonce, sequence: BigInt(intent.sequence.toString()), expiresAtSlot: BigInt(intent.expiresAtSlot.toString()),
         limitPrice: BigInt(intent.limitPrice.toString()), maxOpenFee: BigInt(intent.maxOpenFee.toString()),
       }, "live");
@@ -62,10 +64,10 @@ export async function tradeFact(connection: Connection, receipt: VersionedTransa
       for (let i = 0; i < prefix.length; i++) {
         const entry = prefix[i]!;
         if (entry.name === "initializeUserMargin" && i === 0 && prefix.length === 2 && nonce === 0n) {
-          if (!equal(dardo[i], await sdk.initializeMargin(MARKET, actor))) return;
+          if (!equal(dardo[i], await sdk.initializeMargin(market, actor))) return;
         } else if (entry.name === "depositMargin" && i === prefix.length - 1) {
           deposit = BigInt((entry.data as unknown as { amount: Integer }).amount.toString());
-          if (deposit <= 0n || deposit > margin + fee || !equal(dardo[i], await sdk.changeMargin(MARKET, actor, "deposit", deposit))) return;
+          if (deposit <= 0n || deposit > margin + fee || !equal(dardo[i], await sdk.changeMargin(market, actor, "deposit", deposit))) return;
         } else return;
       }
       if (delta(marginVault) !== deposit - fee) return;
@@ -73,7 +75,7 @@ export async function tradeFact(connection: Connection, receipt: VersionedTransa
     }
     if (last.name === "closePosition" && dardo.length === 1) {
       const nonce = BigInt(data.nonce.toString()), minPayout = BigInt(intent.minPayout.toString());
-      const expected = await sdk.close(MARKET, actor, nonce, {
+      const expected = await sdk.close(market, actor, nonce, {
         sequence: BigInt(intent.sequence.toString()), expiresAtSlot: BigInt(intent.expiresAtSlot.toString()), minPayout,
       }, "live");
       if (!equal(dardo[0], expected)) return;

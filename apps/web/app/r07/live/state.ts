@@ -4,17 +4,12 @@ import {
   traderAccounts, type DardoAccounts,
 } from "@adaptive-perps/sdk/instructions";
 import type { Side, Terms } from "@adaptive-perps/sdk/quote";
-import { MARKET, MINT, SOURCE_POOL, SOURCE_PROGRAM, verifyDevnet } from "./devnet.ts";
+import { marketIdentity } from "@adaptive-perps/sdk/market";
+import { MINT, SOURCE_PROGRAM, verifyDevnet } from "./devnet.ts";
 import { assessOracle, integer } from "./oracle.ts";
 
 const [configKey, configBump] = PublicKey.findProgramAddressSync([Buffer.from("config")], DARDO_PROGRAM_ID);
-const [marketKey, marketBump] = PublicKey.findProgramAddressSync([
-  Buffer.from("market"), MINT.toBytes(), new PublicKey("So11111111111111111111111111111111111111112").toBytes(),
-  Uint8Array.of(1, 0),
-], DARDO_PROGRAM_ID);
-const [sourceKey] = PublicKey.findProgramAddressSync([Buffer.from("source-config"), MARKET.toBytes()], DARDO_PROGRAM_ID);
 const sysvarOwner = new PublicKey("Sysvar1111111111111111111111111111111111111");
-const accounts = marketAccounts(MARKET, "live");
 
 function exactLamports(value: number) {
   if (!Number.isSafeInteger(value) || value < 0) throw new Error("RPC balance exceeds supported precision.");
@@ -32,7 +27,13 @@ function requireIdentity(condition: unknown): asserts condition {
   if (!condition) throw new Error("The Devnet market or account identity could not be verified.");
 }
 
-export async function readTerminal(connection: Connection, owner: PublicKey | null, minContextSlot?: number) {
+export class MarketNotRegistered extends Error {
+  constructor() { super("No verified Devnet market registration was found."); }
+}
+
+export async function readTerminal(connection: Connection, owner: PublicKey | null, minContextSlot?: number, mint = MINT) {
+  const { market: marketKey, bump: marketBump, source: sourceKey, pool } = marketIdentity(mint);
+  const accounts = marketAccounts(marketKey, "live");
   await verifyDevnet(connection);
   const coder = dardoInstructions({ connection }).program.coder.accounts;
   function decode<K extends keyof DardoAccounts>(kind: K, info: AccountInfo<Buffer> | null | undefined) {
@@ -40,15 +41,15 @@ export async function readTerminal(connection: Connection, owner: PublicKey | nu
     return coder.decode<DardoAccounts[K]>(kind, info.data);
   }
 
-  const userKey = owner && marginAddress(MARKET, owner);
-  const traderKeys = owner && userKey ? [owner, userKey, lpAddress(MARKET, owner), sessionAddress(userKey)] : [];
+  const userKey = owner && marginAddress(marketKey, owner);
+  const traderKeys = owner && userKey ? [owner, userKey, lpAddress(marketKey, owner), sessionAddress(userKey)] : [];
   const before = userKey ? await connection.getAccountInfoAndContext(userKey, { commitment: "confirmed", minContextSlot }) : null;
   if (before && minContextSlot !== undefined) requireIdentity(before.context.slot >= minContextSlot);
   const listed = userKey ? await connection.getProgramAccounts(DARDO_PROGRAM_ID, {
     commitment: "confirmed", withContext: true, minContextSlot: before?.context.slot,
     filters: [
       { memcmp: coder.memcmp("tradePosition") },
-      { memcmp: { offset: 8, bytes: MARKET.toBase58() } },
+      { memcmp: { offset: 8, bytes: marketKey.toBase58() } },
       { memcmp: { offset: 40, bytes: userKey.toBase58() } },
     ],
   }) : null;
@@ -56,24 +57,25 @@ export async function readTerminal(connection: Connection, owner: PublicKey | nu
   const floor = listed?.context.slot ?? minContextSlot;
   const [{ context, value }, vaultRent] = await Promise.all([
     connection.getMultipleAccountsInfoAndContext([
-      MARKET, configKey, accounts.book, sourceKey, accounts.feed, accounts.lpVault, accounts.marginVault,
+      marketKey, configKey, accounts.book, sourceKey, accounts.feed, accounts.lpVault, accounts.marginVault,
       accounts.feeVault, SYSVAR_CLOCK_PUBKEY, ...traderKeys,
     ], { commitment: "confirmed", minContextSlot: floor }),
     connection.getMinimumBalanceForRentExemption(40, "confirmed"),
   ]);
   if (floor !== undefined) requireIdentity(context.slot >= floor);
   const [marketInfo, configInfo, bookInfo, sourceInfo, feedInfo, lpVault, marginVault, feeVault, clock, walletInfo, marginInfo, lpInfo, sessionInfo] = value;
+  if (!bookInfo && !sourceInfo && !feedInfo && !lpVault && !marginVault && !feeVault) throw new MarketNotRegistered();
   const market = decode("market", marketInfo);
   const config = decode("globalConfig", configInfo);
   const book = decode("marketBook", bookInfo);
   const source = decode("sourceConfig", sourceInfo);
   const feed = decode("priceFeed", feedInfo);
-  requireIdentity(marketKey.equals(MARKET) && market.bump === marketBump && config.bump === configBump &&
-    market.version === 1 && market.config.equals(configKey) && market.baseMint.equals(MINT) &&
-    book.market.equals(MARKET) && book.config.equals(configKey) &&
-    source.market.equals(MARKET) && source.pool.equals(SOURCE_POOL) &&
+  requireIdentity(market.bump === marketBump && config.bump === configBump &&
+    market.version === 1 && market.config.equals(configKey) && market.baseMint.equals(mint) &&
+    book.market.equals(marketKey) && book.config.equals(configKey) && book.maxLeverage >= 5 && book.maxLeverage <= 10 &&
+    source.market.equals(marketKey) && source.pool.equals(pool) &&
     source.sourceProgram.equals(SOURCE_PROGRAM) && !source.publisher.equals(PublicKey.default) &&
-    "mainnet" in source.network && source.version === 1 && feed.market.equals(MARKET) &&
+    "mainnet" in source.network && source.version === 1 && feed.market.equals(marketKey) &&
     feed.source.equals(sourceKey) && feed.publisher.equals(source.publisher) &&
     integer(feed.sourceCreatedAt) === integer(source.createdAt));
   requireIdentity(clock && clock.owner.equals(sysvarOwner) && clock.data.length === 40);
@@ -90,12 +92,12 @@ export async function readTerminal(connection: Connection, owner: PublicKey | nu
   requireIdentity(rent > 0n);
   for (const [info, liability] of [[lpVault, capital], [marginVault, totalFree + totalLocked],
     [feeVault, integer(book.protocolFees)]] as const) {
-    requireIdentity(decode("nativeVault", info).market.equals(MARKET));
+    requireIdentity(decode("nativeVault", info).market.equals(marketKey));
     requireIdentity(info && exactLamports(info.lamports) >= rent + liability);
   }
   requireIdentity(reserved <= capital);
   const base = {
-    slot, clockTime: now, context: context.slot, oracle, oraclePublisher: source.publisher.toBase58(),
+    mint: mint.toBase58(), market: marketKey.toBase58(), slot, clockTime: now, context: context.slot, oracle, oraclePublisher: source.publisher.toBase58(),
     owner: owner?.toBase58() ?? null, capital, reserved,
     shares: integer(book.totalShares), longOi: integer(book.longOi), shortOi: integer(book.shortOi),
     active: book.active, cap: Math.min(config.maxLeverage, book.maxLeverage, 10),
@@ -113,7 +115,7 @@ export async function readTerminal(connection: Connection, owner: PublicKey | nu
     throw new Error("The position set changed during reconciliation. Refresh before retrying.");
   }
   for (const account of [margin, lp]) {
-    if (account) requireIdentity(owner && account.owner.equals(owner) && account.market.equals(MARKET));
+    if (account) requireIdentity(owner && account.owner.equals(owner) && account.market.equals(marketKey));
   }
   if (session) requireIdentity(userKey && session.userMargin.equals(userKey));
   if (walletInfo) requireIdentity(walletInfo.owner.equals(SystemProgram.programId) && !walletInfo.executable && !walletInfo.data.length);
@@ -122,8 +124,8 @@ export async function readTerminal(connection: Connection, owner: PublicKey | nu
     const position = decode("tradePosition", account);
     const nonce = integer(position.nonce);
     requireIdentity(owner && userKey && margin && nonce < integer(margin.nextNonce) &&
-      position.market.equals(MARKET) && position.userMargin.equals(userKey) &&
-      address.equals(traderAccounts(MARKET, owner, nonce).position));
+      position.market.equals(marketKey) && position.userMargin.equals(userKey) &&
+      address.equals(traderAccounts(marketKey, owner, nonce).position));
     const side: Side = "long" in position.side ? "long" : "short";
     return { nonce, side, margin: integer(position.margin), entry: integer(position.entry),
       notional: integer(position.notional), leverage: position.leverage, terms: terms(position.terms) };
