@@ -5,11 +5,12 @@ import {homedir} from "node:os";
 import {join} from "node:path";
 import {createInterface} from "node:readline/promises";
 import anchor from "@coral-xyz/anchor";
-import {PublicKey,SystemProgram,Keypair,TransactionMessage,VersionedTransaction} from "@solana/web3.js";
+import {PublicKey,SystemProgram,Keypair,TransactionMessage,VersionedTransaction,SYSVAR_CLOCK_PUBKEY} from "@solana/web3.js";
 import {helius,requireCluster,signer,pause} from "./runtime.mjs";
 import {APPROVED,ROLE_FLOORS} from "../deploy/manifest.mjs";
 import {program,programData,sha256,verifyDeployment,verifyBuffer} from "../deploy/gate5e-rehearsal.mjs";
 import {readTerminal} from "../../apps/web/app/r07/live/state.ts";
+import {DARDO_PROGRAM_ID,dardoInstructions,marketAccounts} from "../../packages/sdk/instructions.ts";
 const emit=(kind,data={})=>console.log(JSON.stringify({kind,...data},(_,v)=>typeof v==="bigint"?String(v):v));
 try{
  const mode=process.argv[2]??"prestart";assert(["prestart","ready","fund"].includes(mode),"invalid-mode");
@@ -81,10 +82,32 @@ try{
    emit("WALLET_FIRST_WORKERS_FUNDED");
  }else assert(Object.values(balances).every(x=>x.shortfall===0),"worker-funding-required");
  if(mode==="ready"){
-   const s=await readTerminal(c,null,context.slot);
-   emit("WALLET_FIRST_RUNTIME_STATE",{market:s.market,mint:s.mint,active:s.active,pilot:s.pilot,walletClose:s.walletClose,cap:s.cap,oracle:s.oracle,capital:s.capital,reserved:s.reserved,longOi:s.longOi,shortOi:s.shortOi});
-   assert(s.active&&s.pilot&&s.walletClose&&s.oracle.status==="Active"&&s.cap>=1&&s.cap<=100&&s.capital>0n,"live-warmup-or-state-not-ready");
-   assert(s.reserved===0n&&s.longOi===0n&&s.shortOi===0n,"acceptance-requires-flat-start");
+   const deadline=Date.now()+480000;
+   const coder=dardoInstructions(rpc).program.coder.accounts;
+   let lastSequence=null,lastCoverage=null;
+   for(;;){
+     const s=await readTerminal(c,null,context.slot);
+     assert(s.active&&s.pilot&&s.walletClose&&s.cap>=1&&s.cap<=100&&s.capital>0n,"live-market-identity-or-state");
+     assert(s.reserved===0n&&s.longOi===0n&&s.shortOi===0n,"acceptance-requires-flat-start");
+     emit("WALLET_FIRST_RUNTIME_STATE",{market:s.market,mint:s.mint,active:s.active,pilot:s.pilot,walletClose:s.walletClose,cap:s.cap,oracle:s.oracle,capital:s.capital,reserved:s.reserved,longOi:s.longOi,shortOi:s.shortOi});
+     if(s.oracle.status==="Active")break;
+     const market=new PublicKey(s.market),feedKey=marketAccounts(market,"live").feed;
+     const ring=await c.getMultipleAccountsInfoAndContext([feedKey,SYSVAR_CLOCK_PUBKEY],{commitment:"confirmed",minContextSlot:s.context});
+     const [info,clock]=ring.value;
+     assert(info?.owner.equals(DARDO_PROGRAM_ID)&&clock?.data.length===40,"oracle-ring-identity");
+     const feed=coder.decode("priceFeed",info.data);
+     assert(feed.market.equals(market)&&feed.len>=0&&feed.len<=64&&feed.head>=0&&feed.head<64,"oracle-ring-layout");
+     const entries=Array.from({length:feed.len},(_,i)=>feed.history[(feed.head+64-feed.len+i)%64]);
+     const times=entries.map(x=>BigInt(x.timestamp.toString())),now=clock.data.readBigInt64LE(32);
+     const sequence=BigInt(feed.latest.sequence.toString()),latest=BigInt(feed.latest.timestamp.toString());
+     const coverage=times.length?latest-times[0]:0n;
+     const gaps=times.slice(1).map((t,i)=>Number(t-times[i]));
+     emit("WALLET_FIRST_ORACLE_PROGRESS",{storedStatus:feed.status,coherent:feed.coherent,samples:times.length,coverageSeconds:coverage,sourceAgeSeconds:now-latest,maxRetainedGapSeconds:gaps.length?Math.max(...gaps):null,sequence,advanced:lastSequence===null?null:sequence>lastSequence,historyReset:lastCoverage===null?null:coverage<lastCoverage&&times.length<64,remainingSeconds:Math.max(0,Math.ceil((deadline-Date.now())/1000))});
+     lastSequence=sequence;lastCoverage=coverage;
+     assert(s.oracle.status==="Warmup"||s.oracle.status==="Stale","oracle-not-active-risk-state");
+     assert(Date.now()<deadline,"oracle-warmup-timeout-review-relay-log");
+     await pause(10000);
+   }
  }
  if(mode!=="fund")emit(mode==="ready"?"WALLET_FIRST_RUNTIME_READY":"WALLET_FIRST_RUNTIME_PRESTART_PASS");
 }catch(e){emit("WALLET_FIRST_RUNTIME_BLOCKED",{reason:e instanceof assert.AssertionError?String(e.message).split("\n")[0]:"rpc-or-runtime-check-failed"});process.exitCode=1;}
