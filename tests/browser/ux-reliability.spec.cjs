@@ -107,7 +107,12 @@ for (const [width, height, wallet] of [[1440, 900, "Phantom"], [390, 844, "Solfl
     await sign(page);
     expect(fixture.sent).toBe(2);
     expect((await fixture.state()).trades).toHaveLength(0);
+    await expect(toast(page).getByText("Position closed", { exact: true })).toBeVisible();
+    const closeHref = await toast(page).getByRole("link").getAttribute("href");
+    await expect(latest).toHaveAttribute("href", closeHref);
     await toast(page).getByRole("button", { name: "Dismiss notification" }).click();
+    await expect(toast(page)).toHaveCount(0);
+    await expect(latest).toHaveAttribute("href", closeHref);
     await page.getByRole("button", { name: "History", exact: true }).click();
     await expect(page.getByRole("link", { name: "Receipt ↗", exact: true })).toHaveCount(2);
     await page.reload();
