@@ -164,7 +164,7 @@ export function LiveShell() {
                   <td><span className="history-caption">Side</span><b data-side={row.side.toUpperCase()}>{row.side.toUpperCase()} · {row.leverage}×</b></td>
                   <td><span className="history-caption">Size</span>{sol(row.size)}</td>
                   <td data-pnl={row.pnl > 0n ? "positive" : row.pnl < 0n ? "negative" : "flat"}><span className="history-caption">Realized PnL</span>{row.pnl > 0n ? "+" : ""}{sol(row.pnl)}</td>
-                  <td data-pnl={row.pnl > 0n ? "positive" : row.pnl < 0n ? "negative" : "flat"}><span className="history-caption">ROE</span>{row.roiBps > 0n ? "+" : ""}{formatUnits(row.roiBps, 2)}%</td>
+                  <td data-pnl={row.pnl > 0n ? "positive" : row.pnl < 0n ? "negative" : "flat"}><span className="history-caption">ROE</span>{row.roiUnits > 0n ? "+" : ""}{formatUnits(row.roiUnits, 4)}%</td>
                   <td><span className="history-caption">Closed</span><time dateTime={new Date(row.close.confirmedAt).toISOString()}>{new Date(row.close.confirmedAt).toLocaleString(undefined, {dateStyle: "short", timeStyle: "short"})}</time></td>
                   <td><span className="history-caption">Receipts</span><div className="history-receipts">
                     <a href={`https://explorer.solana.com/tx/${row.open.signature}?cluster=devnet`} aria-label="Open receipt" target="_blank" rel="noopener noreferrer">Open ↗</a>
