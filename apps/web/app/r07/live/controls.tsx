@@ -16,7 +16,12 @@ export function MarginControls({ state, disabled, review, receipt }: Controls) {
   const lamports = amount(input, "sol");
   const walletSol = state?.walletSol;
   const session = state?.session;
-  return (
+  const free = state?.margin?.free ?? 0n;
+  return (<>
+    {free > 0n && <div className="account-tools">
+      <div className="row between tiny muted"><span>Trading balance</span><b>{sol(free)}</b></div>
+      <button type="button" disabled={disabled || !walletSol} onClick={() => review({ kind: "withdrawMargin", amount: free })}>Withdraw to wallet</button>
+    </div>}
     <details className="account-tools">
       <summary>Manage margin</summary>
       <div className="stack">
@@ -32,8 +37,7 @@ export function MarginControls({ state, disabled, review, receipt }: Controls) {
             <button disabled={disabled || !lamports || lamports > state.margin.free || !walletSol}
               onClick={() => review({ kind: "withdrawMargin", amount: lamports })}>Withdraw margin</button>
           </div>
-        </> : <button disabled={disabled || !walletSol}
-          onClick={() => review({ kind: "initializeMargin" })}>Initialize margin</button>}
+        </> : null}
         {session && <div className="stack">
           <span>Delegate <b className="mono break">{session.delegate}</b></span>
           <span>Generation {String(session.generation)} · expires at slot {String(session.expires)}</span>
@@ -42,7 +46,7 @@ export function MarginControls({ state, disabled, review, receipt }: Controls) {
         </div>}
       </div>
     </details>
-  );
+  </>);
 }
 
 export function LpControls({ state, disabled, review, receipt }: Controls) {
