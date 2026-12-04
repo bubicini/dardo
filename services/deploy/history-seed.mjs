@@ -1,6 +1,7 @@
 // Read-only: recover a bounded set of operator-supplied Devnet receipts.
 import { helius, requireCluster } from "../live/runtime.mjs";
 import { tradeFact } from "../../apps/web/app/r07/live/history-receipt.ts";
+import { closedPositions } from "../../apps/web/app/r07/live/activity.ts";
 
 try {
   const signatures = process.argv.slice(2);
@@ -19,6 +20,9 @@ try {
     (rows[owner] ??= []).push({ signature, confirmedAt: receipt.blockTime * 1000,
       label: trade.kind === "open" ? "Open position" : "Close position", trade });
   }
+  const paired = Object.values(rows).reduce((count, activity) => count + closedPositions(activity).length, 0);
+  if (paired * 2 !== signatures.length) throw new Error("Unmatched receipt pairs");
+  console.error("HISTORY_RECEIPTS_VERIFIED: " + signatures.length + " receipts, " + paired + " closed positions");
   console.log(JSON.stringify(rows));
 } catch {
   console.error("HISTORY_SEED_VERIFICATION_BLOCKED");
