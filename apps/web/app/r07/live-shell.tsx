@@ -268,7 +268,7 @@ export function LiveShell() {
             onMax: () => { if (maxRange) setInput(formatUnits(maxRange.upper, 9)); },
             onReview: () => { if (!owner) { setPicking(true); return; } if (!watchOnly && sourceOpen) void terminal.startReview({ kind: "open", side, margin, leverage }); },
             session: state?.pilot ? "Devnet 100× pilot · test SOL only" : state?.secondaryPilot ? "Devnet pilot · test SOL only" : state?.session?.active && state.session.expires > state.slot ? "Active grant · wallet signing" : "Wallet signing",
-            walletActions: owner && (state?.margin || state?.session) ? <MarginControls key={`${terminal.mint}:${owner}`} {...controls} /> : undefined,
+            walletActions: owner ? <MarginControls key={`${terminal.mint}:${owner}`} {...controls} /> : undefined,
           }} />
         <Landing active={view === "landing"} navigate={navigate} live />
         <Markets active={view === "markets"} navigate={navigate} markets={markets} onTrade={selectMarket} />
