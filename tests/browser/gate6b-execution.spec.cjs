@@ -27,7 +27,7 @@ test("switching between registered mints builds the signed wire for the selected
   await page.getByRole("button", { name: "Phantom", exact: true }).click();
   const margin = page.getByLabel("Margin in SOL", { exact: true });
   await margin.fill("0.5");
-  await page.getByRole("button", { name: "Review long", exact: true }).click();
+  await page.getByRole("button", { name: "Open Long", exact: true }).click();
   await expect(page.getByRole("dialog").getByText("TROLL / SOL", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
 
@@ -36,7 +36,7 @@ test("switching between registered mints builds the signed wire for the selected
   await page.getByRole("button", { name: "Select SECOND", exact: true }).click();
   await expect(margin).toHaveValue("");
   await margin.fill("0.5");
-  await page.getByRole("button", { name: "Review long", exact: true }).click();
+  await page.getByRole("button", { name: "Open Long", exact: true }).click();
   await expect(page.getByRole("dialog").getByText("SECOND / SOL", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Sign with Phantom", exact: true }).click();
   await expect(page.getByRole("cell", { name: "LONG", exact: true })).toBeVisible();
