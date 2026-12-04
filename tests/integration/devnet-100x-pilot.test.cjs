@@ -86,8 +86,19 @@ test("single-source TROLL 100x opt-in is confined to the explicit nonproduction 
   await publish(mark*1002n/1000n);
   await bad(1,margin,SOL,mark*1002n/1000n);
   // A transient price disagreement must not block an otherwise valid close.
-  const closed=tx(owner,await sdk.close(t.market,owner.publicKey,0n,{sequence:seq,expiresAtSlot:18446744073709551615n,minPayout:0n},"live"));
+  const walletClose=process.env.DARDO_PILOT_WALLET_CLOSE==="1";
+  const balance=k=>BigInt(svm.getAccount(k).lamports);
+  const before={wallet:balance(owner.publicKey),lp:balance(t.lpVault),margin:balance(t.marginVault),
+    fee:balance(t.feeVault),rent:balance(position(0)),free:decode("userMargin",t.userMargin).free.toString()};
+  const closed=tx(owner,await (walletClose?sdk.closeToWallet:sdk.close)(t.market,owner.publicKey,0n,{sequence:seq,expiresAtSlot:18446744073709551615n,minPayout:0n},"live"));
   assert.ok(closed instanceof TransactionMetadata,closed.meta?.().logs().join("\n"));
+  if(walletClose){
+    const pnl=before.lp-balance(t.lpVault),fee=balance(t.feeVault)-before.fee,payout=margin+pnl-fee;
+    assert.ok(payout>=0n);
+    assert.equal(balance(owner.publicKey)-before.wallet,payout+before.rent-5000n);
+    assert.equal(balance(t.marginVault)-before.margin,pnl-fee-payout);
+    assert.equal(decode("userMargin",t.userMargin).free.toString(),before.free);
+  }
   assert.equal(decode("marketBook",t.book).reserved.toString(),"0");
   assert.equal(svm.getAccount(position(0)),null);
   // User cannot replace the canonical live feed with an arbitrary one.
