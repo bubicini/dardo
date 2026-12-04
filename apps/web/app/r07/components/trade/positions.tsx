@@ -8,6 +8,7 @@ export function Positions({ live }: {
       disabled: boolean; reason?: string; close: () => void }[];
     empty: string;
     history?: ReactNode;
+    latestReceipt?: ReactNode;
     stale?: boolean;
   };
 }) {
@@ -35,7 +36,10 @@ export function Positions({ live }: {
             </button>
           ))}
         </div>
-        {tab === "positions" && live?.stale && rows.length > 0 && <span className="position-snapshot-label">Last verified</span>}
+        <div className="position-tools">
+          {tab === "positions" && live?.stale && rows.length > 0 && <span className="position-snapshot-label">Last verified</span>}
+          {live?.latestReceipt}
+        </div>
       </div>
       {(tab === "positions" || !live) && <div className="scroll">
         <table className="table" role="table">
