@@ -173,12 +173,21 @@ test(`${walletName} opens from new, partially funded and fully funded accounts i
   const sdk = dardoInstructions({ connection: fixture.connection });
   await attachTerminal(page, fixture);
   await page.goto("/#trade");
-  await connect(page, walletName);
+  await expect(page.locator("#submit")).toHaveText("Connect wallet");
+  await page.locator("#submit").click();
+  await picker(page).getByRole("button", { name: walletName, exact: true }).click();
+  await expect(headerWallet(page)).toHaveText(walletName);
   const first = walletName === "Phantom" ? "Long" : "Short";
   const second = first === "Long" ? "Short" : "Long";
   const marginInput = page.getByLabel("Margin in SOL", { exact: true });
   const positionRent = local.minimumBalanceForRentExemption(137n);
   const marginRent = local.minimumBalanceForRentExemption(96n);
+  const fresh = await fixture.state();
+  expect(fresh.margin).toBeNull();
+  await expect(page.locator(".ticket .trade-amount")).toContainText(sol(fresh.walletSol - marginRent - positionRent - 23000n));
+  await expect(page.locator(".ticket details.account-tools")).not.toHaveAttribute("open", "");
+  await expect(page.getByRole("button", { name: "Initialize margin", exact: true })).toBeHidden();
+  await expect(page.locator("#max")).toBeEnabled();
   const peak = [];
 
   async function reviewOpen(side, margin, shortfall, newMargin = false) {
