@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { PublicKey } from "@solana/web3.js";
-import { AMM, PUMP, WSOL, canonicalPool, decodeSnapshot } from "../live/pumpswap.mjs";
+import { AMM, PUMP, WSOL, TOKEN, TOKEN_2022, canonicalPool, decodeSnapshot } from "../live/pumpswap.mjs";
 import { assert, decodeSwaps, metadataAddress, migrationProof, tokenMetadata, TROLL, TROLL_MIGRATION, IDL_REVISION } from "./wire.mjs";
 
 const loader = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
@@ -19,9 +19,8 @@ const maxProgramData = 10 * 1024 * 1024;
 const signaturePattern = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
 const historyPage = 12;
 const known = new Map([[TROLL, TROLL_MIGRATION]]);
-const token2022 = new PublicKey("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
 class UnsupportedDiscoveryCandidate extends Error {}
-const unsupportedLayouts = new Set(["unsupported-mint", "unsupported-pool-layout", "unsupported-pool-mode"]);
+const unsupportedLayouts = new Set(["unsupported-mint", "unsupported-pool-layout", "unsupported-pool-mode", "invalid-token-2022-layout", "invalid-token-2022-metadata", "empty-or-dust-reserves", "swaps-disabled", "unbacked-quote-reserve", "out-of-range-price-or-depth"]);
 class ProviderError extends Error {
   constructor(reason, delay) { super(reason); this.delay = delay; }
 }
@@ -219,13 +218,30 @@ export function compatibility(rpc, pins, clock = Date.now) {
 export function sourceEngine(rpc, store, guard, changed = () => {}) {
   const blockOrder = new Map();
   const resolving = new Map();
+  const receipts = new Map();
+  let discoveryAddress;
   let health = null, retryAt = 0;
   async function verify(force = false) {
     if (!force && health && Date.now() - health.checkedAt < 5000) return health;
     try { return health = await guard.check(); }
     catch (error) { health = null; throw error; }
   }
-  const tx = (signature, priority) => rpc("getTransaction", [signature, { ...finalized, encoding: "json", maxSupportedTransactionVersion: 1 }], priority);
+  function tx(signature, priority) {
+    if (receipts.has(signature)) return receipts.get(signature);
+    // Successful finalized receipts can be reused across pool and migration consumers.
+    // Evict pending and failed requests safely without caching RPC misses.
+    if (receipts.size >= 128) receipts.delete(receipts.keys().next().value);
+    const request = rpc("getTransaction", [signature, { ...finalized, encoding: "json", maxSupportedTransactionVersion: 1 }], priority)
+      .then(result => {
+        if (!result && receipts.get(signature) === request) receipts.delete(signature);
+        return result;
+      }, error => {
+        if (receipts.get(signature) === request) receipts.delete(signature);
+        throw error;
+      });
+    receipts.set(signature, request);
+    return request;
+  }
   const history = (address, cursor, floor, priority) => rpc("getSignaturesForAddress",
     [address, { ...finalized, minContextSlot: floor, before: cursor ?? undefined, limit: historyPage }], priority);
   const receipt = async (row, priority = 2) => {
@@ -236,31 +252,37 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
   };
   const proofFrom = async signature => migrationProof(await tx(signature, 3), signature);
   async function reserves(market, checked, includeMetadata = false) {
-    const expected = canonicalPool(new PublicKey(market.mint));
+    const base = new PublicKey(market.mint);
+    let expected = canonicalPool(base, market.tokenProgram ? new PublicKey(market.tokenProgram) : TOKEN);
     const keys = [expected.pool, expected.base, WSOL, expected.baseVault, expected.quoteVault, expected.global];
-    if (includeMetadata) keys.push(metadataAddress(market.mint));
+    if (includeMetadata) keys.push(metadataAddress(market.mint), canonicalPool(base, TOKEN_2022).baseVault);
     const floor = Math.max(checked.context, market.slot);
     const snapshot = await rpc("getMultipleAccounts", [keys.map(String),
       { ...finalized, minContextSlot: floor, encoding: "base64" }], includeMetadata ? 3 : 2);
     assert(snapshot.context.slot >= floor, "pool-predates-migration");
     const values = snapshot.value.map(info);
-    const mint = values[1];
-    const discovering = includeMetadata && market.mint !== TROLL;
-    if (discovering && mint?.owner.equals(token2022) && !mint.executable &&
-      mint.data.length >= 82 && mint.data[45] === 1) throw new UnsupportedDiscoveryCandidate("unsupported-token-2022-mint");
+    if (includeMetadata && values[1]?.owner.equals(TOKEN_2022)) {
+      expected = canonicalPool(base, TOKEN_2022);
+      values[3] = values[7];
+    }
+    if (includeMetadata && values[1] && ![TOKEN, TOKEN_2022].some(program => values[1].owner.equals(program)))
+      throw new UnsupportedDiscoveryCandidate("unsupported-mint-program");
     let snapshotValues;
     try { snapshotValues = decodeSnapshot(expected, values); }
     catch (error) {
-      if (discovering && unsupportedLayouts.has(error.message)) throw new UnsupportedDiscoveryCandidate(error.message);
+      if (includeMetadata && (unsupportedLayouts.has(error.message) || /^unsupported-token-2022-(mint|vault)-extension-\d+$/.test(error.message)))
+        throw new UnsupportedDiscoveryCandidate(error.message);
       throw error;
     }
-    const { decimals, mark, depth, base, sol } = snapshotValues;
+    const { decimals, mark, depth, base: reserve, sol, embeddedMetadata } = snapshotValues;
     assert(includeMetadata || decimals === market.decimals, "market-decimals-changed");
-    return { ...market, ...(includeMetadata ? tokenMetadata(values[6], market.mint) : {}), decimals,
-      reference: { price: String(mark), depth: String(depth), base: String(base), quote: String(sol), slot: snapshot.context.slot } };
+    return { ...market, ...(includeMetadata ? tokenMetadata(values[6], market.mint, embeddedMetadata) : {}), decimals,
+      tokenProgram: String(expected.baseProgram),
+      reference: { price: String(mark), depth: String(depth), base: String(reserve), quote: String(sol), slot: snapshot.context.slot } };
   }
 
   async function register(proof, checked) {
+    store.saveProof(proof);
     const existing = store.market(proof.mint);
     if (existing) return { market: existing };
     const revision = checked.revisions.map(row => row.payloadSha ?? row.slot).join(":");
@@ -285,23 +307,36 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
     assert(resolving.size < 4 && retryAt <= Date.now(), "discovery-busy");
     const task = (async () => {
       const checked = await verify();
-      const pool = canonicalPool(new PublicKey(mint)).pool.toBase58();
+      const expected = canonicalPool(new PublicKey(mint));
+      const saved = store.proof(mint);
+      if (saved) return (await register(saved, checked)).market ?? null;
       const seed = known.get(mint);
       if (seed) {
         const proofs = await proofFrom(seed);
-        const match = proofs.find(proof => proof.mint === mint && proof.pool === pool);
-        return match ? (await register(match, checked)).market ?? null : null;
+        const match = proofs.find(proof => proof.mint === mint && proof.pool === String(expected.pool));
+        assert(match, "missing-reference-migration");
+        return (await register(match, checked)).market ?? null;
       }
-      let before;
-      for (let page = 0; page < 3; page++) {
-        const rows = await history(pool, before, checked.context, 3);
-        for (const row of [...rows].reverse()) {
+      // The Pump pool authority is mint-specific and is an explicit account in
+      // both migration layouts. Ordinary swaps do not touch this address.
+      // Persist progress for unusually long histories across lookups/restarts.
+      const key = `lookup:${mint}`;
+      let cursor = store.get(key)?.before;
+      for (let pageIndex = 0; pageIndex < 2; pageIndex++) {
+        const rows = await history(String(expected.creator), cursor, checked.context, 3);
+        validateRows(rows, cursor);
+        for (const row of rows) {
           if (row.err) continue;
           const result = migrationProof(await receipt(row, 3), row.signature).find(proof => proof.mint === mint);
           if (result) return (await register(result, checked)).market ?? null;
         }
-        if (rows.length < historyPage) return null;
-        before = rows.at(-1).signature;
+        if (rows.length < historyPage) {
+          // A future graduation must be visible to a subsequent lookup.
+          store.set(key, null);
+          return null;
+        }
+        cursor = rows.at(-1).signature;
+        store.set(key, { before: cursor });
       }
       return null;
     })().catch(error => {
@@ -331,9 +366,23 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
   async function verifiedSwaps(observation, signature, market, checked, priority = 2) {
     const revision = checked.revisions[1];
     assert(observation.slot >= revision.slot, "historical-program-revision-unverified");
-    const order = await getOrder(observation.slot, signature, priority);
-    try { return { order, events: decodeSwaps(observation, signature, market, order, revision) }; }
-    catch (error) { error.receiptSignature = signature; error.receiptSlot = observation.slot; throw error; }
+    try {
+      const events = decodeSwaps(observation, signature, market, 0, revision);
+      if (!events.length) return { order: null, events };
+      const order = await getOrder(observation.slot, signature, priority);
+      return { order, events: events.map(event => ({ ...event, order })) };
+    } catch (error) {
+      error.receiptSignature = signature;
+      error.receiptSlot = observation.slot;
+      throw error;
+    }
+  }
+
+  function validateRows(rows, before) {
+    assert(Array.isArray(rows) && rows.length <= historyPage &&
+      rows.every((row, i) => signaturePattern.test(row.signature) && row.signature !== before &&
+        Number.isSafeInteger(row.slot) && row.slot > 0 && (!i || rows[i - 1].slot >= row.slot)) &&
+      new Set(rows.map(row => row.signature)).size === rows.length, "invalid-history");
   }
 
   async function page(address, key, checked, consume) {
@@ -342,7 +391,7 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
     const watermark = old.flight?.watermark ?? await rpc("getSlot", [finalized], priority);
     assert(Number.isSafeInteger(watermark) && (old.flight || watermark >= checked.context), "invalid-finalized-watermark");
     const rows = await history(address, old.flight?.before, Math.max(watermark, checked.context), priority);
-    assert(Array.isArray(rows) && rows.length <= historyPage && rows.every(row => signaturePattern.test(row.signature)), "invalid-history");
+    validateRows(rows, old.flight?.before);
     const anchor = rows.findIndex(row => row.signature === old.head);
     const unseen = anchor < 0 ? rows : rows.slice(0, anchor);
     const oldest = unseen.at(-1);
@@ -367,7 +416,7 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
       const result = await page(item.pool, key, checked, async rows => {
         const output = [];
         for (const row of rows) {
-          if (row.err) continue;
+          if (row.err || row.slot < item.slot) continue;
           const observation = await receipt(row);
           output.push(...(await verifiedSwaps(observation, row.signature, item, checked)).events);
         }
@@ -376,7 +425,9 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
       const refreshed = result.caughtUp ? await reserves(item, checked) : null;
       await verify(true);
       const prior = store.get(`coverage:${mint}`);
-      const since = prior?.since ?? (Number.isSafeInteger(result.oldest?.blockTime) ? result.oldest.blockTime + 1 : result.clock);
+      const since = prior?.since ?? (Number.isSafeInteger(result.oldest?.blockTime)
+        ? result.oldest.blockTime + 1
+        : item.slot >= checked.revisions[1].slot ? item.time : result.clock);
       store.apply(mint, result.events, { since, through: result.clock ?? prior?.through ?? null,
         gap: !result.caughtUp, verifiedAt: result.caughtUp ? Date.now() : prior?.verifiedAt ?? null }, result.next, refreshed);
       if (!prior && result.oldest) store.set(`backfill:${mint}`, { before: result.oldest.signature });
@@ -397,7 +448,8 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
     if (!item || !progress?.before || progress.done || !coverage || coverage.gap) return;
     const checked = await verify();
     const rows = await history(item.pool, progress.before, checked.context, 4);
-    const eligible = rows.filter(row => row.slot >= checked.revisions[1].slot);
+    validateRows(rows, progress.before);
+    const eligible = rows.filter(row => row.slot >= checked.revisions[1].slot && row.slot >= item.slot);
     const events = [];
     for (const row of eligible) {
       if (row.err) continue;
@@ -414,28 +466,62 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
     return { before: progress.before, next, rows: rows.length, eligible: eligible.length, events: events.length, finished };
   }
 
-  async function discover() {
-    const checked = await verify();
+  async function migrationAddress(checked) {
+    if (discoveryAddress?.context === checked.context) return discoveryAddress.address;
     const read = await rpc("getAccountInfo", [global.toBase58(), { ...finalized, minContextSlot: checked.context,
       encoding: "base64", dataSlice: { offset: 0, length: 145 } }], 3);
     const data = info(read.value);
     assert(data?.owner.equals(PUMP) && !data.executable && data.data.length === 145 &&
       data.data.subarray(0, 8).equals(Buffer.from([167,232,232,177,200,108,114,127])), "unknown-pump-global");
     const address = new PublicKey(data.data.subarray(113, 145)).toBase58();
+    discoveryAddress = { context: checked.context, address };
+    return address;
+  }
+
+  async function discover({ historical = false } = {}) {
+    const checked = await verify();
+    const address = await migrationAddress(checked);
     const key = `migrations:${address}`;
-    const quarantined = [];
-    const result = await page(address, key, checked, async rows => {
+    const historyKey = `migration-history:${address}`;
+    const quarantined = [], markets = [], proofs = [];
+    async function consume(rows) {
       for (const row of rows) {
         if (row.err) continue;
         for (const proof of migrationProof(await receipt(row, 3), row.signature)) {
+          proofs.push(proof);
           const result = await register(proof, checked);
+          if (result.market) markets.push(result.market.mint);
           if (result.quarantined) quarantined.push({ mint: proof.mint, reason: result.quarantined });
         }
       }
       return [];
-    });
+    }
+    if (historical) {
+      const progress = store.get(historyKey);
+      if (!progress || progress.done) return { historical, cursor: progress?.before ?? null, done: Boolean(progress?.done), markets, proofs, quarantined };
+      const rows = await history(address, progress.before, checked.context, 4);
+      validateRows(rows, progress.before);
+      await consume(rows);
+      const before = rows.at(-1)?.signature ?? progress.before;
+      const done = rows.length < historyPage;
+      await verify(true);
+      store.set(historyKey, { before, done });
+      return { historical, cursor: before, done, markets, proofs, quarantined };
+    }
+    let progress = store.get(historyKey);
+    const previousHead = store.get(key)?.head;
+    const result = await page(address, key, checked, consume);
+    await verify(true);
+    if (!progress && result.oldest && result.caughtUp) {
+      // A pre-existing live cursor has no saved lower boundary. Bootstrap
+      // historical pagination from its persisted head; duplicates are idempotent.
+      progress = { before: previousHead ?? result.oldest.signature, done: false };
+      store.set(historyKey, progress);
+    } else if (!progress && previousHead) {
+      store.set(historyKey, { before: previousHead, done: false });
+    }
     store.set(key, result.next);
-    return { caughtUp: result.caughtUp, cursor: result.next.head, quarantined };
+    return { caughtUp: result.caughtUp, cursor: result.next.head, markets, proofs, quarantined };
   }
   return { resolve, sync, backfill, discover, verify,
     async inspectSwapReceipt(row, market) {

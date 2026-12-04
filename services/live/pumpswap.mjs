@@ -6,6 +6,7 @@ export const PUMP = new PublicKey("6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P")
 export const AMM = new PublicKey("pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA");
 export const WSOL = new PublicKey("So11111111111111111111111111111111111111112");
 export const TOKEN = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+export const TOKEN_2022 = new PublicKey("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
 const ATA = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
 const POOL = Buffer.from([241,154,109,4,17,177,109,188]);
 const MIGRATE = Buffer.from([155,234,231,146,236,158,162,30]);
@@ -18,13 +19,17 @@ function pda(program, prefix, ...keys) {
   return PublicKey.findProgramAddressSync([Buffer.from(prefix), ...keys], program);
 }
 
-export function canonicalPool(base) {
+export function associatedToken(owner, mint, program = TOKEN) {
+  return PublicKey.findProgramAddressSync([owner.toBuffer(), program.toBuffer(), mint.toBuffer()], ATA)[0];
+}
+
+export function canonicalPool(base, baseProgram = TOKEN) {
   check(!base.equals(WSOL) && !base.equals(SystemProgram.programId), "invalid-base");
   const [creator] = pda(PUMP, "pool-authority", base.toBuffer());
   const [pool, bump] = pda(AMM, "pool", Buffer.alloc(2), creator.toBuffer(), base.toBuffer(), WSOL.toBuffer());
-  const vault = mint => PublicKey.findProgramAddressSync([pool.toBuffer(), TOKEN.toBuffer(), mint.toBuffer()], ATA)[0];
   const [global] = pda(AMM, "global_config");
-  return { base, pool, bump, creator, baseVault: vault(base), quoteVault: vault(WSOL), global };
+  return { base, baseProgram, pool, bump, creator, baseVault: associatedToken(pool, base, baseProgram),
+    quoteVault: associatedToken(pool, WSOL), global };
 }
 
 function account(account, owner, bytes) {
@@ -33,9 +38,51 @@ function account(account, owner, bytes) {
   return account.data;
 }
 
-function tokenAmount(info, mint, pool, native) {
-  const data = account(info, TOKEN, 165);
-  check(data.length === 165 && data.subarray(0, 32).equals(mint.toBuffer())
+// SPL Token-2022's extension envelope starts at Account::LEN (165),
+// including for mints. Only display metadata and immutable vault ownership
+// preserve the token amount/authority semantics required here.
+function extensions(data, size, type) {
+  if (data.length === size) return new Map();
+  check(data.length >= 166 && data[165] === type &&
+    data.subarray(size, 165).every(byte => byte === 0), "invalid-token-2022-layout");
+  const result = new Map();
+  let offset = 166;
+  while (offset < data.length) {
+    const key = data.length - offset >= 2 ? data.readUInt16LE(offset) : 0;
+    if (key === 0) {
+      check(data.subarray(offset).every(byte => byte === 0), "invalid-token-2022-layout");
+      break;
+    }
+    check(offset + 4 <= data.length && !result.has(key), "invalid-token-2022-layout");
+    const end = offset + 4 + data.readUInt16LE(offset + 2);
+    check(end <= data.length, "invalid-token-2022-layout");
+    result.set(key, data.subarray(offset + 4, end));
+    offset = end;
+  }
+  return result;
+}
+
+export function mint2022Metadata(info, base) {
+  const data = account(info, TOKEN_2022, 82);
+  const entries = extensions(data, 82, 1);
+  for (const [kind, bytes] of entries) {
+    // MetadataPointer (18) and TokenMetadata (19) cannot intercept a transfer.
+    // An external pointer is never followed. Embedded metadata must bind to this mint.
+    check(kind === 18 || kind === 19, `unsupported-token-2022-mint-extension-${kind}`);
+    check(kind === 18 ? bytes.length === 64 :
+      bytes.length >= 76 && bytes.subarray(32, 64).equals(base.toBuffer()), "invalid-token-2022-metadata");
+  }
+  const pointer = entries.get(18);
+  return !pointer || pointer.subarray(32).equals(base.toBuffer()) ? entries.get(19) : undefined;
+}
+
+function tokenAmount(info, mint, pool, native, program = TOKEN) {
+  const data = account(info, program, 165);
+  if (program.equals(TOKEN_2022)) {
+    for (const [kind, bytes] of extensions(data, 165, 2))
+      check(kind === 7 && bytes.length === 0, `unsupported-token-2022-vault-extension-${kind}`);
+  } else check(data.length === 165, "invalid-vault");
+  check(data.subarray(0, 32).equals(mint.toBuffer())
     && data.subarray(32, 64).equals(pool.toBuffer()) && data[108] === 1
     && data.readUInt32LE(72) === 0 && data.readUInt32LE(129) === 0
     && data.readUInt32LE(109) === Number(native), "invalid-vault");
@@ -50,7 +97,9 @@ function tokenAmount(info, mint, pool, native) {
 export function decodeSnapshot(expected, [poolInfo, baseInfo, quoteInfo, baseVault, quoteVault, configInfo]) {
   const data = account(poolInfo, AMM, 243);
   const config = account(configInfo, AMM, 57);
-  const mint = account(baseInfo, TOKEN, 82);
+  const baseProgram = expected.baseProgram ?? TOKEN;
+  const mint = account(baseInfo, baseProgram, 82);
+  const embeddedMetadata = baseProgram.equals(TOKEN_2022) ? mint2022Metadata(baseInfo, expected.base) : undefined;
   const quote = account(quoteInfo, TOKEN, 82);
   check(data.subarray(0, 8).equals(POOL) && data[8] === expected.bump && data.readUInt16LE(9) === 0
     && [[11, expected.creator], [43, expected.base], [75, WSOL], [139, expected.baseVault], [171, expected.quoteVault]]
@@ -68,10 +117,10 @@ export function decodeSnapshot(expected, [poolInfo, baseInfo, quoteInfo, baseVau
     && extended.subarray(261, 271).every(byte => byte === 0), "unsupported-pool-mode");
   check(config.subarray(0, 8).equals(Buffer.from([149,8,156,202,160,252,176,217]))
     && (config[56] & 24) === 0, "swaps-disabled");
-  check(mint.length === 82 && quote.length === 82 && mint[45] === 1 && quote[45] === 1
+  check((baseProgram.equals(TOKEN_2022) || mint.length === 82) && quote.length === 82 && mint[45] === 1 && quote[45] === 1
     && mint[44] <= 9 && quote[44] === 9 && mint.readUInt32LE(0) === 0
     && mint.readUInt32LE(46) === 0, "unsupported-mint");
-  const base = tokenAmount(baseVault, expected.base, expected.pool, false);
+  const base = tokenAmount(baseVault, expected.base, expected.pool, false, baseProgram);
   const sol = tokenAmount(quoteVault, WSOL, expected.pool, true);
   check(base >= 1_000_000n && sol > 0n, "empty-or-dust-reserves");
   const effective = sol + virtual;
@@ -82,7 +131,7 @@ export function decodeSnapshot(expected, [poolInfo, baseInfo, quoteInfo, baseVau
   // curve movements. Excludes fee top-ups, flash liquidity and auxiliary pools.
   const depth = (effective < physical ? effective : physical) * 49n / 10_000n;
   check(mark > 0n && mark <= PRICE_MAX && depth > 0n, "out-of-range-price-or-depth");
-  return { mark, depth, base, sol, decimals: mint[44] };
+  return { mark, depth, base, sol, decimals: mint[44], ...(embeddedMetadata && { embeddedMetadata }) };
 }
 
 export function migrationTime(tx, expected) {

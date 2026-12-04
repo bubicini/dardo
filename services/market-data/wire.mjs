@@ -1,7 +1,7 @@
 import { utils } from "@coral-xyz/anchor";
 import { PublicKey } from "@solana/web3.js";
 import { createHash } from "node:crypto";
-import { AMM, PUMP, WSOL, TOKEN, canonicalPool } from "../live/pumpswap.mjs";
+import { AMM, PUMP, WSOL, TOKEN, TOKEN_2022, associatedToken, canonicalPool } from "../live/pumpswap.mjs";
 
 export const TROLL = "5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2";
 export const TROLL_MIGRATION = "3LcJn6WuBNwYHyjx6AzntY15q4gKd6ou8qdVRJGLRAhbr4Lrm8AkGJUKiB2hPXUwDNa7EcRuLQJLzn4izxy6H2kJ";
@@ -12,11 +12,6 @@ const reconciledRevision = {
   payloadSha: "c75b6c042e6111965915ebafaba02fd4b241ff508326f6d7c83873910bba1722",
 };
 // Wire constants reviewed against Pump's public IDL at IDL_REVISION.
-const discriminators = new Map([
-  [[102,6,61,18,1,218,235,234], "buy"], [[198,46,21,82,180,217,232,112], "buy"],
-  [[194,171,28,70,104,77,91,47], "buy"], [[184,23,238,97,103,197,211,61], "buy"],
-  [[51,230,133,164,1,127,131,173], "sell"], [[93,246,130,60,231,233,64,178], "sell"],
-].map(([bytes, side]) => [Buffer.from(bytes).toString("hex"), side]));
 const eventTags = { buy: Buffer.from([103,244,82,31,44,245,119,119]), sell: Buffer.from([62,47,55,10,165,3,220,42]) };
 const eventCpi = Buffer.from("e445a52e51cb9a1d", "hex");
 const eventAuthority = PublicKey.findProgramAddressSync([Buffer.from("__event_authority")], AMM)[0].toBase58();
@@ -30,7 +25,13 @@ const amm = AMM.toBase58();
 const wsol = WSOL.toBase58();
 const tokenProgram = TOKEN.toBase58();
 const tagFor = name => createHash("sha256").update(`global:${name}`).digest("hex").slice(0, 16);
-const directBuyNames = ["buy", "buy_exact_quote_in", "buy_v2", "buy_exact_quote_in_v2"];
+const trades = new Map(["buy", "buy_exact_quote_in", "sell", "buy_v2", "buy_exact_quote_in_v2", "sell_v2"]
+  .map(name => [tagFor(name), { name, buy: name.startsWith("buy"), exactIn: name.startsWith("buy_exact"),
+    retained: name.endsWith("_v2") }]));
+const tokenPrograms = new Set([tokenProgram, String(TOKEN_2022)]);
+const zeroKey = "11111111111111111111111111111111";
+const ceilFee = (amount, bps) => (amount * bps + 9999n) / 10000n;
+const keyAt = (data, offset) => new PublicKey(data.subarray(offset, offset + 32)).toBase58();
 const multiHop = tagFor("multi_hop_swap");
 const nonSwaps = new Set(["create_pool", "deposit", "withdraw", "extend_account", "migrate_pool_coin_creator", "set_coin_creator",
   "admin_cto_pool", "toggle_boost", "toggle_cashback_enabled", "toggle_mayhem_mode", "sweep_creator_fee", "sweep_protocol_fee"].map(tagFor));
@@ -81,70 +82,101 @@ export function migrationProof(tx, signature) {
   });
 }
 
-function reconciledAmounts(payload, side, target, base, quote) {
-  const accounts = target.parent.accounts;
-  const [user, userBase, userQuote, poolBase, poolQuote] = [1, 5, 6, 7, 8].map(i => accounts[i]);
-  const key = i => new PublicKey(payload.subarray(i, i + 32)).toBase58();
-  assert(new Set([userBase, userQuote, poolBase, poolQuote]).size === 4 && key(176) === userBase && key(208) === userQuote,
-    "swap-cpi-account-mismatch");
-  assert(!target.nestedTokenCalls.some(ix => [poolBase, poolQuote, userQuote].some(account => ix.accounts.includes(account))),
-    "ambiguous-swap-cpi");
-  const flows = [0n, 0n, 0n];
+function reconciledAmounts(payload, tail, target) {
+  const { parent, trade, decimals } = target;
+  const { accounts, data } = parent;
+  const { buy, exactIn, retained } = trade;
+  const [pool, user, userBase, userQuote, poolBase, poolQuote] = [0, 1, 5, 6, 7, 8].map(i => accounts[i]);
+  const tokenIndex = retained ? 9 : 11;
+  assert(retained ? accounts.length === 17 : accounts.length >= (buy ? 23 : 21), "unsupported-swap-accounts");
+  assert(data.length === (buy && !retained ? 25 : 24) &&
+    (!buy || retained || data[24] <= 1), "unsupported-swap-arguments");
+  const base = payload.readBigUInt64LE(8);
+  const eventQuote = payload.readBigUInt64LE(56);
+  const eventVault = payload.readBigUInt64LE(96);
+  const eventUser = payload.readBigUInt64LE(104);
+  const arg1 = data.readBigUInt64LE(8), arg2 = data.readBigUInt64LE(16);
+  const gross = exactIn ? eventUser : eventQuote;
+  const userAmount = exactIn ? eventQuote : eventUser;
+  const [lpBps, protocolBps, creatorBps] = [64, 80, 336].map(offset => payload.readBigUInt64LE(offset));
+  const [lp, protocol, creator] = [72, 88, 344].map(offset => payload.readBigUInt64LE(offset));
+  const extra = payload.length - tail;
+  const buyback = extra >= 32 ? payload.readBigUInt64LE(tail + 24) : 0n;
+  const cashback = extra >= 16 ? payload.readBigUInt64LE(tail + 8) : 0n;
+  const holder = extra >= 73 ? payload.readBigUInt64LE(tail + 65) : 0n;
+  assert(cashback === 0n && holder === 0n, "unsupported-swap-fee-mode");
+  assert(new Set([userBase, userQuote, poolBase, poolQuote]).size === 4 &&
+    keyAt(payload, 176) === userBase && keyAt(payload, 208) === userQuote, "swap-cpi-account-mismatch");
+
+  const expected = new Map();
+  const leg = (from, to, signer, isBase, amount) => {
+    if (!amount) return;
+    assert(amount > 0n && from && to && from !== to, "swap-cpi-amount-mismatch");
+    const key = [from, to, signer, isBase ? accounts[tokenIndex] : tokenProgram].join(":");
+    assert(!expected.has(key), "ambiguous-swap-cpi");
+    expected.set(key, { isBase, amount });
+  };
+  const poolAmount = buy
+    ? gross + lp + (retained ? protocol + creator - buyback : 0n)
+    : userAmount;
+  leg(buy ? poolBase : userBase, buy ? userBase : poolBase, buy ? pool : user, true, base);
+  leg(buy ? userQuote : poolQuote, buy ? poolQuote : userQuote, buy ? user : pool, false, poolAmount);
+
+  const feeLeg = (to, amount) => leg(buy ? userQuote : poolQuote, to, buy ? user : pool, false, amount);
+  if (retained) {
+    assert(keyAt(payload, 240) === zeroKey && keyAt(payload, 272) === zeroKey, "swap-fee-model-mismatch");
+    feeLeg(accounts[14], buyback);
+  } else {
+    assert(keyAt(payload, 240) === accounts[9] && keyAt(payload, 272) === accounts[10], "swap-fee-model-mismatch");
+    if (protocol > buyback) {
+      assert(String(associatedToken(new PublicKey(accounts[9]), WSOL)) === accounts[10], "swap-fee-account-mismatch");
+      feeLeg(accounts[10], protocol - buyback);
+    }
+    if (creator > 0n) {
+      const creatorAuthority = PublicKey.findProgramAddressSync(
+        [Buffer.from("creator_vault"), new PublicKey(keyAt(payload, 304)).toBuffer()], AMM)[0];
+      assert(String(creatorAuthority) === accounts[18] &&
+        String(associatedToken(creatorAuthority, WSOL)) === accounts[17], "swap-fee-account-mismatch");
+      feeLeg(accounts[17], creator);
+    }
+    if (buyback > 0n) {
+      const [wallet, ata] = accounts.slice(-2);
+      assert(String(associatedToken(new PublicKey(wallet), WSOL)) === ata, "swap-fee-account-mismatch");
+      feeLeg(ata, buyback);
+    }
+  }
+
+  const touched = ix => [poolBase, poolQuote, userBase, userQuote].some(account => ix.accounts.includes(account));
+  assert(!target.nestedTokenCalls.some(touched), "ambiguous-swap-cpi");
   for (const ix of target.tokenCalls) {
-    const opcode = ix.data[0];
-    const checked = opcode === 12;
+    if (!touched(ix)) continue;
+    const checked = ix.data[0] === 12;
     const [from, to, signer] = [ix.accounts[0], ix.accounts[checked ? 2 : 1], ix.accounts[checked ? 3 : 2]];
-    const touched = ix.accounts.slice(0, 2 + Number(checked));
-    if (![poolBase, poolQuote, userQuote].some(account => touched.includes(account))) continue;
-    assert((opcode === 3 || checked) && ix.data.length === (checked ? 10 : 9) && ix.accounts.length === (checked ? 4 : 3) &&
-      from !== to, "unsupported-swap-token-cpi");
-    const baseLeg = from === poolBase || to === poolBase;
-    if (checked) assert(ix.accounts[1] === accounts[baseLeg ? 3 : 4] && ix.data[9] === (baseLeg ? target.decimals : 9),
-      "swap-cpi-mint-mismatch");
+    assert((ix.data[0] === 3 || checked) && ix.data.length === (checked ? 10 : 9) &&
+      ix.accounts.length === (checked ? 4 : 3), "unsupported-swap-token-cpi");
+    const match = expected.get([from, to, signer, ix.program].join(":"));
+    assert(match, "swap-cpi-amount-mismatch");
+    if (checked) assert(ix.accounts[1] === accounts[match.isBase ? 3 : 4] &&
+      ix.data[9] === (match.isBase ? decimals : 9), "swap-cpi-mint-mismatch");
     const amount = ix.data.readBigUInt64LE(1);
-    const buy = side === "buy";
-    if (baseLeg) {
-      assert(buy ? from === poolBase && to === userBase && signer === accounts[0] :
-        from === userBase && to === poolBase && signer === user, "swap-cpi-base-direction");
-      flows[0] += amount;
-    } else if (from === poolQuote || to === poolQuote) {
-      assert(buy ? from === userQuote && to === poolQuote && signer === user :
-        from === poolQuote && to !== poolBase && to !== userBase && signer === accounts[0], "swap-cpi-quote-direction");
-      flows[1] += amount;
-    }
-    if (from === userQuote || to === userQuote) {
-      assert(buy ? from === userQuote && signer === user && to !== poolBase && to !== userBase :
-        from === poolQuote && to === userQuote, "swap-cpi-user-quote-direction");
-      flows[2] += amount;
-    }
+    assert(amount > 0n && amount <= match.amount, "swap-cpi-amount-mismatch");
+    match.amount -= amount;
   }
-  const [baseMoved, vaultQuoteMoved, userQuoteMoved] = flows;
-  // The published prefix defines LP fees. The unknown suffix is never read.
-  // Pump's SDK rounds the LP fee up and leaves it in the quote vault.
-  const feeBps = payload.readBigUInt64LE(64);
-  const lpFee = payload.readBigUInt64LE(72);
-  const buy = side === "buy";
-  const grossQuote = buy ? vaultQuoteMoved - lpFee : vaultQuoteMoved + lpFee;
-  const eventVaultQuote = payload.readBigUInt64LE(96);
-  const eventUserQuote = payload.readBigUInt64LE(104);
-  const expectedLpFee = (grossQuote * feeBps + 9999n) / 10000n;
-  if (!(baseMoved === base && vaultQuoteMoved > 0n && userQuoteMoved > 0n && grossQuote === quote &&
-    eventVaultQuote === vaultQuoteMoved && eventUserQuote === userQuoteMoved &&
-    feeBps < 10000n && expectedLpFee === lpFee)) {
-    const error = new Error("swap-cpi-amount-mismatch");
-    // Public integer amounts only, available to the private acceptance diagnostic.
-    error.amountProof = Object.fromEntries(Object.entries({
-      base, quote, baseMoved, vaultQuoteMoved, userQuoteMoved, grossQuote, eventVaultQuote, eventUserQuote,
-      feeBps, lpFee, expectedLpFee, protocolFee: payload.readBigUInt64LE(88),
-      creatorFee: payload.readBigUInt64LE(344), poolBaseBefore: payload.readBigUInt64LE(40),
-      poolQuoteBefore: payload.readBigUInt64LE(48),
-      ixArg1: target.parent.data.length >= 16 ? target.parent.data.readBigUInt64LE(8) : 0n,
-      ixArg2: target.parent.data.length >= 24 ? target.parent.data.readBigUInt64LE(16) : 0n,
-    }).map(([key, value]) => [key, String(value)]));
-    error.swapSide = side;
-    throw error;
-  }
-  return { base: baseMoved, quote: grossQuote };
+
+  // SDK 2.1.0 exactQuoteInFees rounds fees against the floor-divided budget
+  // before shaving any rounding excess from the net used for the swap.
+  const totalBps = lpBps + protocolBps + creatorBps;
+  const feeBasis = exactIn ? arg1 * 10000n / (10000n + totalBps) : gross;
+  const feeTotal = lp + protocol + creator;
+  const excess = feeBasis + feeTotal > arg1 ? feeBasis + feeTotal - arg1 : 0n;
+  assert(gross > 0n && base > 0n && userAmount > 0n && buyback <= protocol && totalBps < 10000n &&
+    lp === ceilFee(feeBasis, lpBps) && protocol === ceilFee(feeBasis, protocolBps) && creator === ceilFee(feeBasis, creatorBps) &&
+    eventVault === (buy ? gross + lp : gross - lp) &&
+    userAmount === (buy ? gross + feeTotal : gross - feeTotal) &&
+    (exactIn ? gross === feeBasis - excess && userAmount <= arg1 && base >= arg2 :
+      base === arg1 && (buy ? userAmount <= arg2 : userAmount >= arg2)) &&
+    [...expected.values()].every(row => row.amount === 0n), "swap-cpi-amount-mismatch");
+  return { base, quote: gross, instruction: trade.name, userQuote: String(userAmount), buyback: String(buyback) };
 }
 
 function swapEvent(payload, side, market, user, target, receiptSlot, revision) {
@@ -158,23 +190,26 @@ function swapEvent(payload, side, market, user, target, receiptSlot, revision) {
     const size = payload.readUInt32LE(393);
     assert(size > 0 && size <= 32 && 397 + size <= payload.length, "unsupported-buy-layout");
     name = payload.toString("utf8", 397, 397 + size);
-    assert(directBuyNames.includes(name) || name === "multi_hop_swap", "unsupported-buy-event");
+    assert(name === (target.multi ? "multi_hop_swap" : target.trade.name), "unsupported-buy-event");
     tail = 397 + size;
   }
   const extra = payload.length - tail;
-  const reconciled = extra === 89 && market.mint === TROLL && !target.multi && revision?.program === amm &&
-    revision.idl === IDL_REVISION && revision.slot === reconciledRevision.slot && revision.payloadSha === reconciledRevision.payloadSha &&
-    receiptSlot >= revision.slot;
-  assert(optionalTail.has(extra) || reconciled, "unsupported-event-layout");
-  let base = payload.readBigUInt64LE(8), quote = payload.readBigUInt64LE(56);
-  assert(base > 0n && quote > 0n, "zero-swap");
+  const reviewed = revision?.program === amm && revision.idl === IDL_REVISION &&
+    revision.slot === reconciledRevision.slot && revision.payloadSha === reconciledRevision.payloadSha && receiptSlot >= revision.slot;
+  const reconciled = reviewed && !target.multi;
+  assert(optionalTail.has(extra) || (extra === 89 && reconciled), "unsupported-event-layout");
+  let base = payload.readBigUInt64LE(8), quote = payload.readBigUInt64LE(56), evidence;
   if (reconciled) {
-    assert(!target.ambiguous && (!name || target.parent.data.subarray(0, 8).toString("hex") === tagFor(name)), "ambiguous-swap-cpi");
-    ({ base, quote } = reconciledAmounts(payload, side, target, base, quote));
+    assert(!target.ambiguous, "ambiguous-swap-cpi");
+    evidence = reconciledAmounts(payload, tail, target);
+    ({ base, quote } = evidence);
   }
+  assert(base > 0n && quote > 0n, "zero-swap");
   const price = quote * 10n ** BigInt(9 + market.decimals) / base;
   assert(price > 0n, "swap-below-price-resolution");
-  return { base: String(base), quote: String(quote), price: String(price), side, ...(reconciled && { amountProof: "spl-cpi" }) };
+  return { base: String(base), quote: String(quote), price: String(price), side,
+    ...(evidence && { amountProof: "spl-cpi", instruction: evidence.instruction,
+      userQuote: evidence.userQuote, buyback: evidence.buyback }) };
 }
 
 export function decodeSwaps(tx, signature, market, order, revision) {
@@ -182,7 +217,9 @@ export function decodeSwaps(tx, signature, market, order, revision) {
   assert(tx?.transaction?.signatures?.[0] === signature && Number.isSafeInteger(tx?.slot) &&
     Number.isSafeInteger(tx.blockTime) && tx.blockTime > 0 && Number.isSafeInteger(order) && order >= 0, "invalid-swap-receipt");
   assert(Number.isInteger(market.decimals) && market.decimals >= 0 && market.decimals <= 9, "unsupported-decimals");
-  const expected = canonicalPool(new PublicKey(market.mint));
+  const baseProgram = market.tokenProgram ?? tokenProgram;
+  assert(tokenPrograms.has(baseProgram), "unknown-market-token-program");
+  const expected = canonicalPool(new PublicKey(market.mint), new PublicKey(baseProgram));
   assert(expected.pool.toBase58() === market.pool, "noncanonical-market");
   const stack = new Map();
   const swaps = new Map();
@@ -192,13 +229,13 @@ export function decodeSwaps(tx, signature, market, order, revision) {
     if (!Number.isSafeInteger(ix.depth) || ix.depth < 1 || ix.depth > 16) {
       if (ix.program === amm && (ix.accounts.includes(market.pool) || ix.data.subarray(0, 8).equals(eventCpi)))
         throw new Error("missing-swap-stack-height");
-      if (ix.program === tokenProgram) ambiguous.add(ix.outer);
+      if (tokenPrograms.has(ix.program)) ambiguous.add(ix.outer);
       continue;
     }
     const parent = stack.get(ix.depth - 1);
     for (const level of stack.keys()) if (level >= ix.depth) stack.delete(level);
     stack.set(ix.depth, ix);
-    if (ix.program === tokenProgram) for (const invocation of stack.values()) {
+    if (tokenPrograms.has(ix.program)) for (const invocation of stack.values()) {
       const target = swaps.get(invocation);
       if (target && !target.multi) (invocation === parent ? target.tokenCalls : target.nestedTokenCalls).push(ix);
     }
@@ -206,7 +243,8 @@ export function decodeSwaps(tx, signature, market, order, revision) {
     if (ix.data.subarray(0, 8).equals(eventCpi)) {
       const tag = ix.data.subarray(8, 16);
       const side = Object.keys(eventTags).find(kind => eventTags[kind].equals(tag));
-      if (!side || ix.data.length < 160) continue;
+      if (!side) continue;
+      assert(ix.data.length >= 160, "short-swap-event");
       const pool = new PublicKey(ix.data.subarray(128, 160)).toBase58();
       if (pool !== market.pool) continue;
       const target = swaps.get(parent);
@@ -216,7 +254,7 @@ export function decodeSwaps(tx, signature, market, order, revision) {
       continue;
     }
     const tag = ix.data.subarray(0, 8).toString("hex");
-    const side = discriminators.get(tag);
+    const trade = trades.get(tag);
     if (tag === multiHop && ix.accounts.includes(market.pool)) {
       const remaining = ix.accounts.slice(16);
       const hop = [market.mint, wsol, market.pool, expected.baseVault.toBase58(), expected.quoteVault.toBase58()];
@@ -226,13 +264,13 @@ export function decodeSwaps(tx, signature, market, order, revision) {
       continue;
     }
     if (ix.accounts[0] !== market.pool) continue;
-    assert(side || nonSwaps.has(tag), "unreviewed-pool-instruction");
-    if (!side) continue;
-    const tokenIndices = ix.data[0] === 194 || ix.data[0] === 184 || ix.data[0] === 93 ? [9, 10] : [11, 12];
+    assert(trade || nonSwaps.has(tag), "unreviewed-pool-instruction");
+    if (!trade) continue;
+    const tokenIndex = trade.retained ? 9 : 11;
     assert(ix.accounts[3] === market.mint && ix.accounts[4] === wsol &&
       ix.accounts[7] === expected.baseVault.toBase58() && ix.accounts[8] === expected.quoteVault.toBase58() &&
-      tokenIndices.every(i => ix.accounts[i] === tokenProgram), "swap-account-identity");
-    swaps.set(ix, { side, parent: ix, decimals: market.decimals, tokenCalls: [], nestedTokenCalls: [], events: [] });
+      ix.accounts[tokenIndex] === baseProgram && ix.accounts[tokenIndex + 1] === tokenProgram, "swap-account-identity");
+    swaps.set(ix, { side: trade.buy ? "buy" : "sell", trade, parent: ix, decimals: market.decimals, tokenCalls: [], nestedTokenCalls: [], events: [] });
   }
   return [...swaps].flatMap(([parent, swap]) => {
     assert(swap.events.length, "swap-event-missing");
@@ -248,13 +286,9 @@ export function decodeSwaps(tx, signature, market, order, revision) {
 export function metadataAddress(mint) {
   return PublicKey.findProgramAddressSync([Buffer.from("metadata"), metadataProgram.toBuffer(), new PublicKey(mint).toBuffer()], metadataProgram)[0];
 }
-export function tokenMetadata(info, mint) {
-  const fallback = { name: mint, symbol: mint.slice(0, 6) };
-  if (!info?.owner.equals(metadataProgram) || info.executable) return fallback;
-  const data = info.data;
-  if (data.length < 73 || data[0] !== 4 || !data.subarray(33, 65).equals(new PublicKey(mint).toBuffer())) return fallback;
-  try {
-    let offset = 65;
+export function tokenMetadata(info, mint, embedded) {
+  const fallback = { name: mint, symbol: mint.slice(0, 6), metadataSource: "mint" };
+  function decode(data, offset, maxSymbol, metadataSource) {
     const field = max => {
       const size = data.readUInt32LE(offset);
       offset += 4;
@@ -263,6 +297,18 @@ export function tokenMetadata(info, mint) {
       offset += size;
       return text.replace(/\p{C}/gu, "").trim();
     };
-    return { name: field(32) || fallback.name, symbol: field(10) || fallback.symbol };
-  } catch { return fallback; }
+    const name = field(32), symbol = field(maxSymbol);
+    return name || symbol ? { name: name || fallback.name, symbol: symbol || fallback.symbol, metadataSource } : fallback;
+  }
+  if (embedded) {
+    try {
+      const value = decode(embedded, 64, 10, "token-2022");
+      if (value.metadataSource !== "mint") return value;
+    } catch { /* Presentation metadata is optional. */ }
+  }
+  if (!info?.owner.equals(metadataProgram) || info.executable) return fallback;
+  const data = info.data;
+  if (data.length < 73 || data[0] !== 4 || !data.subarray(33, 65).equals(new PublicKey(mint).toBuffer())) return fallback;
+  try { return decode(data, 65, 10, "metaplex"); }
+  catch { return fallback; }
 }

@@ -114,15 +114,23 @@ async function main() {
   }
   const watched = new Map();
   let meteredAt = -Infinity, allowance;
-  let streamStop, nextSync = 0, nextWatch = 0, nextDiscovery = 0, nextHistory = 0, initialized = false;
+  let streamStop, streamMint, nextSync = 0, nextWatch = 0, nextDiscovery = 0, nextHistory = 0, initialized = false;
+  const historyRuns = new Map();
+  function touch(mint) {
+    if (mint === TROLL) return;
+    const previous = watched.get(mint);
+    if (watched.size >= 8 && !previous) watched.delete(watched.keys().next().value);
+    watched.delete(mint);
+    const view = previous ?? {};
+    view.observed = Date.now();
+    watched.set(mint, view);
+  }
+  async function sync(mint) {
+    try { return await source.sync(mint); }
+    catch (error) { note(error); server.change(); return null; }
+  }
   server = marketServer(store, {
-    source, watch(mint) {
-      if (mint === TROLL) return;
-      const previous = watched.get(mint);
-      if (watched.size >= 8 && !previous) watched.delete(watched.keys().next().value);
-      watched.delete(mint);
-      watched.set(mint, { observed: Date.now(), synced: previous?.synced ?? 0 });
-    },
+    source, watch: touch,
     status() {
       if (Date.now() - meteredAt >= 500) { allowance = governor?.status(); meteredAt = Date.now(); }
       const coverage = store.get(`coverage:${TROLL}`);
@@ -138,36 +146,70 @@ async function main() {
       if (!source) { await wait(1000); continue; }
       try {
         if (!initialized) { await rpc("getGenesisHash", [], 1); initialized = true; }
-        await source.verify();
         const now = Date.now();
-        if (now >= nextSync) {
-          nextSync = now + (streamStop ? 30_000 : 12_000);
-          const market = await source.resolve(TROLL);
-          if (market) {
-            if (!streamStop && env.DARDO_MARKET_STREAM === "1") streamStop = wakeOnPool(market.pool, governor, () => {
-              nextSync = Math.min(nextSync, Date.now() + 1500);
+        for (const [mint, view] of watched) if (now - view.observed > 120_000) watched.delete(mint);
+
+        // Keep one globally metered WSS lease. Select by observed activity
+        // with a polling fallback for every market, including on reconnect.
+        if (env.DARDO_MARKET_STREAM === "1") {
+          const active = [...watched].filter(([, view]) => view.events >= 8)
+            .sort(([, a], [, b]) => b.events - a.events);
+          const candidate = active.some(([mint]) => mint === streamMint) ? streamMint : active[0]?.[0] ?? TROLL;
+          const item = store.market(candidate);
+          if (item && streamMint !== candidate) {
+            streamStop?.();
+            streamMint = candidate;
+            streamStop = wakeOnPool(item.pool, governor, () => {
+              if (streamMint !== candidate) return;
+              if (candidate === TROLL) nextSync = Math.min(nextSync, Date.now() + 1500);
+              else {
+                const view = watched.get(candidate);
+                if (view) view.next = Math.min(view.next ?? Infinity, Date.now() + 8000);
+                nextWatch = Math.min(nextWatch, Date.now() + 1500);
+              }
             });
-            const result = await source.sync(TROLL);
-            if (!result.caughtUp) nextSync = Math.min(nextSync, Date.now() + 2500);
+          }
+        }
+        if (now >= nextSync) {
+          nextSync = now + 12_000;
+          if (await source.resolve(TROLL)) {
+            const result = await sync(TROLL);
+            nextSync = Math.min(nextSync, Date.now() + (!result ? 15_000 : !result.caughtUp ? 2500 : 12_000));
+            if (!result) nextSync = Date.now() + 15_000;
           }
         }
         if (watched.size && now >= nextWatch) {
-          for (const [mint, view] of watched) if (now - view.observed > 120_000) watched.delete(mint);
-          const next = [...watched].sort(([, a], [, b]) => a.synced - b.synced)[0];
-          if (next && now - next[1].synced >= 25_000) {
-            const [mint, view] = next;
-            nextWatch = now + 15_000;
-            view.synced = now;
-            await source.sync(mint);
+          const due = [...watched].filter(([, view]) => (view.next ?? 0) <= now)
+            .sort(([, a], [, b]) => (a.next ?? 0) - (b.next ?? 0));
+          if (due.length) {
+            const [mint, view] = due[0];
+            nextWatch = Date.now() + 8000;
+            const result = await sync(mint);
+            view.events = result?.events ?? 0;
+            view.next = Date.now() + (!result ? 40_000 : !result.caughtUp ? 5000 : result.events ? 20_000 : 38_000);
           }
         }
         if (now >= nextDiscovery) {
-          nextDiscovery = now + 60_000;
-          await source.discover();
+          nextDiscovery = Date.now() + 60_000;
+          const result = await source.discover();
+          if (!result.caughtUp) nextDiscovery = Date.now() + 5000;
         }
-        if (now >= nextHistory) {
-          nextHistory = now + 90_000;
-          await source.backfill(TROLL);
+        if (now >= nextHistory && governor.status().open) {
+          nextHistory = Date.now() + 45_000;
+          const candidates = [TROLL, ...watched.keys(), "catalog"];
+          for (const candidate of historyRuns.keys()) if (!candidates.includes(candidate)) historyRuns.delete(candidate);
+          const due = candidates.filter(mint => {
+            if (mint === "catalog") return true;
+            const coverage = store.get(`coverage:${mint}`);
+            return coverage?.since && !coverage.gap && coverage.through - coverage.since < 86460 &&
+              !store.get(`backfill:${mint}`)?.done;
+          }).sort((a, b) => (historyRuns.get(a) ?? 0) - (historyRuns.get(b) ?? 0));
+          if (due.length) {
+            const mint = due[0];
+            historyRuns.set(mint, Date.now());
+            if (mint === "catalog") await source.discover({ historical: true });
+            else await source.backfill(mint);
+          }
         }
       } catch (error) {
         note(error);
@@ -180,6 +222,8 @@ async function main() {
     streamStop?.();
     server.server.closeAllConnections();
     server.server.close();
+    store.close();
+    governor?.close();
   }
 }
 

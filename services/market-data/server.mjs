@@ -8,13 +8,20 @@ export function marketServer(store, { source, status = () => ({ open: false }), 
   const groups = new Map();
   const snapshots = new Map();
   const negatives = new Map();
+  const lookups = new Map();
   let viewers = 0;
   const read = (mint, timeframe, force = false) => {
     const id = groupKey(mint, timeframe);
     const cached = snapshots.get(id);
     if (!force && cached && Date.now() - cached.at <= 1200) return cached.data;
     const data = store.snapshot(mint, timeframe);
-    if (data && !source?.healthy()) data.state = "stale";
+    if (data && !source?.healthy()) {
+      data.state = "stale";
+      if (data.readiness) {
+        data.readiness.dataAvailable = false;
+        data.readiness.complete24h = false;
+      }
+    }
     if (snapshots.size >= 96 && !snapshots.has(id)) snapshots.delete(snapshots.keys().next().value);
     snapshots.set(id, { at: Date.now(), data });
     return data;
@@ -68,18 +75,36 @@ export function marketServer(store, { source, status = () => ({ open: false }), 
       if (url.pathname === "/catalog") {
         const q = url.searchParams.get("q") ?? "";
         if (q.length > 44) return json(res, 400, { error: "invalid_query" });
+        const offset = Number(url.searchParams.get("offset") ?? 0);
+        if (!Number.isSafeInteger(offset) || offset < 0) return json(res, 400, { error: "invalid_query" });
         if (url.searchParams.get("resolve") === "1" && asAddress(q) && source && !store.market(q)) {
-          if ((negatives.get(q) ?? 0) <= Date.now()) {
-            if (negatives.size >= 128) negatives.delete(negatives.keys().next().value);
-            negatives.set(q, Date.now() + 45_000);
-            await source.resolve(q);
+          let pending = lookups.get(q);
+          if (!pending && (negatives.get(q) ?? 0) <= Date.now()) {
+            pending = source.resolve(q).then(market => {
+              if (market) return;
+              if (negatives.size >= 128) negatives.delete(negatives.keys().next().value);
+              negatives.set(q, Date.now() + 45_000);
+            }).finally(() => lookups.delete(q));
+            lookups.set(q, pending);
           }
+          await pending;
         }
-        return json(res, 200, { markets: store.search(q), state: source?.healthy() ? "live" : "stale" });
+        const markets = store.search(q, offset);
+        const proof = asAddress(q) && store.proof?.(q);
+        return json(res, 200, { markets, nextOffset: markets.length === 128 ? offset + 128 : null,
+          ...(proof && { discovery: { ...proof, dataVerified: Boolean(store.market(q)) } }),
+          state: source?.healthy() ? "live" : "stale" });
       }
       const mint = asAddress(url.searchParams.get("mint")) ?? (url.searchParams.has("mint") ? null : TROLL);
       const timeframe = url.searchParams.get("interval") ?? "5m";
       if (!mint || !Object.hasOwn(INTERVALS, timeframe)) return json(res, 400, { error: "invalid_query" });
+      if (url.pathname === "/trades") {
+        const through = Number(url.searchParams.get("through") ?? Number.MAX_SAFE_INTEGER);
+        if (!Number.isSafeInteger(through) || through < 0) return json(res, 400, { error: "invalid_query" });
+        if (!store.market(mint)) return json(res, 404, { error: "unknown_market" });
+        watch(mint);
+        return json(res, 200, { mint, coverage: read(mint, timeframe)?.coverage, trades: store.trades(mint, through) });
+      }
       if (url.pathname !== "/snapshot" && url.pathname !== "/stream") return json(res, 404, { error: "unknown_route" });
       const data = read(mint, timeframe);
       if (!data) return json(res, 404, { error: "unknown_market" });

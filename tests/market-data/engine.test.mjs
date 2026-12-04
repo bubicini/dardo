@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PublicKey } from "@solana/web3.js";
 import { utils } from "@coral-xyz/anchor";
-import { AMM, PUMP, TOKEN, WSOL, canonicalPool } from "../../services/live/pumpswap.mjs";
+import { AMM, PUMP, TOKEN, TOKEN_2022, WSOL, associatedToken, canonicalPool } from "../../services/live/pumpswap.mjs";
 import { decodeSwaps, IDL_REVISION, INTERVALS, migrationProof, TROLL, TROLL_MIGRATION } from "../../services/market-data/wire.mjs";
 import { storeAt } from "../../services/market-data/store.mjs";
 import { governorAt } from "../../services/market-data/governor.mjs";
@@ -23,9 +23,17 @@ const second = utils.bytes.bs58.encode(Buffer.alloc(64, 2));
 const third = utils.bytes.bs58.encode(Buffer.alloc(64, 3));
 const observedAmm = { program: String(AMM), idl: IDL_REVISION, slot: 471854493,
   payloadSha: "c75b6c042e6111965915ebafaba02fd4b241ff508326f6d7c83873910bba1722" };
-const userBase = key(64), userQuote = key(65), feeVault = key(66);
+const userBase = key(64), userQuote = key(65), feeWallet = key(66), buybackWallet = key(67), creator = key(68);
+const feeVault = associatedToken(feeWallet, WSOL), buybackVault = associatedToken(buybackWallet, WSOL);
+const creatorAuthority = PublicKey.findProgramAddressSync([Buffer.from("creator_vault"), creator.toBuffer()], AMM)[0];
+const creatorVault = associatedToken(creatorAuthority, WSOL);
+const exactEvidence = { base: 24386686712n, gross: 7699619037n, lp: 15399239n,
+  protocol: 3849810n, creator: 3849810n };
+const retainedEvidence = { base: 3270700000n, gross: 1033626064n, lp: 2067253n,
+  protocol: 516814n, creator: 516814n, buyback: 258407n };
 
-function receipt({ swaps = ["buy", "sell"], nested = false, multi = false, mutate, extra = 0, variant = "buy" } = {}) {
+function receipt({ swaps = ["buy", "sell"], nested = false, multi = false, mutate, extra = 0,
+  variant = "buy", sellVariant = "sell", canonical = expected, amounts } = {}) {
   const accountKeys = [];
   const index = address => {
     const name = String(address);
@@ -34,45 +42,82 @@ function receipt({ swaps = ["buy", "sell"], nested = false, multi = false, mutat
   };
   const ix = (program, addresses, bytes, stackHeight) => ({ programIdIndex: index(program), accounts: addresses.map(index),
     data: utils.bytes.bs58.encode(bytes), stackHeight });
+  function values(side) {
+    const name = side === "buy" ? variant : sellVariant;
+    const retained = name.endsWith("_v2"), exact = name.includes("exact");
+    const { base, gross, lp, protocol, creator: creatorFee, buyback = 0n } = amounts ??
+      (side === "buy" ? { base: 2_000_000n, gross: 2000n, lp: 4n, protocol: 1n, creator: 1n } :
+        { base: 2_000_000n, gross: 1800n, lp: 4n, protocol: 1n, creator: 1n });
+    const vault = side === "buy" ? gross + lp : gross - lp;
+    const user = side === "buy" ? vault + protocol + creatorFee : vault - protocol - creatorFee;
+    return { name, retained, exact, base, gross, lp, protocol, creatorFee, buyback, vault, user };
+  }
   const swap = (side, depth) => {
-    const accounts = Array(15).fill(signer);
-    Object.assign(accounts, { 0: expected.pool, 3: expected.base, 4: WSOL, 5: userBase, 6: userQuote,
-      7: expected.baseVault, 8: expected.quoteVault, 11: TOKEN, 12: TOKEN });
-    return ix(AMM, accounts, tag(`global:${side === "buy" ? variant : side}`), depth);
+    const { name, retained, exact, base, user } = values(side);
+    const accounts = Array(retained ? 17 : side === "buy" ? 23 : 21).fill(signer);
+    Object.assign(accounts, { 0: canonical.pool, 3: canonical.base, 4: WSOL, 5: userBase, 6: userQuote,
+      7: canonical.baseVault, 8: canonical.quoteVault });
+    if (retained) Object.assign(accounts, { 9: canonical.baseProgram, 10: TOKEN, 14: buybackVault });
+    else {
+      Object.assign(accounts, { 9: feeWallet, 10: feeVault, 11: canonical.baseProgram, 12: TOKEN, 17: creatorVault, 18: creatorAuthority });
+      accounts.push(buybackWallet, buybackVault);
+    }
+    const data = Buffer.alloc(side === "buy" && !retained ? 25 : 24);
+    data.set(tag(`global:${name}`));
+    data.writeBigUInt64LE(exact ? user : base, 8);
+    data.writeBigUInt64LE(exact ? 1n : user, 16);
+    return ix(AMM, accounts, data, depth);
   };
   const event = (side, depth) => {
-    const instruction = Buffer.from(multi ? "multi_hop_swap" : side === "buy" ? variant : side);
-    const data = Buffer.alloc(side === "buy" ? 397 + instruction.length : 352);
-    data.writeBigUInt64LE(2_000_000n, 8);
-    data.writeBigUInt64LE(side === "buy" ? (mutate === "gross" ? 2001n : 2000n) : 1800n, 56);
-    data.writeBigUInt64LE(mutate === "fee-bps" ? 1n : 20n, 64);
-    data.writeBigUInt64LE(4n, 72);
-    data.writeBigUInt64LE(side === "buy" ? 2004n : 1796n, 96);
-    data.writeBigUInt64LE(side === "buy" ? 2011n : 1789n, 104);
-    data.set(expected.pool.toBuffer(), 112);
+    const { name, exact, retained, base, gross, lp, protocol, creatorFee, buyback, vault, user } = values(side);
+    const instruction = Buffer.from(multi ? "multi_hop_swap" : name);
+    const tail = side === "buy" ? 397 + instruction.length : 352;
+    const data = Buffer.alloc(tail + (mutate === "layout" ? 1 : extra));
+    data.writeBigUInt64LE(base, 8);
+    data.writeBigUInt64LE((exact ? user : gross) + BigInt(mutate === "gross"), 56);
+    data.writeBigUInt64LE(mutate === "fee-bps" ? 1n : exact && !amounts ? 19n : 20n, 64);
+    data.writeBigUInt64LE(lp, 72);
+    const feeRate = amounts ? 5n : 1n;
+    data.writeBigUInt64LE(feeRate, 80);
+    data.writeBigUInt64LE(protocol, 88);
+    data.writeBigUInt64LE(vault, 96);
+    data.writeBigUInt64LE(exact ? gross : user, 104);
+    data.set(canonical.pool.toBuffer(), 112);
     data.set(signer.toBuffer(), 144);
     data.set(userBase.toBuffer(), 176);
     data.set(userQuote.toBuffer(), 208);
+    if (!retained) { data.set(feeWallet.toBuffer(), 240); data.set(feeVault.toBuffer(), 272); }
+    data.set(creator.toBuffer(), 304);
+    data.writeBigUInt64LE(feeRate, 336);
+    data.writeBigUInt64LE(creatorFee, 344);
     if (side === "buy") { data.writeUInt32LE(instruction.length, 393); data.set(instruction, 397); }
+    if (data.length >= tail + 32) data.writeBigUInt64LE(buyback, tail + 24);
     return ix(AMM, [mutate === "authority" ? signer : authority], Buffer.concat([Buffer.from("e445a52e51cb9a1d", "hex"),
-      tag(side === "buy" ? "event:BuyEvent" : "event:SellEvent"), data, Buffer.alloc(mutate === "layout" ? 1 : extra, 0x5a)]), depth);
+      tag(side === "buy" ? "event:BuyEvent" : "event:SellEvent"), data]), depth);
   };
   const calls = (side, depth) => {
     if (!extra || mutate === "missing-cpi") return [];
+    const { retained, base, gross, lp, protocol, creatorFee, buyback, user } = values(side);
     const move = (from, to, signer, mint, amount) => {
-      const checked = mint.equals(expected.base);
+      const checked = mint.equals(canonical.base);
       const bytes = Buffer.alloc(checked ? 10 : 9);
       bytes[0] = checked ? 12 : 3;
       bytes.writeBigUInt64LE(amount, 1);
       if (checked) bytes[9] = mutate === "decimals" ? 7 : 6;
-      return ix(TOKEN, checked ? [from, mint, to, signer] : [from, to, signer], bytes, mutate === "ambiguous" ? null : depth);
+      return ix(checked ? canonical.baseProgram : TOKEN, checked ? [from, mint, to, signer] : [from, to, signer], bytes,
+        mutate === "ambiguous" ? null : depth);
     };
-    const transfers = side === "buy" ? [move(expected.baseVault, userBase, expected.pool, expected.base, 2_000_000n),
-      move(userQuote, expected.quoteVault, signer, WSOL, mutate === "quote-cpi" ? 2003n : 2004n), move(userQuote, feeVault, signer, WSOL, 7n)] :
-      [move(userBase, expected.baseVault, signer, expected.base, 2_000_000n),
-        move(expected.quoteVault, userQuote, expected.pool, WSOL, 1789n), move(expected.quoteVault, feeVault, expected.pool, WSOL, 7n)];
+    const fee = (to, amount) => side === "buy" ? move(userQuote, to, signer, WSOL, amount) :
+      move(canonical.quoteVault, to, canonical.pool, WSOL, amount);
+    const transfers = side === "buy" ? [move(canonical.baseVault, userBase, canonical.pool, canonical.base, base),
+      move(userQuote, canonical.quoteVault, signer, WSOL, gross + lp + (retained ? protocol + creatorFee - buyback : 0n) -
+        BigInt(mutate === "quote-cpi"))] :
+      [move(userBase, canonical.baseVault, signer, canonical.base, base),
+        move(canonical.quoteVault, userQuote, canonical.pool, WSOL, user)];
+    if (!retained) transfers.push(fee(feeVault, protocol - buyback), fee(creatorVault, creatorFee));
+    if (buyback) transfers.push(fee(mutate === "buyback-destination" ? feeVault : buybackVault, buyback));
     if (mutate === "nested-cpi") transfers.push(ix(key(91), [], Buffer.of(0), depth),
-      { ...move(expected.quoteVault, feeVault, expected.pool, WSOL, 6n), stackHeight: depth + 1 });
+      { ...move(canonical.quoteVault, feeVault, canonical.pool, WSOL, 6n), stackHeight: depth + 1 });
     return transfers;
   };
   const instructions = [], innerInstructions = [];
@@ -157,6 +202,27 @@ test("89-byte PumpSwap events require matching per-invocation SPL transfers on t
   }
 });
 
+test("receipt amounts from the handoff, each direct discriminator and Token-2022 CPI", () => {
+  const canonical = canonicalPool(key(81), TOKEN_2022);
+  const independent = { ...market, mint: String(canonical.base), pool: String(canonical.pool), tokenProgram: String(TOKEN_2022) };
+  for (const name of ["buy_exact_quote_in", "buy_exact_quote_in_v2"]) {
+    const tx = receipt({ swaps: ["buy"], variant: name, extra: 89, amounts: exactEvidence, canonical, nested: true });
+    const [event] = decodeSwaps(tx, second, independent, 0, observedAmm);
+    assert.deepEqual([event.instruction, event.base, event.quote, event.userQuote],
+      [name, "24386686712", "7699619037", "7722717896"]);
+  }
+  const tx = receipt({ swaps: ["sell"], sellVariant: "sell_v2", extra: 89, amounts: retainedEvidence, canonical });
+  const [event] = decodeSwaps(tx, second, independent, 0, observedAmm);
+  assert.deepEqual([event.instruction, event.base, event.quote, event.userQuote, event.buyback],
+    ["sell_v2", "3270700000", "1033626064", "1030525183", "258407"]);
+  const bad = receipt({ swaps: ["sell"], sellVariant: "sell_v2", extra: 89, amounts: retainedEvidence, canonical, mutate: "buyback-destination" });
+  assert.throws(() => decodeSwaps(bad, second, independent, 0, observedAmm), /swap-cpi-amount-mismatch/);
+  for (const variant of ["buy", "buy_v2"]) {
+    const [event] = decodeSwaps(receipt({ swaps: ["buy"], variant, extra: 89 }), second, market, 0, observedAmm);
+    assert.equal(event.instruction, variant);
+  }
+});
+
 test("canonical native migration proof rejects non-SOL and pre-existing pools", () => {
   const good = migration();
   assert.equal(migrationProof(good, TROLL_MIGRATION)[0].pool, market.pool);
@@ -197,7 +263,7 @@ test("SQLite persists duplicate and out-of-order events, all intervals, cursor a
   assert.equal(store.snapshot(TROLL, "1m", now * 1000).metrics, null);
 });
 
-function fixtureAccounts(expectedPool = expected) {
+function fixtureAccounts(expectedPool = expected, extension = 18) {
   const pool = Buffer.alloc(243);
   pool.set(Buffer.from([241,154,109,4,17,177,109,188])); pool[8] = expectedPool.bump;
   for (const [offset, address] of [[11, expectedPool.creator], [43, expectedPool.base], [75, WSOL], [139, expectedPool.baseVault], [171, expectedPool.quoteVault]])
@@ -211,8 +277,18 @@ function fixtureAccounts(expectedPool = expected) {
   };
   const config = Buffer.alloc(57); config.set(Buffer.from([149,8,156,202,160,252,176,217]));
   const raw = (owner, data, lamports = 1) => ({ owner: String(owner), data: [data.toString("base64"), "base64"], lamports, executable: false });
-  return [raw(AMM, pool), raw(TOKEN, mint(6)), raw(TOKEN, mint(9)), raw(TOKEN, vault(expectedPool.base, 900_000_000n, false)),
-    raw(TOKEN, vault(WSOL, 9_000_000_000n, true), 9_001_000_000), raw(AMM, config), null];
+  const base = mint(6), baseVault = vault(expectedPool.base, 900_000_000n, false);
+  const values = [raw(AMM, pool), raw(TOKEN, base), raw(TOKEN, mint(9)), raw(TOKEN, baseVault),
+    raw(TOKEN, vault(WSOL, 9_000_000_000n, true), 9_001_000_000), raw(AMM, config), null, null];
+  if (expectedPool.baseProgram.equals(TOKEN_2022)) {
+    const extended = Buffer.alloc(166 + 4 + 64);
+    extended.set(base); extended[165] = 1; extended.writeUInt16LE(extension, 166); extended.writeUInt16LE(64, 168);
+    extended.set(expectedPool.base.toBuffer(), 202);
+    values[1] = raw(TOKEN_2022, extended);
+    values[7] = raw(TOKEN_2022, Buffer.concat([baseVault, Buffer.of(2, 7, 0, 0, 0)]));
+    values[3] = null;
+  }
+  return values;
 }
 
 test("bounded discovery, finalized cursor recovery and source outages preserve last verified rows", async t => {
@@ -415,27 +491,75 @@ test("discovery quarantines a verified incompatible mint and preserves the curso
     }
     assert.equal(method, "getMultipleAccounts");
     const mint = address[1];
-    const values = fixtureAccounts(canonicalPool(new PublicKey(mint)));
-    if (mint === incompatible) {
-      values[1].owner = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
-      values[3] = null;
-    }
+    const values = fixtureAccounts(canonicalPool(new PublicKey(mint), mint === TROLL ? TOKEN : TOKEN_2022),
+      mint === incompatible ? 14 : 18);
     if (mint === nextMint && missing) values[1] = null;
     return { context: { slot: 100 }, value: values };
   };
   const guard = { check: async () => ({ checkedAt: Date.now(), context: 95, revisions: [{ slot: 1 }, { slot: 80 }] }) };
   const source = sourceEngine(rpc, store, guard);
   const keyForCursor = `migrations:${signer}`;
-  assert.deepEqual(await source.discover(), { caughtUp: true, cursor: second,
-    quarantined: [{ mint: incompatible, reason: "unsupported-token-2022-mint" }] });
+  const first = await source.discover();
+  assert.equal(first.cursor, second);
+  assert.deepEqual(first.quarantined, [{ mint: incompatible, reason: "unsupported-token-2022-mint-extension-14" }]);
   assert.ok(store.market(TROLL));
   assert.equal(store.market(incompatible), null);
-  assert.equal(store.quarantineReason(incompatible, "1:80"), "unsupported-token-2022-mint");
+  assert.equal(store.quarantineReason(incompatible, "1:80"), "unsupported-token-2022-mint-extension-14");
   wave++;
   await assert.rejects(source.discover(), /wrong-account/);
   assert.equal(store.get(keyForCursor).head, second);
   assert.equal(store.quarantineReason(nextMint, "1:80"), null);
   missing = false;
   assert.equal((await source.discover()).cursor, third);
-  assert.ok(store.market(nextMint));
+  assert.equal(store.market(nextMint).tokenProgram, String(TOKEN_2022));
+});
+
+test("old-mint authority lookup and historical migration catalog survive a restart", async t => {
+  const path = join(directory(t), "catalog.sqlite");
+  let store = storeAt(path);
+  t.after(() => store.close());
+  const old = key(89).toBase58(), newMint = key(90).toBase58();
+  const oldMarket = canonicalPool(new PublicKey(old));
+  const authorityReads = [], calls = [];
+  const global = Buffer.alloc(145);
+  global.set(Buffer.from([167,232,232,177,200,108,114,127])); global.set(signer.toBuffer(), 113);
+  const oldRow = { signature: second, slot: 20, blockTime: now - 5000 };
+  const newRow = { ...oldRow, signature: third };
+  const read = async (method, [address, options]) => {
+    if (method === "getSlot") return 100;
+    if (method === "getBlockTime") return now;
+    if (method === "getAccountInfo") return { value: { owner: String(PUMP), executable: false, data: [global.toString("base64"), "base64"] } };
+    if (method === "getSignaturesForAddress") {
+      if (address === String(oldMarket.creator)) {
+        authorityReads.push(address);
+        return [oldRow];
+      }
+      // A trading-pool scan would have to walk its busy post-graduation history.
+      assert.notEqual(address, String(oldMarket.pool));
+      assert.equal(address, String(signer));
+      return options.before ? [oldRow] : [newRow];
+    }
+    if (method === "getTransaction") {
+      calls.push(address);
+      return address === second ? migration(second, old) : migration(third, newMint);
+    }
+    assert.equal(method, "getMultipleAccounts");
+    return { context: { slot: 100 }, value: fixtureAccounts(canonicalPool(new PublicKey(address[1]))) };
+  };
+  const guard = { check: async () => ({ checkedAt: Date.now(), context: 95, revisions: [{ slot: 1 }, { slot: 80 }] }) };
+  let source = sourceEngine(read, store, guard);
+  const resolved = await Promise.all([source.resolve(old), source.resolve(old)]);
+  assert.ok(resolved.every(row => row.pool === String(oldMarket.pool)));
+  assert.equal(authorityReads.length, 1);
+  assert.equal((await source.discover()).cursor, third);
+  store.close();
+  store = storeAt(path);
+  source = sourceEngine(read, store, guard);
+  const older = await source.discover({ historical: true });
+  assert.deepEqual([older.cursor, older.done, older.proofs[0].mint], [second, true, old]);
+  assert.equal((await source.resolve(old)).pool, String(oldMarket.pool));
+  assert.equal(store.proof(newMint).signature, third);
+  assert.ok(store.search(newMint).some(row => row.mint === newMint));
+  assert.equal(authorityReads.length, 1);
+  assert.equal(calls.filter(signature => signature === second).length, 2);
 });
