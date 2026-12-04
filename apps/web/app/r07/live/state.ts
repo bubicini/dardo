@@ -3,7 +3,7 @@ import {
   DARDO_PROGRAM_ID, dardoInstructions, lpAddress, marginAddress, marketAccounts, sessionAddress,
   traderAccounts, profitPolicyAddress, decodeProfitPolicy, type DardoAccounts,
 } from "@adaptive-perps/sdk/instructions";
-import type { Side, Terms } from "@adaptive-perps/sdk/quote";
+import { PRICE_MAX, type Side, type Terms } from "@adaptive-perps/sdk/quote";
 import { marketIdentity } from "@adaptive-perps/sdk/market";
 import { MINT, SOURCE_PROGRAM, verifyDevnet } from "./devnet.ts";
 import { assessOracle, integer } from "./oracle.ts";
@@ -109,7 +109,7 @@ export async function readTerminal(connection: Connection, owner: PublicKey | nu
     shares: integer(book.totalShares), longOi: integer(book.longOi), shortOi: integer(book.shortOi),
     active: book.active, cap: Math.min(config.maxLeverage, book.maxLeverage, sourceCap),
     pilot,
-    oracleMarks: oracleMarkSeries(feed,now),
+    oracleMarks: oracleMarkSeries(feed,now,PRICE_MAX),
     terms: terms(book.terms),
     ...(explicitProfit && {profitPolicy: decodeProfitPolicy(marketKey,value.at(-1))}),
   };
