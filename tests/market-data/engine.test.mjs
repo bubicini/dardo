@@ -232,6 +232,49 @@ test("ProgramData fingerprint is pinned once and changed deployment slots quaran
   assert.equal(downloads, 4);
 });
 
+test("large ProgramData fingerprints use bounded slices including padding and reject a mid-read upgrade", async () => {
+  const loader = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
+  const pd = [PUMP, AMM].map(id => PublicKey.findProgramAddressSync([id.toBuffer()], loader)[0]);
+  const payload = Buffer.alloc(7 * 1024 * 1024 + 19);
+  payload.set([0x7f, 69, 76, 70, 11]);
+  payload[payload.length - 2] = 13;
+  const expectedHash = createHash("sha256").update(payload).digest("hex");
+  let revision = 20, chunks = 0, changeDuringRead = false;
+  const header = () => {
+    const b = Buffer.alloc(45);
+    b.writeUInt32LE(3); b.writeBigUInt64LE(BigInt(revision), 4);
+    b[12] = 1; b.set(signer.toBuffer(), 13); return b;
+  };
+  const pack = (data, executable, space) => ({
+    owner: String(loader), data: [data.toString("base64"), "base64"], executable, space,
+  });
+  const rpc = async (method, [address, options]) => {
+    if (method === "getMultipleAccounts") return { context: { slot: 100 }, value: [
+      ...pd.map(id => pack(Buffer.concat([Buffer.of(2, 0, 0, 0), id.toBuffer()]), true, 36)),
+      ...pd.map(() => pack(header(), false, 45 + payload.length)),
+    ] };
+    assert.equal(method, "getAccountInfo");
+    assert.ok(pd.some(id => String(id) === address));
+    const { offset, length } = options.dataSlice;
+    assert.ok(length <= 2 * 1024 * 1024);
+    const bytes = Buffer.concat([header(), payload]).subarray(offset, offset + length);
+    chunks++;
+    if (changeDuringRead && offset > 0) { revision++; changeDuringRead = false; }
+    return { context: { slot: 100 }, value: pack(bytes, false, 45 + payload.length) };
+  };
+  const capture = await compatibility(rpc).fingerprint();
+  assert.equal(chunks, 8);
+  assert.ok(capture.revisions.every(row => row.payloadSha === expectedHash));
+  const pins = Object.fromEntries(capture.revisions.map(row => [row.program, row]));
+  const guard = compatibility(rpc, pins);
+  await guard.check();
+  assert.equal(chunks, 16);
+  await guard.check();
+  assert.equal(chunks, 16);
+  changeDuringRead = true;
+  await assert.rejects(compatibility(rpc).fingerprint(), /source-elf-changed/);
+});
+
 test("shared persisted budget reserves critical capacity and Mainnet retries are bounded", async t => {
   const folder = directory(t);
   let time = Date.now();
