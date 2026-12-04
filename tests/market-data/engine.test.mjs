@@ -95,6 +95,10 @@ test("official PumpSwap layout authenticates outer, inner and multihop events in
     assert.throws(() => decodeSwaps(receipt({ mutate }), second, market, 0), message);
   assert.throws(() => decodeSwaps(receipt(), third, market, 0), /invalid-swap-receipt/);
   assert.throws(() => decodeSwaps(receipt(), second, { ...market, pool: String(signer) }, 0), /noncanonical-market/);
+  const v1 = receipt({ nested: true });
+  v1.version = 1;
+  v1.transaction.message.transactionConfig = { computeUnitLimit: 200000, heapSize: null, loadedAccountsDataSizeLimit: null, priorityFee: null };
+  assert.deepEqual(decodeSwaps(v1, second, market, 5).map(event => event.side), ["buy", "sell"]);
   const failed = receipt(); failed.meta.err = { InstructionError: [0, 1] };
   assert.deepEqual(decodeSwaps(failed, second, market, 0), []);
 });
@@ -169,7 +173,10 @@ test("bounded discovery, finalized cursor recovery and source outages preserve l
   const rpc = async (method, [address, options]) => {
     if (method === "getSlot") return 100;
     if (method === "getBlockTime") return now;
-    if (method === "getBlock") return { signatures: [second, third] };
+    if (method === "getBlock") {
+      assert.equal(options.maxSupportedTransactionVersion, 1);
+      return { signatures: [second, third] };
+    }
     if (method === "getMultipleAccounts") return { context: { slot: 100 }, value: fixtureAccounts() };
     if (method === "getAccountInfo") return { value: { owner: String(PUMP), executable: false, data: [global.toString("base64"), "base64"] } };
     if (method === "getSignaturesForAddress") {
@@ -178,6 +185,7 @@ test("bounded discovery, finalized cursor recovery and source outages preserve l
       return address === String(signer) ? [{ signature: TROLL_MIGRATION, slot: 20, blockTime: now - 5000 }] : history;
     }
     if (method === "getTransaction") {
+      assert.equal(options.maxSupportedTransactionVersion, 1);
       if (address === TROLL_MIGRATION) return migration();
       if (address === second) return snapshot;
       return { ...snapshot, slot: 97, blockTime: now, transaction: { ...snapshot.transaction, signatures: [third] } };
