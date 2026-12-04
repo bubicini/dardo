@@ -58,7 +58,7 @@ export function PreviewDialog({
       >
         {content?.rows?.map(([label, value]) => (
           <div className="row between" key={label} data-total={label === "Maximum total debit" || undefined}>
-            <span>{label}</span>
+            <span>{direction && label === "Margin deposit from wallet" ? "Auto funding from wallet" : label}</span>
             <b>{value}</b>
           </div>
         ))}
