@@ -55,7 +55,7 @@ export function rememberActivity(owner: string, signature: string, action: unkno
 export function closedPositions(entries: Activity[]) {
   const opens = new Map<string, Activity & { trade: Extract<TradeFact, {kind: "open"}> }>();
   const closed = [];
-  const ordered = entries.filter(row => validFact(row.trade)).sort((a,b) => a.trade!.slot - b.trade!.slot);
+  const ordered = entries.filter(row => validFact(row.trade)).sort((a,b) => a.trade!.slot - b.trade!.slot || (a.trade!.kind === b.trade!.kind ? 0 : a.trade!.kind === "open" ? -1 : 1));
   for (const row of ordered) {
     const trade = row.trade!;
     if (trade.kind === "open") {
