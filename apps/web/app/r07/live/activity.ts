@@ -68,7 +68,7 @@ export function closedPositions(entries: Activity[]) {
       if (payout < BigInt(trade.minPayout) || payout < 0n) continue;
       const net = pnl - BigInt(open.trade.openFee) - BigInt(trade.closeFee);
       closed.push({ open, close: row, side: open.trade.side, leverage: open.trade.leverage, margin,
-        size: margin * BigInt(open.trade.leverage), pnl: net, roiBps: net * 10_000n / margin });
+        size: margin * BigInt(open.trade.leverage), pnl: net, roiUnits: net * 1_000_000n / margin });
       opens.delete(trade.nonce);
     }
   }
