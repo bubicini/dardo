@@ -8,7 +8,7 @@ const schema = `
   CREATE TABLE IF NOT EXISTS discovery_quarantine (mint TEXT PRIMARY KEY, revision TEXT NOT NULL, reason TEXT NOT NULL, checked INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS swaps (
     mint TEXT, signature TEXT, outer_ix INTEGER, inner_ix INTEGER, slot INTEGER, ordinal INTEGER, time INTEGER,
-    price TEXT, quote TEXT, base TEXT, side TEXT, PRIMARY KEY (mint, signature, outer_ix, inner_ix)
+    price TEXT, quote TEXT, base TEXT, side TEXT, kind TEXT NOT NULL DEFAULT 'swap', PRIMARY KEY (mint, signature, outer_ix, inner_ix)
   );
   CREATE INDEX IF NOT EXISTS swaps_time ON swaps(mint, time, slot, ordinal, outer_ix, inner_ix);
   CREATE INDEX IF NOT EXISTS swaps_order ON swaps(mint, slot DESC, ordinal DESC, outer_ix DESC, inner_ix DESC);
@@ -31,6 +31,8 @@ export function storeAt(path) {
   const db = new DatabaseSync(path);
   db.exec("PRAGMA busy_timeout = 250; PRAGMA journal_mode = WAL;");
   db.exec(schema);
+  if (!db.prepare("PRAGMA table_info(swaps)").all().some(row => row.name === "kind"))
+    db.exec("ALTER TABLE swaps ADD COLUMN kind TEXT NOT NULL DEFAULT 'swap'");
   const read = db.prepare("SELECT json FROM checkpoints WHERE key = ?");
   const write = db.prepare("INSERT OR REPLACE INTO checkpoints VALUES (?,?)");
   const get = key => JSON.parse(read.get(key)?.json ?? "null");
@@ -41,12 +43,12 @@ export function storeAt(path) {
   const saveMarket = db.prepare("INSERT OR REPLACE INTO markets VALUES(?,?,?,?,?)");
   const saveProof = db.prepare("INSERT OR IGNORE INTO migration_catalog VALUES(?,?,?)");
   const readProof = db.prepare("SELECT data FROM migration_catalog WHERE mint=?");
-  const receipts = db.prepare(`SELECT signature,outer_ix AS outer,inner_ix AS inner,slot,ordinal AS ordinal,time,price,quote,base,side
+  const receipts = db.prepare(`SELECT signature,outer_ix AS outer,inner_ix AS inner,slot,ordinal AS ordinal,time,price,quote,base,side,kind
     FROM swaps WHERE mint=? AND slot<=? ORDER BY slot DESC,ordinal DESC,outer_ix DESC,inner_ix DESC LIMIT 100`);
   const quarantined = db.prepare("SELECT reason FROM discovery_quarantine WHERE mint=? AND revision=? AND checked>=?");
   const quarantine = db.prepare("INSERT OR REPLACE INTO discovery_quarantine VALUES(?,?,?,?)");
   const trimQuarantine = db.prepare("DELETE FROM discovery_quarantine WHERE mint IN (SELECT mint FROM discovery_quarantine ORDER BY checked DESC, mint LIMIT -1 OFFSET 128)");
-  const insert = db.prepare("INSERT OR IGNORE INTO swaps VALUES(?,?,?,?,?,?,?,?,?,?,?)");
+  const insert = db.prepare("INSERT OR IGNORE INTO swaps(mint,signature,outer_ix,inner_ix,slot,ordinal,time,price,quote,base,side,kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)");
   const getBucket = db.prepare("SELECT * FROM candles WHERE mint=? AND interval=? AND time=?");
   const writeBucket = db.prepare("INSERT OR REPLACE INTO candles VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
   const readSeries = db.prepare("SELECT time,open,high,low,close,quote,trades FROM candles WHERE mint=? AND interval=? ORDER BY time DESC LIMIT 420");
@@ -89,7 +91,7 @@ export function storeAt(path) {
       try {
         for (const event of events) {
           const row = insert.run(mint, event.signature, event.outer, event.inner, event.slot, event.order,
-            event.time, event.price, event.quote, event.base, event.side);
+            event.time, event.price, event.quote, event.base, event.side, event.kind ?? "swap");
           if (row.changes) aggregate(mint, event);
         }
         set(`coverage:${mint}`, coverage);
