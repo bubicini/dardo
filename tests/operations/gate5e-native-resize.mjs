@@ -110,8 +110,20 @@ try {
     const simulation = await connection.simulateTransaction(wire, { sigVerify: true, commitment: "finalized" });
     assert.equal(simulation.value.err, null, JSON.stringify(simulation.value.logs));
     const signature = await connection.sendRawTransaction(wire.serialize(), { preflightCommitment: "finalized", maxRetries: 1 });
-    const confirmed = await connection.confirmTransaction({ ...block, signature }, "finalized");
-    assert.equal(confirmed.value.err, null);
+    // Poll over HTTP only. A short-lived local validator must not leave
+    // web3.js signature WebSocket reconnect timers alive after shutdown.
+    let finalized = false;
+    for (let attempt = 0; attempt < 120; attempt++) {
+      const { value: [status] } = await connection.getSignatureStatuses([signature], { searchTransactionHistory: true });
+      if (status) {
+        assert.equal(status.err, null);
+        if (status.confirmationStatus === "finalized") { finalized = true; break; }
+      } else if (await connection.getBlockHeight("finalized") > block.lastValidBlockHeight) {
+        throw Error("Local signature not found after blockhash expiry");
+      }
+      await sleep(500);
+    }
+    assert.ok(finalized, "Local finality not established within polling budget");
     const receipt = await connection.getTransaction(signature, { commitment: "finalized", maxSupportedTransactionVersion: 0 });
     assert.ok(receipt?.meta && receipt.meta.err === null);
     const after = await read(to);
