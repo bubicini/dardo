@@ -290,6 +290,7 @@ export function useTerminal() {
         const preSignSlot = BigInt(await rpc.getSlot({ commitment: "confirmed", minContextSlot: fresh.context }));
         trace("before-wallet", undefined, preSignSlot);
         assertReviewCurrent(plan.action, plan.slot, preSignSlot);
+        if (plan.trade) assertTradeConsent(performance.now() - review.reviewedAt);
         wallet.assertCurrent(session);
         stage = "wallet";
         const walletStarted = performance.now();
