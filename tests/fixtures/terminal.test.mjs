@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { amount, availableLeverage, marginRange, openQuote } from "../../apps/web/app/r07/live/admission.ts";
 import { statusOf } from "../../apps/web/app/r07/live/wallet.ts";
-import { assertReviewCurrent, reviewWindow } from "../../apps/web/app/r07/live/transaction.ts";
+import { assertReviewCurrent, assertTradeConsent, reviewWindow } from "../../apps/web/app/r07/live/transaction.ts";
 import { U64_MAX, quoteSequenceAllowed } from "../../packages/sdk/quote.ts";
 
 const sol = 1_000_000_000n;
@@ -23,7 +23,7 @@ test("custody, trade and revocation preserve their own inclusive review deadline
   for (const kind of ["initializeMargin", "depositMargin", "withdrawMargin", "depositLp", "withdrawLp", "open", "close", "revoke"]) {
     const action = { kind };
     const window = reviewWindow(action);
-    assert.equal(window, ["open", "close", "revoke"].includes(kind) ? 32n : 300n);
+    assert.equal(window, ["open", "close"].includes(kind) ? 128n : kind === "revoke" ? 32n : 300n);
     assert.doesNotThrow(() => assertReviewCurrent(action, window, window));
     assert.throws(() => assertReviewCurrent(action, window, window + 1n), /expired/);
   }
@@ -95,4 +95,10 @@ test("Wallet Standard account selection validates the public key, signing featur
   assert.equal(selectedAccount(wallet, "solana:devnet", [{ ...account, address: Keypair.generate().publicKey.toBase58() }]), null);
   assert.equal(selectedAccount(wallet, "solana:devnet", [{ ...account, chains: ["solana:mainnet"] }]), null);
   assert.equal(selectedAccount(wallet, "solana:devnet", [{ ...account, features: ["solana:signAndSendTransaction"] }]), null);
+});
+
+
+test("economic review has a separate bounded consent window", () => {
+  for (const ms of [0, 20_000, 60_000]) assert.doesNotThrow(() => assertTradeConsent(ms));
+  for (const ms of [-1, 60_001, Infinity, NaN]) assert.throws(() => assertTradeConsent(ms), /review expired/);
 });
