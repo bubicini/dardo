@@ -100,11 +100,15 @@ export function decodeSnapshot(expected, values) {
 
 // Observation only: sourceEngine must verify the exact reviewed AMM revision.
 // Never use this entry point for the signed price relay or risk admission.
+export function decodeExecutionSnapshot(expected, values) {
+  return decodePoolSnapshot(expected, values, false, true);
+}
+
 export function decodeObservationSnapshot(expected, values) {
   return decodePoolSnapshot(expected, values, true);
 }
 
-function decodePoolSnapshot(expected, [poolInfo, baseInfo, quoteInfo, baseVault, quoteVault, configInfo], observationOnly) {
+function decodePoolSnapshot(expected, [poolInfo, baseInfo, quoteInfo, baseVault, quoteVault, configInfo], observationOnly, standardOnly = false) {
   const data = account(poolInfo, AMM, 243);
   const config = account(configInfo, AMM, 57);
   const baseProgram = expected.baseProgram ?? TOKEN;
@@ -124,6 +128,7 @@ function decodePoolSnapshot(expected, [poolInfo, baseInfo, quoteInfo, baseVault,
   const virtual = (extended.readBigInt64LE(253) << 64n) | extended.readBigUInt64LE(245);
   const accrued = extended.readBigUInt64LE(271) + extended.readBigUInt64LE(279);
   const boosted = virtual + accrued > 0n;
+  check(!standardOnly || !boosted, "unsupported-pool-mode");
   check((virtual <= 0n || (observationOnly && boosted && data.length >= 287))
     && extended.subarray(243, 245).every(byte => byte === 0)
     && extended.subarray(261, 271).every(byte => byte === 0), "unsupported-pool-mode");
@@ -166,10 +171,10 @@ export function migrationTime(tx, expected) {
   return BigInt(tx.blockTime);
 }
 
-export async function observe(source, expected, minContextSlot) {
+export async function observe(source, expected, minContextSlot, { standardOnly = false } = {}) {
   const keys = [expected.pool, expected.base, WSOL, expected.baseVault, expected.quoteVault, expected.global];
   const { context, value } = await source.snapshot(keys, minContextSlot);
   const timestamp = await source.blockTime(context.slot);
   check(Number.isSafeInteger(timestamp) && timestamp > 0, "missing-source-time");
-  return { ...decodeSnapshot(expected, value), sourceSlot: BigInt(context.slot), timestamp: BigInt(timestamp) };
+  return { ...(standardOnly ? decodeExecutionSnapshot : decodeSnapshot)(expected, value), sourceSlot: BigInt(context.slot), timestamp: BigInt(timestamp) };
 }

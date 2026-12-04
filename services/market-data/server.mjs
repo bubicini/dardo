@@ -81,7 +81,10 @@ export function marketServer(store, { source, status = () => ({ open: false }), 
       if (req.method !== "GET" || !["127.0.0.1", "::1"].includes(req.socket.remoteAddress)) return json(res, 403, { error: "denied" });
       if (!req.url || req.url.length > 256) return json(res, 400, { error: "invalid_query" });
       const url = new URL(req.url, "http://127.0.0.1");
-      if (url.pathname === "/status") return json(res, 200, status());
+      if (url.pathname === "/status") {
+        const mint = asAddress(url.searchParams.get("mint")) ?? (url.searchParams.has("mint") ? null : TROLL);
+        return mint ? json(res, 200, status(mint)) : json(res, 400, { error: "invalid_mint" });
+      }
       if (url.pathname === "/catalog") {
         const q = url.searchParams.get("q") ?? "";
         if (q.length > 44) return json(res, 400, { error: "invalid_query" });

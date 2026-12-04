@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { DEFAULT_MINT } from "./devnet";
 
 export type Interval = "1m" | "5m" | "15m" | "1h" | "4h" | "1D";
 export type Token = {
@@ -17,25 +18,29 @@ type Snapshot = {
 export const intervals: Interval[] = ["1m", "5m", "15m", "1h", "4h", "1D"];
 export const mintPattern = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
-export function useCatalog() {
+export function useCatalog(mint: string) {
   const [markets, setMarkets] = useState<Token[]>([]);
   const [lookup, setLookup] = useState("");
-  const [openingAllowed, setOpeningAllowed] = useState<boolean | null>(null);
+  const [readiness, setReadiness] = useState<{ mint: string; open: boolean } | null>(null);
+  const [configured, setConfigured] = useState<string[]>([DEFAULT_MINT]);
   useEffect(() => {
     const controller = new AbortController();
     async function read() {
-      const responses = await Promise.allSettled(["?q=", "?status=1"].map(query => fetch("/api/market-data" + query,
+      const statusQuery = mint === DEFAULT_MINT ? "?status=1" : `?status=1&mint=${encodeURIComponent(mint)}`;
+      const responses = await Promise.allSettled(["/api/market-data?q=", "/api/market-data" + statusQuery, "/api/terminal?markets=1"].map(path => fetch(path,
         { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]) }).then(r => r.ok ? r.json() : null)));
       if (controller.signal.aborted) return;
-      const [catalog, status] = responses;
+      const [catalog, status, execution] = responses;
       if (catalog.status === "fulfilled" && Array.isArray(catalog.value?.markets)) setMarkets(catalog.value.markets);
-      if (status.status === "fulfilled" && typeof status.value?.open === "boolean") setOpeningAllowed(status.value.open);
-      else setOpeningAllowed(false);
+      setReadiness({ mint, open: status.status === "fulfilled" && status.value?.open === true });
+      if (execution.status === "fulfilled" && Array.isArray(execution.value?.mints)) {
+        setConfigured(execution.value.mints.filter((item: string) => typeof item === "string" && mintPattern.test(item)));
+      }
     }
     void read();
     const interval = setInterval(() => { if (!document.hidden) void read(); }, 12_000);
     return () => { controller.abort(); clearInterval(interval); };
-  }, []);
+  }, [mint]);
   async function resolve(mint: string) {
     if (!mintPattern.test(mint)) return;
     setLookup("Verifying on-chain pool…");
@@ -50,7 +55,7 @@ export function useCatalog() {
       setLookup("");
     } catch { setLookup("On-chain lookup unavailable."); }
   }
-  return { markets, resolve, lookup, openingAllowed };
+  return { markets, resolve, lookup, configured, openingAllowed: readiness?.mint === mint ? readiness.open : null };
 }
 
 export function useNativeSeries(mint: string, timeframe: Interval, active: boolean) {

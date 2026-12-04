@@ -1,3 +1,5 @@
+import { MINT } from "../../r07/live/devnet.ts";
+import { readTerminal } from "../../r07/live/state.ts";
 import { encodeSignature } from "@adaptive-perps/sdk/instructions";
 import { lighthouseAccounts, verifyLighthouseDeployment } from "../../r07/live/lighthouse.ts";
 import { verifiedDevnetFee } from "../../r07/live/reviewed-wire.ts";
@@ -23,16 +25,22 @@ function atSlot(value: unknown) {
   requireRpc(value === undefined || validSlot(value));
 }
 
-export function createGateway(upstream: ReturnType<typeof heliusTransport>, allowOpen?: () => Promise<boolean>) {
+export function createGateway(upstream: ReturnType<typeof heliusTransport>, allowOpen?: (mint: string) => Promise<boolean>) {
   // Keep the same wire from being submitted twice by this process, including after an ambiguous result.
-  const submitted = new Map<string, number>();
-  return async (raw: unknown, signal?: AbortSignal) => {
+  const submitted = new Map<string, { mint: string; expires: number }>();
+  return async (raw: unknown, signal?: AbortSignal, mint = MINT) => {
     const body = object(raw, ["jsonrpc", "id", "method", "params"]);
     requireRpc(body.jsonrpc === "2.0" && (typeof body.id === "string" && /^[\w-]{1,64}$/.test(body.id) || validSlot(body.id)) &&
       typeof body.method === "string" && (body.params === undefined || Array.isArray(body.params)));
     const params = body.params ?? [];
     const [value, options] = params;
     const connection = upstream.connection(signal);
+
+    const scope = mint.toBase58();
+    const exposure = allowOpen && (() => allowOpen(scope));
+    async function verifyRegistration() {
+      if (!mint.equals(MINT)) await readTerminal(connection, null, undefined, mint);
+    }
 
     switch (body.method) {
       case "getGenesisHash": requireRpc(params.length === 0); break;
@@ -65,19 +73,22 @@ export function createGateway(upstream: ReturnType<typeof heliusTransport>, allo
       case "getTransaction": {
         requireRpc(params.length === 2 && signature(value));
         requireRpc(confirmed(options, "maxSupportedTransactionVersion").maxSupportedTransactionVersion === 0);
-        if ((submitted.get(value) ?? 0) <= Date.now()) return { id: body.id, result: null };
+        const entry = submitted.get(value);
+        if (!entry || entry.mint !== scope || entry.expires <= Date.now()) return { id: body.id, result: null };
         break;
       }
       case "getFeeForMessage":
         requireRpc(params.length === 2);
         confirmed(options);
-        await validateFeeMessage(connection, value);
+        await validateFeeMessage(connection, value, mint);
+        await verifyRegistration();
         break;
       case "simulateTransaction": {
         requireRpc(params.length === 2);
         const config = confirmed(options, "encoding", "sigVerify", "replaceRecentBlockhash");
         requireRpc(config.encoding === "base64" && typeof config.sigVerify === "boolean" && config.replaceRecentBlockhash === false);
-        await validatePacket(connection, value, config.sigVerify, allowOpen);
+        await validatePacket(connection, value, config.sigVerify, exposure, mint);
+        await verifyRegistration();
         break;
       }
       case "sendTransaction": {
@@ -85,10 +96,11 @@ export function createGateway(upstream: ReturnType<typeof heliusTransport>, allo
         const config = object(options, ["encoding", "maxRetries", "preflightCommitment", "minContextSlot"]);
         requireRpc(config.encoding === "base64" && config.maxRetries === 2 && config.preflightCommitment === "confirmed" &&
           validSlot(config.minContextSlot));
-        const packet = await validatePacket(connection, value, true, allowOpen);
+        const packet = await validatePacket(connection, value, true, exposure, mint);
+        await verifyRegistration();
         requireRpc(packet);
         const id = encodeSignature(packet.signature);
-        for (const [key, expires] of submitted) if (expires <= Date.now()) submitted.delete(key);
+        for (const [key, entry] of submitted) if (entry.expires <= Date.now()) submitted.delete(key);
         if (submitted.has(id)) throw new RpcFailure(-32000, "submission_already_attempted");
         if (submitted.size >= 128) throw new RpcFailure(429, "submission_budget");
 
@@ -98,11 +110,11 @@ export function createGateway(upstream: ReturnType<typeof heliusTransport>, allo
           packet.firstGuard === undefined ? config.minContextSlot : verifyLighthouseDeployment(connection, config.minContextSlot),
         ]);
         if (guardSlot === null) throw new RpcFailure(-32000, "lighthouse_identity");
-        if (packet.opens && allowOpen && !await allowOpen()) throw new RpcFailure(503, "opening_suspended");
+        if (packet.opens && exposure && !await exposure()) throw new RpcFailure(503, "opening_suspended");
         if (submitted.has(id)) throw new RpcFailure(-32000, "submission_already_attempted");
         if (submitted.size >= 128) throw new RpcFailure(429, "submission_budget");
         signal?.throwIfAborted();
-        submitted.set(id, Date.now() + 240_000);
+        submitted.set(id, { mint: scope, expires: Date.now() + 240_000 });
         const reply = await upstream.call({
           method: body.method, params: [value, { ...config, minContextSlot: guardSlot }],
         }, signal);

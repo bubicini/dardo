@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 
 export type DialogContent = {
   title: string;
+  market?: string;
   description: string;
   rows?: readonly (readonly [string, string])[];
   details?: readonly (readonly [string, string])[];
@@ -45,7 +46,7 @@ export function PreviewDialog({
       onClose={(event) => { if (!event.currentTarget.open) onClose(); }}
       onCancel={(event) => { if (content?.busy) event.preventDefault(); }}
     >
-      {direction && <div className="review-market"><span>TROLL / SOL</span><span>Devnet</span></div>}
+      {direction && <div className="review-market"><span>{content?.market ?? "TROLL / SOL"}</span><span>Devnet</span></div>}
       <h2 id="dialogTitle">{content?.title}</h2>
       <p className="muted" id="dialogText">
         {content?.description}

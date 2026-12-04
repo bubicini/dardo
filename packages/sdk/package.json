@@ -12,6 +12,7 @@
   "exports": {
     "./quote": "./quote.ts",
     "./local-balances": "./local-balances.ts",
+    "./market": "./market.ts",
     "./instructions": "./instructions.ts",
     "./replay": "./replay.ts",
     "./keeper": "./keeper.ts",

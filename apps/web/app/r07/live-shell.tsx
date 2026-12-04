@@ -16,22 +16,22 @@ import { LpControls, MarginControls } from "./live/controls";
 import { useTerminal } from "./live/use-terminal";
 import { closedPositions } from "./live/activity";
 import { walletPicker } from "./live/wallet-picker";
-import { MINT } from "./live/devnet";
+import { DEFAULT_MINT } from "./live/devnet";
 import { useCatalog } from "./live/market-data";
 import type { PreviewMarket } from "./preview/fixtures";
 import "./r07.css";
 
-const executionMint = MINT.toBase58();
+const executionMint = DEFAULT_MINT;
 
 export function LiveShell() {
   const { view, navigate } = useNavigation();
   const terminal = useTerminal();
-  const catalog = useCatalog();
+  const catalog = useCatalog(terminal.mint);
   const [selected, setSelected] = useState<PreviewMarket | null>(null);
-  const watchOnly = selected !== null;
+  const watchOnly = selected !== null && !catalog.configured.includes(selected.mint ?? "");
   const [picking, setPicking] = useState(false);
   const { owner, stale } = terminal;
-  const state = terminal.state?.owner === owner ? terminal.state : null;
+  const state = terminal.state?.owner === owner && terminal.state?.mint === terminal.mint && !watchOnly ? terminal.state : null;
   const { wallet } = terminal;
   const [side, setSide] = useState<Side>("long");
   const [input, setInput] = useState("");
@@ -49,31 +49,42 @@ export function LiveShell() {
     mint: executionMint,
     symbol: "TROLL",
     name: "Troll",
-    price: usableMark ? price(state.oracle.mark) : "—",
+    price: "—",
     change: "—",
-    max: marketCapacity ? Math.max(availableLeverage(marketCapacity, "long", 0n), availableLeverage(marketCapacity, "short", 0n)) : 0,
+    max: 0,
     color: "",
     watch: false,
   };
-  const markets = [registered, ...catalog.markets.filter(token => token.mint !== executionMint).map(token => ({
-    mint: token.mint, symbol: token.symbol, name: token.name, watchOnly: true, watch: false,
+  const marketRows: PreviewMarket[] = [registered, ...catalog.markets.filter(token => token.mint !== executionMint).map(token => ({
+    mint: token.mint, symbol: token.symbol, name: token.name, watchOnly: !catalog.configured.includes(token.mint), watch: false,
     price: "—", change: "—", max: 0, color: "",
   }))];
-  const market = selected ?? registered;
+  for (const mint of catalog.configured) {
+    if (!marketRows.some(row => row.mint === mint)) marketRows.push({
+      mint, symbol: mint.slice(0, 6), name: mint, price: "—", change: "—", max: 0, color: "", watch: false,
+    });
+  }
+  const market = { ...(marketRows.find(row => row.mint === terminal.mint) ?? selected ?? registered),
+    price: usableMark ? price(state.oracle.mark) : "—",
+    max: marketCapacity ? Math.max(availableLeverage(marketCapacity, "long", 0n), availableLeverage(marketCapacity, "short", 0n)) : 0,
+  };
+  const markets = marketRows.map(row => row.mint === market.mint ? market : row);
+  const marketLabel = `${market.symbol} / SOL`;
   function selectMarket(mint: string) {
     const next = markets.find(row => row.mint === mint);
-    if (!next || terminal.busy) return;
-    terminal.closeReview();
-    setSelected(next.watchOnly ? next : null);
+    if (!next || !terminal.selectMarket(mint, !next.watchOnly)) return;
+    setSelected(mint === executionMint ? null : next);
+    setInput("");
+    setLeverage(1);
     navigate("trade");
   }
-  const noData = terminal.reading ? "Reading Devnet…" : "Devnet data unavailable";
+  const noData = terminal.reading ? "Reading Devnet…" : terminal.unregistered ? "Market not registered on Devnet" : "Devnet data unavailable";
   const health = stale && state ? "Stale snapshot" : state ? (state.active ? state.oracle.status : "Market paused") : noData;
   const lpLocked = state ? poolLocked(state) : true;
   const shareValue = state && state.lpShares !== null && state.shares > 0n ? state.lpShares * state.capital / state.shares : null;
   const ratio = state?.capital ? state.reserved * 1000n / state.capital : 0n;
   const vault = {
-    market: state ? "TROLL / SOL" : "Market unavailable",
+    market: state ? marketLabel : "Market unavailable",
     capital: state ? formatUnits(state.capital, 9) : "—",
     reserved: state ? sol(state.reserved) : "—",
     unreserved: state ? sol(state.capital - state.reserved) : "—",
@@ -100,7 +111,7 @@ export function LiveShell() {
       };
     } catch (error) { quote.action = stale ? "Reconnecting…" : error instanceof Error ? error.message : "Quote unavailable"; }
   }
-  if (catalog.openingAllowed === false) {
+  if (state && (catalog.openingAllowed === false || (terminal.mint !== executionMint && catalog.openingAllowed !== true))) {
     quote.disabled = true;
     quote.action = "New positions temporarily unavailable";
   }
@@ -116,7 +127,7 @@ export function LiveShell() {
     let pnl = "—";
     if (usableMark) pnl = sol(positionQuote(state!, position).pnl);
     return {
-      id: String(position.nonce), market: "TROLL / SOL", side: position.side.toUpperCase(),
+      id: String(position.nonce), market: marketLabel, side: position.side.toUpperCase(),
       size: sol(position.notional), entry: price(position.entry), pnl,
       disabled: disabled || !usableMark || !state?.walletSol || owner === state.oraclePublisher,
       reason: stale ? "Waiting for verified Devnet data" : !usableMark ? health : undefined,
@@ -195,7 +206,7 @@ export function LiveShell() {
               {completed.length > 0 && <div className="closed-history-scroll"><table className="table closed-history">
                 <thead><tr><th>Market</th><th>Side</th><th>Size</th><th>Realized PnL</th><th>ROE</th><th>Closed</th><th>Receipts</th></tr></thead>
                 <tbody>{completed.map(row => <tr key={row.close.signature}>
-                  <td><span className="history-caption">Market</span><b>TROLL</b><span className="muted"> / SOL</span></td>
+                  <td><span className="history-caption">Market</span><b>{market.symbol}</b><span className="muted"> / SOL</span></td>
                   <td><span className="history-caption">Side</span><b data-side={row.side.toUpperCase()}>{row.side.toUpperCase()} · {row.leverage}×</b></td>
                   <td><span className="history-caption">Size</span>{sol(row.size)}</td>
                   <td data-pnl={row.pnl > 0n ? "positive" : row.pnl < 0n ? "negative" : "flat"}><span className="history-caption">Realized PnL</span><span className="history-value">{row.pnl > 0n ? "+" : ""}{sol(row.pnl)}</span></td>
@@ -219,20 +230,20 @@ export function LiveShell() {
             leverage, limit, quote, onSide: setSide, onMargin: setInput, onLeverage: setLeverage,
             maxEnabled: !stale && Boolean(maxRange),
             onMax: () => { if (maxRange) setInput(formatUnits(maxRange.upper, 9)); },
-            onReview: () => { if (!watchOnly && catalog.openingAllowed !== false) void terminal.startReview({ kind: "open", side, margin, leverage }); },
+            onReview: () => { if (!watchOnly && (catalog.openingAllowed === true || (terminal.mint === executionMint && catalog.openingAllowed === null))) void terminal.startReview({ kind: "open", side, margin, leverage }); },
             session: state?.session?.active && state.session.expires > state.slot ? "Active grant · wallet signing" : "Wallet signing",
-            walletActions: <MarginControls key={owner} {...controls} />,
+            walletActions: <MarginControls key={`${terminal.mint}:${owner}`} {...controls} />,
           }} />
         <Landing active={view === "landing"} navigate={navigate} live />
         <Markets active={view === "markets"} navigate={navigate} markets={markets} onTrade={selectMarket} />
-        <Vaults active={view === "vaults"} navigate={navigate} example={vault}
+        <Vaults active={view === "vaults"} navigate={navigate} example={vault} marketLabel={marketLabel}
           status={stale ? "Reconnecting" : !state ? "Unavailable" : lpLocked ? "Locked" : "Open"}
-          controls={<LpControls key={owner} {...controls} />} />
+          controls={<LpControls key={`${terminal.mint}:${owner}`} {...controls} />} />
         <Protocol active={view === "risk"} navigate={navigate} />
       </main>
       <Footer navigate={navigate} />
       <PreviewDialog content={picking ? walletPicker(wallet, () => setPicking(false)) :
-        terminal.reviewDialog && { ...terminal.reviewDialog, onSwitchWallet: terminal.reviewDialog.isTrade ? undefined : () => {
+        terminal.reviewDialog && { ...terminal.reviewDialog, market: marketLabel, onSwitchWallet: terminal.reviewDialog.isTrade ? undefined : () => {
           terminal.closeReview();
           setPicking(true);
         } }} onClose={() => { setPicking(false); terminal.closeReview(); }} />

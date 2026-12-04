@@ -15,6 +15,7 @@ const genesis = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 async function createTerminalFixture(programArtifact = "target/deploy/adaptive_perps.so", features) {
   const { DARDO_PROGRAM_ID, dardoInstructions, marketAccounts } = await import("../../packages/sdk/instructions.ts");
   const { MARKET, MINT, SOURCE_POOL, SOURCE_PROGRAM } = await import("../../apps/web/app/r07/live/devnet.ts");
+  const { marketIdentity } = await import("../../packages/sdk/market.ts");
   const { readTerminal } = await import("../../apps/web/app/r07/live/state.ts");
   const { encodeTerminal } = await import("../../apps/web/app/r07/live/wire.ts");
   const local = createSvm(features);
@@ -86,7 +87,7 @@ async function createTerminalFixture(programArtifact = "target/deploy/adaptive_p
         signatures: tx.signatures.map(({ signature }) => utils.bytes.bs58.encode(signature)),
         message: { ...message, accountKeys: message.accountKeys.map(key => key.toBase58()) },
       },
-      meta: { err: null, fee, preBalances, postBalances } });
+      meta: { err: null, fee, preBalances, postBalances, logMessages: result.logs() } });
     return signature;
   }
   function signAndSend(actor, instructions, extra = [], renewBlockhash = true) {
@@ -238,9 +239,41 @@ async function createTerminalFixture(programArtifact = "target/deploy/adaptive_p
 
   const connection = connectionFor(async (_url, options) =>
     Response.json(handle(JSON.parse(options.body), false)));
-  const state = (address = owner.publicKey, minContextSlot) => readTerminal(connection, address, minContextSlot);
+  const state = (address = owner.publicKey, minContextSlot, mint = MINT) => readTerminal(connection, address, minContextSlot, mint);
+  async function addMarket(mint, oracle = Keypair.generate()) {
+    const { market, pool, source } = marketIdentity(mint);
+    const accounts = marketAccounts(market, "live");
+    assert.ok(local.airdrop(oracle.publicKey, SOL) instanceof TransactionMetadata);
+    signAndSend(admin, [await program.methods.proposeMarket(mint, 1).accountsStrict({
+      config, market, proposer: admin.publicKey, systemProgram,
+    }).instruction()]);
+    signAndSend(admin, [await sdk.initializeLiveMarket(market, admin.publicKey, risk.publicKey, {
+      maxLeverage: 10, pool, sourceProgram: SOURCE_PROGRAM,
+      publisher: oracle.publicKey, createdAt: now - 30_000n, network: "mainnet",
+    })], [risk]);
+    signAndSend(admin, [await sdk.initializeLp(market, admin.publicKey),
+      await sdk.changeLp(market, admin.publicKey, "deposit", 60n * SOL, 60n * SOL)]);
+    let sequence = 0n;
+    return {
+      mint, market, pool, source, accounts, oracle,
+      async publish(mark = 2_000_000_000_000n, depth = 50n * SOL) {
+        sequence++;
+        signAndSend(oracle, [await sdk.updatePrice(market, oracle.publicKey, {
+          pool, sourceProgram: SOURCE_PROGRAM, network: "mainnet", version: 1,
+          sourceSlot: 3000n + sequence, timestamp: now, sequence, mark,
+          depth, volatilityBps: 0, sourceValid: true,
+        })], [], false);
+      },
+      async activate() {
+        signAndSend(admin, [await program.methods.activateMarket().accountsStrict({
+          config, book: accounts.book, lpVault: accounts.lpVault, feed: accounts.feed, admin: admin.publicKey,
+        }).instruction()]);
+      },
+    };
+  }
   Object.assign(fixture, {
     owner, other, handle, state, publish, local, book, market: MARKET, connection, submit,
+    addMarket, signAndSend, publisher,
     advanceSlots(offset) {
       const clock = local.getClock();
       clock.slot += BigInt(offset);
@@ -262,8 +295,8 @@ async function createTerminalFixture(programArtifact = "target/deploy/adaptive_p
       const spendable = key => BigInt(local.getAccount(key).lamports) - rent;
       return { lp: spendable(lpVault), margin: spendable(marginVault), fees: spendable(feeVault) };
     },
-    async snapshot(ownerAddress, minContextSlot) {
-      return encodeTerminal(await state(ownerAddress ? new PublicKey(ownerAddress) : null, minContextSlot));
+    async snapshot(ownerAddress, minContextSlot, mint) {
+      return encodeTerminal(await state(ownerAddress ? new PublicKey(ownerAddress) : null, minContextSlot, mint));
     },
     async initializeMargin(deposit = 0n) {
       signAndSend(owner, [await sdk.initializeMargin(MARKET, owner.publicKey)]);
@@ -376,29 +409,35 @@ async function attachTerminal(page, fixture, { names = ["Phantom", "Solflare"], 
     connection: () => fixture.connection,
   });
   await page.route("**/api/terminal*", async route => {
-    if (new URL(route.request().url()).searchParams.has("diagnostics")) {
+    const query = new URL(route.request().url()).searchParams;
+    if (query.has("diagnostics")) {
       if (route.request().method() === "POST") fixture.diagnostics.push(route.request().postDataJSON());
       await route.fulfill({ status: 204 });
       return;
     }
+    if (query.has("markets")) {
+      const { DEFAULT_MINT } = await import("../../packages/sdk/market.ts");
+      await route.fulfill({ json: { mints: [DEFAULT_MINT, ...(fixture.executionMints ?? [])] } });
+      return;
+    }
+    const mint = query.has("mint") ? new PublicKey(query.get("mint")) : undefined;
     if (route.request().method() === "POST") {
       const request = route.request().postDataJSON();
       try {
-        await route.fulfill({ json: { jsonrpc: "2.0", ...await gateway(request) } });
+        await route.fulfill({ json: { jsonrpc: "2.0", ...await gateway(request, undefined, mint) } });
       } catch (error) {
         await route.fulfill({ json: { jsonrpc: "2.0", id: request.id,
           error: { code: error.code ?? -32602, message: "Fixture gateway rejected the request." } } });
       }
       return;
     }
-    const query = new URL(route.request().url()).searchParams;
     const owner = query.get("owner");
     if (owner) await fixture.beforeRpc?.({ method: "getAccountInfo", params: [owner] });
     if (fixture.failOwnerRead && owner) {
       await route.fulfill({ status: 503, json: { error: "Fixture snapshot unavailable." } });
       return;
     }
-    await route.fulfill({ body: await fixture.snapshot(owner, Number(query.get("minContextSlot") ?? 0)), contentType: "application/json" });
+    await route.fulfill({ body: await fixture.snapshot(owner, Number(query.get("minContextSlot") ?? 0), mint), contentType: "application/json" });
   });
 }
 

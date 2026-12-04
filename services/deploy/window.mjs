@@ -25,14 +25,14 @@ export function assessWindow(history) {
     fastSlowBps:Number(ceilBps(fast,slow)), minDepthLamports:minDepth.toString(), slot:end.sourceSlot.toString() };
 }
 
-export async function observeWindow(reader, expected) {
+export async function observeWindow(reader, expected, { standardOnly = false, pollMs = 5100 } = {}) {
   let last;
   const history=[];
   const deadline=Date.now()+460_000;
   while(Date.now()<deadline) {
     const start=Date.now();
     let next;
-    try { next=await observe(reader,expected,last ? Number(last.sourceSlot) : undefined); }
+    try { next=await observe(reader,expected,last ? Number(last.sourceSlot) : undefined, { standardOnly }); }
     catch { /* Retry within the bounded observation window. */ }
     if(next && (!last || next.sourceSlot>last.sourceSlot && next.timestamp-last.timestamp>=5n)) {
       if(last && next.timestamp-last.timestamp>10n) history.length=0;
@@ -48,7 +48,7 @@ export async function observeWindow(reader, expected) {
         return report;
       }
     }
-    await pause(Math.max(500,5100-(Date.now()-start)));
+    await pause(Math.max(500,pollMs-(Date.now()-start)));
   }
   throw new Error("Continuous five minute market coverage was not available");
 }

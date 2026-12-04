@@ -2,8 +2,8 @@ import { AMM, canonicalPool, migrationTime, observe } from "./pumpswap.mjs";
 
 export const asBig = number => BigInt(number.toString());
 
-export async function discover(reader, base, signature) {
-  const expected = canonicalPool(base);
+export async function discover(reader, base, signature, { standardOnly = false, baseProgram } = {}) {
+  const expected = canonicalPool(base, baseProgram);
   if (signature === undefined) {
     let before;
     for (let page = 0; page < 3; page++) {
@@ -19,7 +19,7 @@ export async function discover(reader, base, signature) {
     throw new Error("Supply the confirmed Pump migrate signature if bounded discovery cannot find it");
   }
   const createdAt = migrationTime(await reader.transaction(signature), expected);
-  const sample = await observe(reader, expected);
+  const sample = await observe(reader, expected, undefined, { standardOnly });
   if (sample.timestamp < createdAt) throw new Error("Pool snapshot predates migration");
   return { expected, createdAt, sample };
 }
@@ -50,10 +50,10 @@ export function nextObservation(feed, sample, now, createdAt, pool) {
     mark: sample.mark, depth: sample.depth, volatilityBps: Number(bps > 65535n ? 65535n : bps), sourceValid: true };
 }
 
-export async function relayStep({ reader, expected, readFeed, readClock, createdAt, publish,
+export async function relayStep({ reader, expected, readFeed, readClock, createdAt, publish, standardOnly = false,
   report = () => {}, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
   let feed = await readFeed();
-  const sample = await observe(reader, expected, Number(asBig(feed.sourceSlot)));
+  const sample = await observe(reader, expected, Number(asBig(feed.sourceSlot)), { standardOnly });
   let now = await readClock();
   let last = asBig(feed.latest.timestamp);
   let clockWaits = 0;

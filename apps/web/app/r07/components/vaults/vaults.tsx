@@ -8,12 +8,14 @@ export function Vaults({
   navigate,
   example,
   controls,
+  marketLabel = "TROLL / SOL",
   status = "Locked",
 }: {
   active: boolean;
   navigate: Navigate;
   example: PreviewVault;
   controls?: ReactNode;
+  marketLabel?: string;
   status?: string;
 }) {
   return (
@@ -23,7 +25,7 @@ export function Vaults({
     >
       {controls ? <div className="vault-heading">
         <h1>Vaults</h1>
-        <p>Manage liquidity for TROLL / SOL.</p>
+        <p>Manage liquidity for {marketLabel}.</p>
       </div> : <div className="page-hero">
         <DotMatrix active={active} />
         <div className="eyebrow">LIQUIDITY</div>

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PublicKey } from "@solana/web3.js";
 import { utils } from "@coral-xyz/anchor";
-import { AMM, PUMP, TOKEN, TOKEN_2022, WSOL, associatedToken, canonicalPool, decodeSnapshot, decodeObservationSnapshot } from "../../services/live/pumpswap.mjs";
+import { AMM, PUMP, TOKEN, TOKEN_2022, WSOL, associatedToken, canonicalPool, decodeSnapshot, decodeObservationSnapshot, decodeExecutionSnapshot } from "../../services/live/pumpswap.mjs";
 import { decodeSwaps, IDL_REVISION, INTERVALS, migrationProof, TROLL, TROLL_MIGRATION } from "../../services/market-data/wire.mjs";
 import { storeAt } from "../../services/market-data/store.mjs";
 import { governorAt } from "../../services/market-data/governor.mjs";
@@ -592,6 +592,7 @@ test("positive virtual reserves are observation-only and physical depth excludes
   const setPool = () => { raw[0].data[0] = bytes.toString("base64"); };
   setPool();
   assert.throws(() => decodeSnapshot(expected, values()), /unsupported-pool-mode/);
+  assert.throws(() => decodeExecutionSnapshot(expected, values()), /unsupported-pool-mode/);
   const observed = decodeObservationSnapshot(expected, values());
   assert.equal(observed.poolMode, "boosted-observation");
   assert.equal(observed.mark, (9_000_000_000n + 17_354_677_094n) * 10n ** 15n / 900_000_000n);
@@ -601,6 +602,14 @@ test("positive virtual reserves are observation-only and physical depth excludes
     assert.throws(() => decodeObservationSnapshot(expected, values()), /unsupported-pool-mode/);
     bytes[flag] = 0;
   }
+  // Even with zero virtual reserves, boosted-observation classification
+  // must not fall through to the older relay decoder.
+  bytes.writeBigUInt64LE(0n, 245); setPool();
+  assert.ok(decodeSnapshot(expected, values()).depth > 0n);
+  assert.throws(() => decodeExecutionSnapshot(expected, values()), /unsupported-pool-mode/);
+  bytes.writeBigUInt64LE(0n, 271);
+  bytes.writeBigUInt64LE(0n, 279); setPool();
+  assert.equal(decodeExecutionSnapshot(expected, values()).depth, decodeSnapshot(expected, values()).depth);
   bytes.writeBigUInt64LE(9_000_000_000n, 279); setPool();
   assert.throws(() => decodeObservationSnapshot(expected, values()), /unbacked-quote-reserve/);
 });
