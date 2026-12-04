@@ -125,9 +125,25 @@ function reconciledAmounts(payload, side, target, base, quote) {
   const lpFee = payload.readBigUInt64LE(72);
   const buy = side === "buy";
   const grossQuote = buy ? vaultQuoteMoved - lpFee : vaultQuoteMoved + lpFee;
-  assert(baseMoved === base && vaultQuoteMoved > 0n && userQuoteMoved > 0n && grossQuote === quote &&
-    payload.readBigUInt64LE(96) === vaultQuoteMoved && payload.readBigUInt64LE(104) === userQuoteMoved &&
-    feeBps < 10000n && (grossQuote * feeBps + 9999n) / 10000n === lpFee, "swap-cpi-amount-mismatch");
+  const eventVaultQuote = payload.readBigUInt64LE(96);
+  const eventUserQuote = payload.readBigUInt64LE(104);
+  const expectedLpFee = (grossQuote * feeBps + 9999n) / 10000n;
+  if (!(baseMoved === base && vaultQuoteMoved > 0n && userQuoteMoved > 0n && grossQuote === quote &&
+    eventVaultQuote === vaultQuoteMoved && eventUserQuote === userQuoteMoved &&
+    feeBps < 10000n && expectedLpFee === lpFee)) {
+    const error = new Error("swap-cpi-amount-mismatch");
+    // Public integer amounts only, available to the private acceptance diagnostic.
+    error.amountProof = Object.fromEntries(Object.entries({
+      base, quote, baseMoved, vaultQuoteMoved, userQuoteMoved, grossQuote, eventVaultQuote, eventUserQuote,
+      feeBps, lpFee, expectedLpFee, protocolFee: payload.readBigUInt64LE(88),
+      creatorFee: payload.readBigUInt64LE(344), poolBaseBefore: payload.readBigUInt64LE(40),
+      poolQuoteBefore: payload.readBigUInt64LE(48),
+      ixArg1: target.parent.data.length >= 16 ? target.parent.data.readBigUInt64LE(8) : 0n,
+      ixArg2: target.parent.data.length >= 24 ? target.parent.data.readBigUInt64LE(16) : 0n,
+    }).map(([key, value]) => [key, String(value)]));
+    error.swapSide = side;
+    throw error;
+  }
   return { base: baseMoved, quote: grossQuote };
 }
 
