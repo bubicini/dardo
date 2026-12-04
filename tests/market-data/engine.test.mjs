@@ -651,7 +651,8 @@ test("pinned boost buy-and-burn authenticates paired events and exact transfer/b
     buy.writeBigUInt64LE(base,8);
     for (const off of [56,96,104]) buy.writeBigUInt64LE(quote + BigInt(mutate === "buy"), off);
     buy.set(canonical.pool.toBuffer(),112);
-    buy.writeUInt32LE(18,393); buy.write("boost_buy_and_burn",397);
+    buy.writeUInt32LE(18,393);
+    buy.write(mutate === "wrong-buy-name" ? "boost_buy_and_burn" : "buy_exact_quote_in",397);
     const makeEvent = (name, bytes) => ix(AMM, [authority], Buffer.concat([Buffer.from("e445a52e51cb9a1d","hex"), tag("event:"+name), bytes]), 2);
     const boost = Buffer.from(payload);
     if (mutate === "event") boost[144] ^= 1;
@@ -667,8 +668,10 @@ test("pinned boost buy-and-burn authenticates paired events and exact transfer/b
   };
   const [trade] = decodeSwaps(build(), second, m, 0, observedAmm);
   assert.equal(decodeSwaps(build(), second, m, 0, observedAmm).length, 1);
+  assert.equal(trade.fundingSource, "boost-vault");
+  assert.equal(trade.userQuote, undefined);
   assert.deepEqual([trade.base,trade.quote,trade.kind,trade.amountProof], [String(base),String(quote),"boost-buy-burn","spl-cpi-burn"]);
-  for (const mutate of ["transfer","burn","buy","event","signer","missing-event","duplicate"])
+  for (const mutate of ["transfer","burn","buy","event","signer","missing-event","duplicate","wrong-buy-name"])
     assert.throws(() => decodeSwaps(build(mutate),second,m,0,observedAmm), /boost/);
   assert.throws(() => decodeSwaps(build(),second,m,0,null), /unsupported-boost-revision/);
   const path = join(directory(t),"boost.sqlite");
