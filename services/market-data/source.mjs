@@ -218,7 +218,7 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
     try { return health = await guard.check(); }
     catch (error) { health = null; throw error; }
   }
-  const tx = (signature, priority) => rpc("getTransaction", [signature, { ...finalized, encoding: "json", maxSupportedTransactionVersion: 0 }], priority);
+  const tx = (signature, priority) => rpc("getTransaction", [signature, { ...finalized, encoding: "json", maxSupportedTransactionVersion: 1 }], priority);
   const history = (address, cursor, floor, priority) => rpc("getSignaturesForAddress",
     [address, { ...finalized, minContextSlot: floor, before: cursor ?? undefined, limit: historyPage }], priority);
   const receipt = async (row, priority = 2) => {
@@ -288,7 +288,7 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
   async function getOrder(slot, signature, priority = 2) {
     let row = blockOrder.get(slot);
     if (!row) {
-      const block = await rpc("getBlock", [slot, { ...finalized, maxSupportedTransactionVersion: 0, transactionDetails: "signatures", rewards: false }], priority);
+      const block = await rpc("getBlock", [slot, { ...finalized, maxSupportedTransactionVersion: 1, transactionDetails: "signatures", rewards: false }], priority);
       assert(Array.isArray(block?.signatures) && block.signatures.length <= 25000, "missing-block-order");
       row = new Map(block.signatures.map((sig, offset) => [sig, offset]));
       if (blockOrder.size >= 32) blockOrder.delete(blockOrder.keys().next().value);
