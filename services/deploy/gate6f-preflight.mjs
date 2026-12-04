@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
 import { BorshAccountsCoder, utils } from "@coral-xyz/anchor";
 import { PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import { APPROVED } from "./manifest.mjs";
@@ -156,7 +157,17 @@ async function main() {
       rent(METADATA.buffer + artifacts.candidate.length), rpc("getLatestBlockhash", [scoped])]);
   assert.ok(scan.context.slot >= state.context.slot && block.context.slot >= state.context.slot, "RPC snapshot below context floor");
   assert.ok(lamports(current.lamports) >= lamports(installed === "previous" ? previousRent : candidateRent), "ProgramData rent shortfall");
-  const reconciled = inventory(scan.value, checkedIdl(), nativeRent);
+  let inventoryIdl = checkedIdl();
+  if (process.env.DARDO_WALLET_FIRST_PREFLIGHT === "1") {
+    const raw = readFileSync(".dardo-data/wallet-first-fixture/adaptive_perps.json");
+    assert.equal(sha256(raw),"95863393c2d7f39028d799c919b205072ae1ab827faacca23b4d322889bf9a37","Unexpected wallet-first IDL");
+    inventoryIdl=JSON.parse(raw);
+    assert.equal(inventoryIdl.address,program.toBase58());
+    // Generated IDL includes the absolute-reserve policy accounts already deployed.
+    assert.ok(inventoryIdl.accounts.some(x=>x.name==="ProfitPolicy"),"Missing profit policy layout");
+    if(installed==="previous")assert.equal(current.slot,529520419,"Unexpected installed pilot slot");
+  }
+  const reconciled = inventory(scan.value, inventoryIdl, nativeRent);
   if (process.env.DARDO_EXPECTED_INVENTORY) assert.equal(reconciled.digest, process.env.DARDO_EXPECTED_INVENTORY, "Program-owned accounts changed");
   const recentBlockhash = block.value.blockhash;
   const tx = instructions => new Transaction({ feePayer: payer, recentBlockhash }).add(...instructions);
