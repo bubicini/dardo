@@ -127,3 +127,21 @@ DARDO_UPGRADE_SIGNATURE=$(jq -er .signature "$RUN_DIR/rollback-receipt.json") \
 ```
 
 Gate 5 remains open. The owner must explicitly approve any live write. Both physical wallets and their finalized receipts remain separate acceptance work.
+
+
+## Native automatic resize acceptance — owner Codespaces
+
+The prior native-environment blocker and same-slot guard were resolved in Codespaces. The owner ran the pinned rehearsal at e6fb829f22067bbb0acdcab729ed871a990d7fe9 with Agave 4.5.0-rc.1, verified exact ELFs and IDL, ephemeral authority/payer and local-only RPC. The source feature profile reported SIMD-0433 active and SIMD-0685 inactive (harness assertions passed).
+
+| Local loader operation | Finalized slot | Capacity | Rent (lamports) | Fee | CU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Initial deployment | 0 | 640832 | 4461394800 | — | — |
+| Automatic upgrade | 3 | 640856 | 4461561840 | 10000 | 2370 |
+| Automatic rollback | 6 | 640832 | 4461394800 | 10000 | 2370 |
+
+Local upgrade signature: 3otmcxv7YnftGLyEUBUdL4oAUoSgKYz9MTZCKyrzWzCQxuVLVP9w9NMwXCsjCUBw1sbVETAfGoewjQhhJtuDEqWj.
+Local rollback signature: 5YwMp2P7dDe7CEAuvrD4HKJVozkoH2KrUnzn5moFZJFGg5PXdVM1xA1v3GPB6t6JyYXQtrCc8LKKNHdrBcrqaBzq.
+
+Both exact ELF hashes matched, padding was zero, both buffers were consumed, authority/program checks and payer/rent conservation passed. Local rent increase 167040 was fully reversed; not the Devnet rent quote of 61800. The harness printed NATIVE_AUTO_RESIZE_AND_ROLLBACK_PASS, then web3.js emitted repeated localhost WebSocket connection-refused messages after validator shutdown. Owner interrupted the lingering process. Functional loader rehearsal PASS, normal process exit not established. Commit ef16ea8d189bed503f5fc150d00c5f6d3e0d2799 replaces WebSocket confirmation with bounded HTTP status polling; cleanup change not rerun. No repeat native loader execution required for the already captured functional evidence. Native seeded buffers isolate loader behavior; the earlier LiteSVM tests cover financial account invariants, and previous native recovery tests cover chunk upload; this is not a full end-to-end Devnet deployment.
+
+The native auto-resize blocker is resolved for the tested local profile. Live upgrade remains unauthorized: refresh read-only preflight, independently confirm stopped workers and no pending owner signatures, verify owner signers and obtain separate staging and upgrade approvals per runbook. No Devnet writes performed here.
