@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { PublicKey } from "@solana/web3.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { storeAt } from "../../services/market-data/store.mjs";
 import { AMM,WSOL,TOKEN,TOKEN_2022,canonicalPool } from "../../services/live/pumpswap.mjs";
 import { poolHeader,measurePair,inventoryStep,compareLiquidity,fromMint } from "../../services/market-data/inventory.mjs";
 import { shadowPolicy } from "../../services/market-data/shadow-admission.mjs";
@@ -59,4 +63,31 @@ test("USD listing and shadow risk do not enable trades or bypass caps",()=>{
   assert.equal(shadowPolicy({...args,longOi:args.depth/2n,stressProfitBudget:10000000n}).rows[0].maxMargin,"0");
   const high=shadowPolicy({...args,authenticated:true,oracleHealthy:true,age:2592000n,sourceCap:100,stressProfitBudget:10000000n});
   assert.ok(high.rows.find(x=>x.leverage===100).reasons.includes("source-or-market-cap"));
+});
+
+test("durable inventory retains more than 200 rows, prioritizes hints and survives restart",t=>{
+  const folder=mkdtempSync(join(tmpdir(),"dardo-inventory-"));
+  const path=join(folder,"catalog.sqlite");
+  t.after(()=>rmSync(folder,{recursive:true,force:true}));
+  let db=storeAt(path);
+  const rows=Array.from({length:301},(_,n)=>({ok:true,mint:"mint-"+n,usable:String(BigInt(n+1)*SOL),slot:100}));
+  db.commitInventoryPage("rev","progress",{cursor:"next"},rows,100);
+  db.setInventoryPriority(["mint-3","mint-2"]);
+  db.close();db=storeAt(path);
+  try{
+    assert.equal(db.inventoryCount("rev"),301);
+    assert.equal(db.inventoryCount("rev",100n*SOL),202);
+    assert.equal(db.inventoryRows("rev",100,200).length,100);
+    assert.equal(db.inventoryRows("rev",1)[0].mint,"mint-300");
+    assert.equal(db.get("progress").cursor,"next");
+    assert.equal(db.inventoryPending("rev",1,1000)[0].mint,"mint-3");
+    db.inventoryAttempt("rev","mint-3",2000);
+    assert.equal(db.inventoryPending("rev",1,1000)[0].mint,"mint-2");
+    db.commitInventoryPage("rev","progress",{cursor:"later"},[{ok:false,mint:"mint-300",reason:"empty",slot:101}],101);
+    assert.equal(db.inventoryRows("rev",1)[0].mint,"mint-299");
+    assert.equal(db.inventoryCount("rev",1n),300);
+    assert.throws(()=>db.commitInventoryPage("rev","progress",{cursor:"bad"},[{ok:true,mint:"bad",usable:"-1",slot:102}],102),/invalid-inventory-amount/);
+    assert.equal(db.get("progress").cursor,"later");
+    assert.equal(db.inventoryCount("rev"),301);
+  }finally{db.close();}
 });
