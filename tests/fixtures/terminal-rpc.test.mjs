@@ -173,3 +173,30 @@ test("malformed upstream encoding or error envelopes are never retried", async (
   await assert.rejects(rpc.call({ method: "getBlockHeight" }), /invalid_response/);
   assert.equal(calls, 2);
 });
+
+test("private Codespaces rewritten origin remains narrowly scoped", () => {
+  const origin = "https://dar-test-3000.app.github.dev";
+  const headers = {
+    host: "localhost:3000",
+    "x-forwarded-host": new URL(origin).host,
+    origin: "http://localhost:3000",
+    referer: origin + "/",
+    "sec-fetch-site": "same-origin",
+  };
+
+  const check = overrides => isPrivateRequest(
+    new Request("http://localhost:3000/api/terminal", {
+      method: "POST",
+      headers: { ...headers, ...overrides },
+    }), origin
+  );
+
+  assert.equal(check({}), true);
+  assert.equal(check({ referer: "" }), false);
+  assert.equal(check({ referer: "https://evil.invalid/" }), false);
+  assert.equal(check({ origin: "http://evil.invalid" }), false);
+  assert.equal(check({ origin: "http://localhost:3001" }), false);
+  assert.equal(check({ "x-forwarded-host": "evil.invalid" }), false);
+  assert.equal(check({ "sec-fetch-site": "cross-site" }), false);
+  assert.equal(check({ "sec-fetch-site": "same-site" }), false);
+});

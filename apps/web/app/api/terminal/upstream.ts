@@ -42,8 +42,21 @@ export function isPrivateRequest(request: Request, codespace?: string) {
   const loopbackOrigin = !forwarded || forwarded === host
     ? (/^(127\.0\.0\.1|localhost):[0-9]{2,5}$/.test(host ?? "") ? `http://${host}` : undefined) : undefined;
   if (!codeOrigin && !loopbackOrigin) return false;
+
+  // Codespaces may rewrite the browser Origin to localhost.
+  let rewrittenOrigin = false;
+  if (request.method === "POST" && codeOrigin &&
+      forwarded === new URL(codeOrigin).host &&
+      origin === "http://localhost:3000") {
+    try {
+      rewrittenOrigin =
+        new URL(request.headers.get("referer") ?? "").origin === codeOrigin;
+    } catch {
+      rewrittenOrigin = false;
+    }
+  }
   return request.headers.get("sec-fetch-site") === "same-origin" &&
-    (request.method === "POST" ? Boolean(origin && (origin === loopbackOrigin || origin === codeOrigin))
+    (request.method === "POST" ? Boolean(origin && (origin === loopbackOrigin || origin === codeOrigin || rewrittenOrigin))
       : !origin || origin === loopbackOrigin || origin === codeOrigin);
 }
 
