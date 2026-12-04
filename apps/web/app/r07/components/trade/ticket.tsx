@@ -5,6 +5,8 @@ export function Ticket({
   side,
   margin,
   available,
+  availableLabel = "Free margin",
+  availableHint,
   leverage,
   limit,
   quote,
@@ -21,6 +23,8 @@ export function Ticket({
   side: Side;
   margin: string;
   available: string;
+  availableLabel?: string;
+  availableHint?: string;
   leverage: number;
   limit: number;
   quote: PreviewQuote;
@@ -80,7 +84,7 @@ export function Ticket({
           <b className="muted">SOL</b>
         </div>
         <div className="row between tiny muted">
-          <span>Free margin</span>
+          <span title={availableHint}>{availableLabel}</span>
           <span>{available}</span>
         </div>
       </div>
