@@ -78,7 +78,7 @@ export async function inventoryStep(rpc,store,guard,{pages=3,limit=500,retain=20
   const checked=await guard.check();
   const revision=checked.revisions.map(x=>x.payloadSha).join(":");
   const id="inventory:v1:"+revision+":"+limit;
-  let state=store.get(id)??{cursor:null,done:false,pages:0,scanned:0,canonical:0,measured:0,rejected:{},top:[]};
+  let state=store.get(id)??{cursor:null,done:false,pages:0,scanned:0,canonical:0,measured:0,rejected:{},top:[],recentCursors:[]};
   for(let i=0;i<pages&&!state.done;i++){
     const response=await rpc("getProgramAccountsV2",[String(AMM),{...final,withContext:true,
       minContextSlot:checked.context,limit,dataSlice:{offset:0,length:203},
@@ -88,7 +88,7 @@ export async function inventoryStep(rpc,store,guard,{pages=3,limit=500,retain=20
       ...(state.cursor?{paginationKey:state.cursor}:{})}],3);
     const page=response?.value, slot=response?.context?.slot;
     assert(Number.isSafeInteger(slot)&&slot>=checked.context&&Array.isArray(page?.accounts)&&page.accounts.length<=limit &&
-      (page.paginationKey==null||(typeof page.paginationKey==="string"&&page.paginationKey.length>0&&page.paginationKey.length<=512&&page.paginationKey!==state.cursor)),
+      (page.paginationKey==null||(typeof page.paginationKey==="string"&&page.paginationKey.length>0&&page.paginationKey.length<=512&&page.paginationKey!==state.cursor&&!(state.recentCursors??[]).includes(page.paginationKey))),
       "inventory-invalid-page");
     const candidates=[], rejected={...state.rejected};
     const reject=reason=>{rejected[reason]=(rejected[reason]??0)+1;};
@@ -111,7 +111,8 @@ export async function inventoryStep(rpc,store,guard,{pages=3,limit=500,retain=20
     state={cursor:page.paginationKey??null,done:page.paginationKey==null,pages:state.pages+1,
       scanned:state.scanned+page.accounts.length,canonical:state.canonical+candidates.length,
       measured:state.measured+measured.filter(x=>x.ok).length,rejected,
-      top:[...top.values()].sort(compareLiquidity).slice(0,retain),lastSlot:slot};
+      top:[...top.values()].sort(compareLiquidity).slice(0,retain),lastSlot:slot,
+      recentCursors:page.paginationKey?[...(state.recentCursors??[]),page.paginationKey].slice(-64):[]};
     store.set(id,state);
   }
   return state;
@@ -119,6 +120,10 @@ export async function inventoryStep(rpc,store,guard,{pages=3,limit=500,retain=20
 // Full account validation is independent of discovery ranking. Pin check
 // must precede this function; the existing strict decoder still governs relay.
 export async function reviewPool(rpc,candidate,checked){
+  const revision=checked.revisions[1];
+  assert(revision?.program===String(AMM)&&revision.idl==="e244b35ba70864c029411e81ed1bbd4dee4d2926"&&
+    revision.slot===471854493&&revision.payloadSha==="c75b6c042e6111965915ebafaba02fd4b241ff508326f6d7c83873910bba1722",
+    "inventory-unreviewed-revision");
   const e=canonicalPool(new PublicKey(candidate.mint));
   const e22=canonicalPool(e.base,TOKEN_2022);
   const keys=[e.pool,e.base,WSOL,e.baseVault,e.quoteVault,e.global,e22.baseVault].map(String);

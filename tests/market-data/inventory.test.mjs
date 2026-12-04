@@ -56,4 +56,7 @@ test("USD listing and shadow risk do not enable trades or bypass caps",()=>{
   assert.equal(shadowPolicy({...args,usable:49n*SOL}).listingFloor,false);
   assert.equal(shadowPolicy({...args,solUsdCents:null}).listingFloor,null);
   assert.equal(shadowPolicy({...args,capital:0n}).rows[0].maxMargin,"0");
+  assert.equal(shadowPolicy({...args,longOi:args.depth/2n,stressProfitBudget:10000000n}).rows[0].maxMargin,"0");
+  const high=shadowPolicy({...args,authenticated:true,oracleHealthy:true,age:2592000n,sourceCap:100,stressProfitBudget:10000000n});
+  assert.ok(high.rows.find(x=>x.leverage===100).reasons.includes("source-or-market-cap"));
 });
