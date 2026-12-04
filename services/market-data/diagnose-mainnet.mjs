@@ -21,6 +21,10 @@ const emit = (kind, detail) => console.log(JSON.stringify({ kind, ...detail }));
 const safeError = error => ({
   reason: /^[a-z0-9_-]{1,100}$/.test(error?.message ?? "") ? error.message : "diagnostic-failed",
   rpcCode: Number.isSafeInteger(error?.rpcCode) ? error.rpcCode : undefined,
+  receipt: /^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(error?.receiptSignature ?? "") ? error.receiptSignature : undefined,
+  slot: Number.isSafeInteger(error?.receiptSlot) ? error.receiptSlot : undefined,
+  side: error?.swapSide === "buy" || error?.swapSide === "sell" ? error.swapSide : undefined,
+  amounts: error?.reason === "swap-cpi-amount-mismatch" || error?.message === "swap-cpi-amount-mismatch" ? error.amountProof : undefined,
   source: String(error?.stack).match(/(?:source|wire|store|pumpswap|diagnose-mainnet)\.mjs:\d+:\d+/g)?.slice(0, 5),
 });
 
@@ -96,6 +100,19 @@ async function run(rpc, governor, pins, store) {
   const market = await engine.resolve(TROLL);
   assert(market, "missing-troll-migration");
   emit("MARKET", { mint: market.mint, pool: market.pool, decimals: market.decimals, reference: market.reference });
+  if (process.argv.includes("--amounts-only")) {
+    const row = pinnedSwaps[2];
+    await stage("EXACT_QUOTE", async () => {
+      const { order, events } = await engine.inspectSwapReceipt(row, market);
+      return { order, events };
+    });
+    await stage("RECENT_SYNC", async () => {
+      const result = await engine.sync(TROLL);
+      return { ...result, coverage: store.snapshot(TROLL, "5m").coverage };
+    });
+    if (!Object.values(checks).every(Boolean)) process.exitCode = 1;
+    return;
+  }
   const seen = new Set();
   const txFor = async signature => {
     const tx = await rpc("getTransaction", [signature, { commitment: "finalized", encoding: "json", maxSupportedTransactionVersion: 1 }], 2);
