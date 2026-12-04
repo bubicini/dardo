@@ -335,7 +335,7 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
           const paginationToken = prior?.paginationToken;
           const result = await rpc("getTransactionsForAddress", [String(expected.pool), {
             ...finalized, transactionDetails: "signatures", sortOrder: "asc", limit: historyPage,
-            filters: { status: "succeeded", tokenAccounts: "none" },
+            filters: { status: "succeeded", tokenAccounts: "none", slot: { lte: checked.context } },
             ...(paginationToken ? { paginationToken } : {}),
           }], 3);
           const rows = result?.data, next = result?.paginationToken;
@@ -343,7 +343,7 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
             rows.every((row, i) => signaturePattern.test(row.signature) && Number.isSafeInteger(row.slot) &&
               row.slot > 0 && row.slot <= checked.context && (!i || rows[i - 1].slot <= row.slot)) &&
             new Set(rows.map(row => row.signature)).size === rows.length &&
-            (next == null || (typeof next === "string" && /^\\d+:\\d+$/.test(next) && next !== paginationToken)),
+            (next == null || (typeof next === "string" && /^\d+:\d+$/.test(next) && next !== paginationToken)),
           "invalid-archival-history");
           for (const row of rows) {
             if (row.err) continue;
