@@ -33,6 +33,12 @@ const zeroKey = "11111111111111111111111111111111";
 const ceilFee = (amount, bps) => (amount * bps + 9999n) / 10000n;
 const keyAt = (data, offset) => new PublicKey(data.subarray(offset, offset + 32)).toBase58();
 const multiHop = tagFor("multi_hop_swap");
+const boostBuy = tagFor("boost_buy_and_burn");
+const boostEvent = Buffer.from("3f451c16305cc2b9", "hex");
+function reviewedAmm(revision, slot) {
+  return revision?.program === amm && revision.idl === IDL_REVISION &&
+    revision.slot === reconciledRevision.slot && revision.payloadSha === reconciledRevision.payloadSha && slot >= revision.slot;
+}
 const nonSwaps = new Set(["create_pool", "deposit", "withdraw", "extend_account", "migrate_pool_coin_creator", "set_coin_creator",
   "admin_cto_pool", "toggle_boost", "toggle_cashback_enabled", "toggle_mayhem_mode", "sweep_creator_fee", "sweep_protocol_fee"].map(tagFor));
 
@@ -202,8 +208,7 @@ function swapEvent(payload, side, market, user, target, receiptSlot, revision) {
     tail = 397 + size;
   }
   const extra = payload.length - tail;
-  const reviewed = revision?.program === amm && revision.idl === IDL_REVISION &&
-    revision.slot === reconciledRevision.slot && revision.payloadSha === reconciledRevision.payloadSha && receiptSlot >= revision.slot;
+  const reviewed = reviewedAmm(revision, receiptSlot);
   const reconciled = reviewed && !target.multi;
   assert(optionalTail.has(extra) || (extra === 89 && reconciled), "unsupported-event-layout");
   let base = payload.readBigUInt64LE(8), quote = payload.readBigUInt64LE(56), evidence;
@@ -225,6 +230,50 @@ function swapEvent(payload, side, market, user, target, receiptSlot, revision) {
   return { base: String(base), quote: String(quote), price: String(price), side,
     ...(evidence && { amountProof: "spl-cpi", instruction: evidence.instruction,
       userQuote: evidence.userQuote, vaultQuote: evidence.vaultQuote, buyback: evidence.buyback }) };
+}
+
+// A boost spends program-controlled WSOL and burns base tokens in the pool.
+// It is one real economic buy, not two trades (BuyEvent + BoostBuyAndBurnEvent).
+// Only this pinned, observed CPI layout is supported; never use it for signed oracle admission.
+function decodeBoost(target, market, receiptSlot, revision) {
+  assert(reviewedAmm(revision, receiptSlot), "unsupported-boost-revision");
+  assert(!target.ambiguous && target.nestedTokenCalls.length === 0, "ambiguous-boost-cpi");
+  assert(target.events.length === 1 && target.boostEvents.length === 1, "missing-boost-event");
+  const { accounts, data } = target.parent;
+  const [pool, authority, , mint, , poolBase, poolQuote, vaultAuthority, boostVault, baseProgram] = accounts;
+  const event = target.boostEvents[0].data.subarray(16);
+  const buy = target.events[0].data.subarray(16);
+  assert(event.length === 200 && buy.length === 504, "unsupported-boost-event-layout");
+  const nameLength = buy.readUInt32LE(393);
+  assert(nameLength === 18 && buy.toString("utf8", 397, 415) === "boost_buy_and_burn", "unsupported-boost-buy-event");
+  assert(keyAt(event, 8) === mint && keyAt(event, 72) === pool && keyAt(event, 104) === authority &&
+    keyAt(buy, 112) === pool && event.readBigInt64LE(0) > 0n &&
+    buy.readBigInt64LE(0) === event.readBigInt64LE(0), "boost-event-identity");
+  const requested = event.readBigUInt64LE(136), quote = event.readBigUInt64LE(144), base = event.readBigUInt64LE(152);
+  assert(requested === data.readBigUInt64LE(8) && quote > 0n && quote <= requested &&
+    base > 0n && base >= data.readBigUInt64LE(16) &&
+    buy.readBigUInt64LE(8) === base && buy.readBigUInt64LE(56) === quote &&
+    buy.readBigUInt64LE(96) === quote && buy.readBigUInt64LE(104) === quote &&
+    [72,88,344,415+8,415+24,415+65].every(offset => buy.readBigUInt64LE(offset) === 0n),
+    "boost-event-amount-mismatch");
+  // Both movements must be direct children of this exact invocation, with
+  // canonical accounts, exact integer amounts, no transfer fee or extra CPI.
+  assert(target.tokenCalls.length === 2, "unsupported-boost-token-cpi");
+  const transfer = target.tokenCalls.find(ix => ix.program === tokenProgram && ix.data[0] === 12);
+  const burn = target.tokenCalls.find(ix => ix.program === baseProgram && ix.data[0] === 8);
+  const sameAccounts = (ix, expected) => ix?.accounts.length === expected.length &&
+    expected.every((account, i) => ix.accounts[i] === account);
+  assert(transfer?.data.length === 10 && transfer.data[9] === 9 &&
+    sameAccounts(transfer, [boostVault, wsol, poolQuote, vaultAuthority]) &&
+    burn?.data.length === 9 && sameAccounts(burn, [poolBase, mint, pool]),
+    "boost-cpi-account-mismatch");
+  assert(transfer.data.readBigUInt64LE(1) === quote && burn.data.readBigUInt64LE(1) === base,
+    "boost-cpi-amount-mismatch");
+  const price = quote * 10n ** BigInt(9 + market.decimals) / base;
+  assert(price > 0n, "swap-below-price-resolution");
+  return { base: String(base), quote: String(quote), price: String(price), side: "buy",
+    instruction: "boost_buy_and_burn", amountProof: "spl-cpi-burn", kind: "boost-buy-burn",
+    userQuote: String(quote), vaultQuote: String(quote), buyback: "0" };
 }
 
 export function decodeSwaps(tx, signature, market, order, revision) {
@@ -257,6 +306,16 @@ export function decodeSwaps(tx, signature, market, order, revision) {
     if (ix.program !== amm) continue;
     if (ix.data.subarray(0, 8).equals(eventCpi)) {
       const tag = ix.data.subarray(8, 16);
+      if (tag.equals(boostEvent)) {
+        // The pool field is at byte 72 of this event payload.
+        assert(ix.data.length >= 120, "short-boost-event");
+        if (keyAt(ix.data, 16 + 72) !== market.pool) continue;
+        const target = swaps.get(parent);
+        assert(target?.boost && ix.accounts.length === 1 && ix.accounts[0] === eventAuthority &&
+          target.boostEvents.length === 0, "unmatched-boost-event");
+        target.boostEvents.push(ix);
+        continue;
+      }
       const side = Object.keys(eventTags).find(kind => eventTags[kind].equals(tag));
       if (!side) continue;
       assert(ix.data.length >= 160, "short-swap-event");
@@ -279,6 +338,21 @@ export function decodeSwaps(tx, signature, market, order, revision) {
       continue;
     }
     if (ix.accounts[0] !== market.pool) continue;
+    if (tag === boostBuy) {
+      assert(reviewedAmm(revision, tx.slot), "unsupported-boost-revision");
+      const vaultAuthority = PublicKey.findProgramAddressSync([Buffer.from("boost_vault"), expected.pool.toBuffer()], AMM)[0];
+      assert(ix.data.length === 24 && ix.accounts.length === 13 &&
+        ix.accounts[2] === String(expected.global) && ix.accounts[3] === market.mint &&
+        ix.accounts[4] === wsol && ix.accounts[5] === String(expected.baseVault) &&
+        ix.accounts[6] === String(expected.quoteVault) && ix.accounts[7] === String(vaultAuthority) &&
+        ix.accounts[8] === String(associatedToken(vaultAuthority, WSOL)) &&
+        ix.accounts[9] === baseProgram && ix.accounts[10] === tokenProgram &&
+        ix.accounts[11] === eventAuthority && ix.accounts[12] === amm &&
+        new Set([ix.accounts[5], ix.accounts[6], ix.accounts[8]]).size === 3,
+        "boost-account-identity");
+      swaps.set(ix, { boost: true, side: "buy", parent: ix, tokenCalls: [], nestedTokenCalls: [], events: [], boostEvents: [] });
+      continue;
+    }
     assert(trade || nonSwaps.has(tag), "unreviewed-pool-instruction");
     if (!trade) continue;
     const tokenIndex = trade.retained ? 9 : 11;
@@ -290,6 +364,11 @@ export function decodeSwaps(tx, signature, market, order, revision) {
   return [...swaps].flatMap(([parent, swap]) => {
     assert(swap.events.length, "swap-event-missing");
     swap.ambiguous = ambiguous.has(parent.outer);
+    if (swap.boost) {
+      const event = decodeBoost(swap, market, tx.slot, revision);
+      const ix = swap.events[0];
+      return [{ ...event, signature, slot: tx.slot, order, time: tx.blockTime, outer: ix.outer, inner: ix.inner }];
+    }
     return swap.events.map(ix => {
       const side = ix.data.subarray(8, 16).equals(eventTags.buy) ? "buy" : "sell";
       return { ...swapEvent(ix.data.subarray(16), side, market, parent.accounts[swap.multi ? 0 : 1], swap, tx.slot, revision),
