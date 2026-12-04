@@ -1,34 +1,28 @@
 // Read-only candidate selection. Historical Pump.fun hints are seeds, NOT a
 // live official Trending feed. Recent finalized swap samples rank the subset.
 import {readFileSync,mkdirSync,mkdtempSync,writeFileSync} from "node:fs";
-import {join} from "node:path";
+import {join,dirname} from "node:path";
 import {PublicKey} from "@solana/web3.js";
 import {configuredGovernor} from "./governor.mjs";
 import {compatibility,mainnetRead,sourceEngine} from "./source.mjs";
 import {storeAt} from "./store.mjs";
-import {assert,asAddress,TROLL,decodeSwaps} from "./wire.mjs";
+import {assert,asAddress,decodeSwaps} from "./wire.mjs";
 import {canonicalPool,observe,TOKEN,TOKEN_2022} from "../live/pumpswap.mjs";
 import {activitySample,rankActivity} from "./activity-rank.mjs";
 
-const hints=[
- "DLGRpmkMGr7J4KD1xR5x2XjaGeQH64PLFQkyxNNSpump",
- "F5tfztTnE4sYsMhZT5KrFpWvHmYSfJZoRjCuxKPbpump",
- "8oosbx7jJrZxm5m4ThKhBpvwwG4QpoAe6i4GiG19pump",
- "4nudep46jxo3zfFX17dtVGDSrw2PGGHuVioxXLbypump",
- "CM65K38bqGePYkNQBjGRRDYMhyxgh9xTQg2HPQTFpump",
- "7SL2VnfYsChvog5oQY9Nmtqu1wceaMiQzWoqoLQpump",
- "BJL6UgRceGFc5JVtX7EPrVQdCbertqNtyVdAFWyHETCH",
- "9TKbd3VFaMSXsEAicD9JVQWpWwAoLi4fSgWmZL2cpump",
- "2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM",
- "52a6B3qpwGN9daQBTu8kvbXQVgThuiGMJE1mmCEgpump",
- "38M2z4UCfZEkUHFzD48vhKQhFhNyRGto8pZbLjNipump"
-];
+import {MARKET_SEEDS,RETIRED_MINTS,screenCommercial} from "./commercial-rank.mjs";
 const emit=(kind,data)=>console.log(JSON.stringify({kind,...data},(_,v)=>typeof v==="bigint"?String(v):v));
 const safe=e=>/^[a-z0-9-]{1,100}$/.test(e?.message??"")?e.message:"shortlist-review-failed";
 let store,governor,calls=0,credits=0;
 try{
-  const mints=[...new Set([TROLL,...(process.env.DARDO_TRENDING_MINTS??"").split(/[\s,]+/).filter(Boolean),...hints])];
+  const report=JSON.parse(readFileSync(process.argv[2]??"","utf8"));
+  assert(report.source==="DEX Screener public token-pair endpoint"&&Number.isSafeInteger(report.observedAt)&&
+    Date.now()>=report.observedAt&&Date.now()-report.observedAt<=300000,"commercial-report-stale");
+  const raw=JSON.parse(readFileSync(join(dirname(process.argv[2]),"pairs.json"),"utf8"));
+  const rankedCommercial=screenCommercial(MARKET_SEEDS,raw,report.observedAt);
+  const mints=rankedCommercial.filter(r=>r.commercialPass&&r.launchpad==="pump.fun"&&!RETIRED_MINTS.has(r.mint)).map(r=>r.mint);
   assert(mints.length<=24&&mints.every(asAddress),"invalid-trending-mints");
+  if(!mints.length){emit("PRODUCT_SHORTLIST_COMPLETE",{ranked:[],blocked:[],requested:0,scope:"no-commercial-pass",executionAuthorized:false});process.exit(0);}
   governor=configuredGovernor();
   assert(governor&&process.env.HELIUS_API_KEY,"developer-mainnet-unconfigured");
   const rpc=mainnetRead(process.env.HELIUS_API_KEY,{take(method,params,priority){
@@ -83,14 +77,14 @@ try{
       const age=observation.timestamp-BigInt(proof.time);
       const row={...activitySample(mint,events,{from,through,checked,excluded}),symbol:item.symbol,name:item.name,pool:proof.pool,
         migration:proof.signature,createdAt:proof.time,depth:String(observation.depth),mark:String(observation.mark),sourceSlot:String(observation.sourceSlot),
-        age:String(age),proposedCap:age>=21600n&&observation.depth>=1000000000n?10:age>=3600n&&observation.depth>=1000000000n?5:0,
-        hintSource:"previous-observation-or-operator",sourceCompatible:true,exclusions};
+        age:String(age),proposedCap:null, commercial:rankedCommercial.find(r=>r.mint===mint)?.best??null,
+        hintSource:"commercial-screened-curated-pump",sourceCompatible:true,exclusions};
       rows.push(row);emit("ACTIVITY_CANDIDATE",row);
     }catch(e){const row={mint,reason:safe(e)};blocked.push(row);emit("ACTIVITY_BLOCKED",row);}
   }
   const end=await guard.check();
   assert(JSON.stringify(before.revisions)===JSON.stringify(end.revisions),"source-revision-changed");
-  const ranked=rankActivity(rows);
+  const ranked=rankActivity(rows).sort((a,b)=>(b.commercial?.marketCapUsd??0)-(a.commercial?.marketCapUsd??0));
   const result={from,through,revisions:end.revisions,ranked,blocked,requested:mints.length,
     scope:"bounded-finalized-receipt-sample-not-complete-volume-or-official-trending",executionAuthorized:false};
   writeFileSync(join(dir,"shortlist.json"),JSON.stringify(result,null,2));
