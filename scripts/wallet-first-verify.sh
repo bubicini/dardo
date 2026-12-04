@@ -20,7 +20,7 @@ echo WALLET_FIRST_LOCAL_SETTLEMENT_PASS
 PILOT="$PWD/.dardo-data/wallet-first-pilot"
 mkdir -p "$PILOT"
 cargo-build-sbf --arch v3 --tools-version v1.57 --skip-tools-install --manifest-path programs/adaptive-perps/Cargo.toml --sbf-out-dir "$PILOT" --features devnet-troll-pilot -- --locked
-DARDO_PILOT_IDL="$OUT/adaptive_perps.json" DARDO_PILOT_ELF="$PILOT/adaptive_perps.so" DARDO_PILOT_EXPECT=1 node --experimental-strip-types --test tests/integration/devnet-100x-pilot.test.cjs
+DARDO_PILOT_IDL="$OUT/adaptive_perps.json" DARDO_PILOT_ELF="$PILOT/adaptive_perps.so" DARDO_PILOT_EXPECT=1 DARDO_PILOT_WALLET_CLOSE=1 node --experimental-strip-types --test tests/integration/devnet-100x-pilot.test.cjs
 sha256sum "$PILOT/adaptive_perps.so" "$OUT/adaptive_perps.json"
 wc -c "$PILOT/adaptive_perps.so"
 echo WALLET_FIRST_CANDIDATE_LOCAL_PASS
