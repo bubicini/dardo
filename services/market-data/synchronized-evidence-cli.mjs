@@ -3,6 +3,7 @@
 // Capture both pool states and vaults in ONE finalized RPC context.
 import { PublicKey } from "@solana/web3.js";
 import { createHash } from "node:crypto";
+import { utils } from "@coral-xyz/anchor";
 import { mkdirSync,mkdtempSync,writeFileSync,appendFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -66,16 +67,37 @@ try{
     const r=await rpc("getMultipleAccounts",[[String(CLMM),String(pd)],{...final,dataSlice:{offset:0,length:45}}],1);
     const e=Buffer.from(r.value[0].data[0],"base64"),d=raw(r.value[1],loader,45);
     assert(r.value[0].executable&&r.value[0].owner===String(loader)&&e.length===36&&e.readUInt32LE(0)===2&&key(e,4).equals(pd)&&d.length===45&&d.readUInt32LE(0)===3,"clmm-programdata");
-    return d.toString("hex");
+    const slot=Number(d.readBigUInt64LE(4));
+    assert(Number.isSafeInteger(slot)&&slot<=r.context.slot&&d[12]<=1,"invalid-clmm-deployment");
+    return {header:d.toString("hex"),slot,context:r.context.slot,space:r.value[1].space??null};
   }
-  const clmm=await clmmHeader();
+  async function clmmFingerprint(){
+    const start=await clmmHeader(),h=createHash("sha256");
+    const limit=10*1024*1024,chunk=2*1024*1024;
+    let offset=0,floor=start.context;
+    if(start.space!==null)assert(Number.isSafeInteger(start.space)&&start.space>49&&start.space<=limit,"clmm-elf-size");
+    for(;;){
+      const length=Math.min(chunk,limit-offset+1);
+      const r=await rpc("getAccountInfo",[String(pd),{...final,minContextSlot:floor,dataSlice:{offset,length}}],1);
+      const d=raw(r.value,loader,0);
+      assert(r.context.slot>=floor&&d.length<=length&&offset+d.length<=limit,"clmm-elf-changed");
+      if(start.space!==null)assert(d.length===Math.max(0,Math.min(length,start.space-offset)),"clmm-elf-size");
+      if(offset===0)assert(d.length>49&&d.subarray(0,45).toString("hex")===start.header&&d.subarray(45,49).equals(Buffer.from([127,69,76,70])),"clmm-elf-header");
+      h.update(offset===0?d.subarray(45):d);offset+=d.length;floor=r.context.slot;
+      if(d.length<length||offset===start.space)break;
+    }
+    const end=await clmmHeader();
+    assert(end.context>=floor&&end.header===start.header&&end.space===start.space,"clmm-elf-changed");
+    return {program:String(CLMM),programData:String(pd),slot:start.slot,header:start.header,payloadSha:h.digest("hex"),context:end.context};
+  }
+  const clmm=await clmmFingerprint();
   const candidates=[];
   for(const mintText of mints){
     phase="discover:"+mintText;
     const mint=new PublicKey(mintText);
     const pair=[mint,WSOL].sort((a,b)=>Buffer.compare(a.toBuffer(),b.toBuffer()));
     const r=await rpc("getProgramAccountsV2",[String(CLMM),{...final,withContext:true,limit:40,
-      filters:[{memcmp:{offset:73,bytes:String(pair[0])}},{memcmp:{offset:105,bytes:String(pair[1])}}]}],3);
+      filters:[{memcmp:{offset:0,bytes:utils.bytes.bs58.encode(tag)}},{memcmp:{offset:73,bytes:String(pair[0])}},{memcmp:{offset:105,bytes:String(pair[1])}}]}],3);
     assert(Number.isSafeInteger(r.context?.slot)&&Array.isArray(r.value?.accounts)&&r.value.accounts.length<=40,"invalid-clmm-page");
     const pools=[];
     for(const row of r.value.accounts)try{pools.push(clmmPool(row.pubkey,row.account,mint));}catch(e){emit("POOL_QUARANTINED",{mint:mintText,pool:row.pubkey,reason:e.message});}
@@ -89,7 +111,7 @@ try{
   emit("CLMM_CANDIDATES",{candidates,completeInventory:false,pricingApproved:false});
   // At most two different mints, ranked by secondary gross balance. No
   // threshold converts these observations into an execution eligibility claim.
-  const selected=[...new Map(candidates.slice().reverse().map(x=>[x.mint,x])).values()].sort((a,b)=>BigInt(a.grossQuote)>BigInt(b.grossQuote)?-1:1).slice(0,2);
+  const selected=[];for(const c of candidates){if(BigInt(c.grossQuote)>0n&&!selected.some(x=>x.mint===c.mint))selected.push(c);if(selected.length===2)break;}
   assert(selected.length>0,"no-secondary-candidates");
   const identities=[];
   for(const c of selected){
@@ -113,12 +135,13 @@ try{
     if(lastTime!==null&&(time-lastTime<5||time-lastTime>10))gaps++;
     appendFileSync(join(dir,"snapshots.ndjson"),JSON.stringify({slot:r.context.slot,time,accounts:r.value})+"\n");
     accepted++;lastSlot=r.context.slot;lastTime=time;
+    if(accepted%10===0)emit("SYNC_PROGRESS",{directory:dir,accepted,gaps,lastSlot});
     if(i+1<count)await sleep(5500);
   }
   phase="revision-after";
-  const after=await compatibility(rpc).fingerprint(),end=await clmmHeader();
-  assert(JSON.stringify(before.revisions)===JSON.stringify(after.revisions)&&clmm===end,"source-revision-changed");
-  const summary={directory:dir,accepted,gaps,identities,lastSlot,completeInventory:false,pricingApproved:false,executionAuthorized:false,clmmFullElfVerified:false};
+  const after=await compatibility(rpc).fingerprint(),end=await clmmFingerprint();
+  assert(JSON.stringify(before.revisions)===JSON.stringify(after.revisions)&&clmm.header===end.header&&clmm.payloadSha===end.payloadSha,"source-revision-changed");
+  const summary={directory:dir,accepted,gaps,identities,lastSlot,completeInventory:false,pricingApproved:false,executionAuthorized:false,clmmFingerprint:clmm,clmmFullElfFingerprintCaptured:true};
   writeFileSync(join(dir,"summary.json"),JSON.stringify(summary,null,2));
   emit("SYNCHRONIZED_RAW_EVIDENCE",summary);
 }catch(e){emit("SYNC_BLOCKED",{phase,reason:/^[a-z0-9-]{1,100}$/.test(e.message)?e.message:"capture-failed",executionAuthorized:false});process.exitCode=1;}
