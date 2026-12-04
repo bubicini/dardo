@@ -67,6 +67,15 @@ pub mod adaptive_perps {
         instructions::oracle::update_price(ctx, update)
     }
 
+    pub fn initialize_dual_source(ctx:Context<InitializeDualSource>,pool:Pubkey,source_program:Pubkey,publisher:Pubkey,
+        created_at:i64,max_leverage:u8,max_disagreement_bps:u16,evidence_hash:[u8;32])->Result<()> {
+        instructions::oracle::initialize_dual_source(ctx,pool,source_program,publisher,created_at,max_leverage,max_disagreement_bps,evidence_hash)
+    }
+
+    pub fn update_dual_price(ctx:Context<UpdateDualPrice>,first:PriceUpdate,second:PriceUpdate)->Result<()> {
+        instructions::oracle::update_dual_price(ctx,first,second)
+    }
+
     pub fn publish_fixture_price(
         ctx: Context<PublishFixturePrice>,
         sequence: u64,

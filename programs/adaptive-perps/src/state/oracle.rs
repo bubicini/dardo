@@ -4,6 +4,25 @@ use crate::math::valid_price;
 
 pub const PRICE_FEED: &[u8] = b"price-feed";
 pub const SOURCE_CONFIG: &[u8] = b"source-config";
+pub const DUAL_SOURCE: &[u8] = b"dual-source";
+pub const DUAL_FEED: &[u8] = b"dual-price-feed";
+
+#[account]
+#[derive(InitSpace)]
+pub struct DualSourceConfig {
+    pub market: Pubkey,
+    pub primary: Pubkey,
+    pub pool: Pubkey,
+    pub source_program: Pubkey,
+    pub publisher: Pubkey,
+    pub created_at: i64,
+    pub max_disagreement_bps: u16,
+    pub max_leverage: u8,
+    // Governance commits to an external reviewed evidence artifact.
+    // Nonzero hash does NOT establish economic independence on chain.
+    pub evidence_hash: [u8;32],
+}
+
 pub const HISTORY: usize = 64;
 const MIN_CADENCE: i64 = 5;
 const MAX_GAP: i64 = 10;
@@ -87,6 +106,23 @@ pub struct PriceFeed {
     pub len: u8,
     pub padding: u8,
     pub history: [Observation; HISTORY],
+}
+
+#[account(zero_copy)]
+#[repr(C)]
+pub struct DualPriceFeed {
+    pub inner: PriceFeed,
+    pub secondary_publisher: Pubkey,
+}
+
+#[event]
+pub struct DualPriceObserved {
+    pub market: Pubkey,
+    pub sequence: u64,
+    pub primary_mark: u128,
+    pub secondary_mark: u128,
+    pub disagreement_bps: u16,
+    pub status: OracleStatus,
 }
 
 #[derive(Clone, Copy)]

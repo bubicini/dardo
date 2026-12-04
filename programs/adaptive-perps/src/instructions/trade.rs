@@ -149,6 +149,7 @@ fn process_open(
     let priced = signed_mark(
         feed,
         book.market,
+        book.max_leverage,
         intent.sequence,
         intent.expires_at_slot,
         true,
@@ -267,6 +268,7 @@ pub fn close_position(
     let priced = signed_mark(
         &accounts.feed,
         accounts.book.market,
+        accounts.book.max_leverage,
         intent.sequence,
         intent.expires_at_slot,
         false,
@@ -293,6 +295,7 @@ pub fn close_delegated(
     let priced = signed_mark(
         &trade.feed,
         trade.book.market,
+        trade.book.max_leverage,
         intent.sequence,
         intent.expires_at_slot,
         false,
@@ -306,6 +309,7 @@ pub fn settle_position(ctx: Context<FinishPosition>, _nonce: u64) -> Result<()> 
         ctx.accounts.book.market,
         &Clock::get()?,
         false,
+        ctx.accounts.book.max_leverage,
     )?;
     finish(ctx.accounts, priced, true, 0)
 }
@@ -327,6 +331,7 @@ fn finish(
         actor,
         owner,
     } = accounts;
+    priced.require_independent_actor(owner.key())?;
     priced.require_independent_actor(actor.key())?;
     verify_vaults(book, lp_vault, margin_vault, fee_vault)?;
     let original = Position::restore(
@@ -410,13 +415,14 @@ fn quote_sequence_allowed(signed: u64, current: u64) -> bool {
 fn signed_mark(
     feed: &AccountInfo,
     market: Pubkey,
+    book_cap: u8,
     sequence: u64,
     deadline: u64,
     opening: bool,
 ) -> Result<UsableMark> {
     let clock = Clock::get()?;
     require!(clock.slot <= deadline, CustodyError::QuoteExpired);
-    let priced = read_mark(feed, market, &clock, opening)?;
+    let priced = read_mark(feed, market, &clock, opening,book_cap)?;
     require!(quote_sequence_allowed(sequence, priced.sequence), CustodyError::WrongSequence);
     Ok(priced)
 }

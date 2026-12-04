@@ -22,7 +22,7 @@ function derive(prefix: string, ...seeds: Uint8Array[]) {
   return PublicKey.findProgramAddressSync([Buffer.from(prefix), ...seeds], DARDO_PROGRAM_ID)[0];
 }
 
-export type SourceMode = "fixture" | "live";
+export type SourceMode = "fixture" | "live" | "dual";
 export type SourceNetwork = "mainnet" | "devnet";
 
 export function marketAccounts(market: PublicKey, mode: SourceMode = "fixture") {
@@ -32,7 +32,7 @@ export function marketAccounts(market: PublicKey, mode: SourceMode = "fixture") 
     lpVault: derive("lp-vault", key),
     marginVault: derive("margin-vault", key),
     feeVault: derive("fee-vault", key),
-    feed: derive(mode === "live" ? "price-feed" : "fixture-feed", key),
+    feed: derive(mode === "dual" ? "dual-price-feed" : mode === "live" ? "price-feed" : "fixture-feed", key),
   };
 }
 

@@ -95,6 +95,101 @@ pub fn update_price(ctx: Context<UpdatePrice>, update: PriceUpdate) -> Result<()
     Ok(())
 }
 
+// Irreversible mode switch in this candidate, only on an empty paused
+// reserved-policy market. All settlement paths subsequently require the
+// canonical dual feed; a legacy single-source feed cannot be substituted.
+pub fn initialize_dual_source(ctx: Context<InitializeDualSource>, pool:Pubkey, source_program:Pubkey,
+    publisher:Pubkey, created_at:i64,max_leverage:u8,max_disagreement_bps:u16,evidence_hash:[u8;32]) -> Result<()> {
+    let a=ctx.accounts;
+    let book=&mut a.book;
+    let primary=&a.primary;
+    require!(book.terms.cap==0 && !book.active && book.reserved==0 && book.long_oi==0 && book.short_oi==0
+        && book.max_leverage<=10 && matches!(max_leverage,25|50|100) && max_leverage<=a.config.max_leverage,
+        CustodyError::RiskLimit);
+    require!(primary.network==SourceNetwork::Mainnet && primary.version==1 &&
+        pool!=Pubkey::default() && pool!=primary.pool && pool!=source_program &&
+        source_program!=Pubkey::default() && source_program!=primary.source_program &&
+        publisher!=Pubkey::default() && publisher!=primary.publisher && publisher!=a.config.admin &&
+        publisher!=a.config.risk_authority && publisher!=pool && publisher!=source_program &&
+        evidence_hash.iter().any(|x|*x!=0) && (1..=10).contains(&max_disagreement_bps),
+        OracleError::WrongSource);
+    require!(created_at>0 && created_at<=Clock::get()?.unix_timestamp,OracleError::InvalidTimestamp);
+    a.secondary.set_inner(DualSourceConfig {market:book.market,primary:primary.key(),pool,source_program,
+        publisher,created_at,max_disagreement_bps,max_leverage,evidence_hash});
+    let mut feed=a.feed.load_init()?;
+    feed.inner.market=book.market;
+    feed.inner.source=primary.key();
+    feed.inner.publisher=primary.publisher;
+    feed.inner.source_created_at=primary.created_at.max(created_at);
+    feed.inner.status=OracleStatus::Warmup as u8;
+    feed.secondary_publisher=publisher;
+    book.max_leverage=max_leverage;
+    Ok(())
+}
+
+pub fn update_dual_price(ctx:Context<UpdateDualPrice>, mut first:PriceUpdate, second:PriceUpdate)->Result<()> {
+    let a=ctx.accounts;
+    let secondary=&a.secondary;
+    let mut feed=a.feed.load_mut()?;
+    require_keys_eq!(feed.inner.market,a.primary.market,OracleError::WrongSource);
+    require_keys_eq!(feed.inner.source,a.primary.key(),OracleError::WrongSource);
+    require_keys_eq!(feed.inner.publisher,a.primary_publisher.key(),OracleError::WrongSource);
+    require_keys_eq!(feed.secondary_publisher,a.secondary_publisher.key(),OracleError::WrongSource);
+    require!(second.pool==secondary.pool && second.source_program==secondary.source_program &&
+        second.version==1 && second.network==SourceNetwork::Mainnet &&
+        first.source_slot==second.source_slot && first.timestamp==second.timestamp &&
+        first.sequence==second.sequence && first.timestamp>=secondary.created_at,
+        OracleError::WrongSource);
+    require!(crate::math::valid_price(first.mark)&&crate::math::valid_price(second.mark),OracleError::BadObservation);
+    let primary_mark=first.mark;
+    let low=first.mark.min(second.mark);
+    let diff=first.mark.abs_diff(second.mark);
+    let product=diff.checked_mul(10_000).ok_or(OracleError::BadObservation)?;
+    let disagreement=u16::try_from(product/low+u128::from(product%low!=0)).unwrap_or(u16::MAX);
+    first.mark=low+diff/2;
+    first.depth=first.depth.min(second.depth);
+    first.volatility_bps=first.volatility_bps.max(second.volatility_bps).max(disagreement);
+    first.source_valid=first.source_valid && second.source_valid && first.depth>0 &&
+        disagreement<=secondary.max_disagreement_bps;
+    // A signed disagreement is committed as a HALTED observation, not an
+    // instruction error that would leave the previous price falsely healthy.
+    let assessment=feed.inner.record(&a.primary,first,Clock::get()?.unix_timestamp)?;
+    emit!(DualPriceObserved{market:feed.inner.market,sequence:feed.inner.latest.sequence,primary_mark,
+        secondary_mark:second.mark,disagreement_bps:disagreement,status:assessment.status});
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct InitializeDualSource<'info> {
+    #[account(seeds=[CONFIG_SEED],bump=config.bump,has_one=admin,has_one=risk_authority)]
+    pub config:Box<Account<'info,GlobalConfig>>,
+    #[account(mut,seeds=[BOOK,book.market.as_ref()],bump,has_one=config)]
+    pub book:Box<Account<'info,MarketBook>>,
+    #[account(seeds=[SOURCE_CONFIG,book.market.as_ref()],bump,constraint=primary.market==book.market)]
+    pub primary:Box<Account<'info,SourceConfig>>,
+    #[account(init,payer=admin,space=8+DualSourceConfig::INIT_SPACE,seeds=[DUAL_SOURCE,book.market.as_ref()],bump)]
+    pub secondary:Box<Account<'info,DualSourceConfig>>,
+    #[account(init,payer=admin,space=8+core::mem::size_of::<DualPriceFeed>(),seeds=[DUAL_FEED,book.market.as_ref()],bump)]
+    pub feed:AccountLoader<'info,DualPriceFeed>,
+    #[account(mut)]
+    pub admin:Signer<'info>,
+    pub risk_authority:Signer<'info>,
+    pub system_program:Program<'info,System>,
+}
+
+#[derive(Accounts)]
+pub struct UpdateDualPrice<'info> {
+    #[account(seeds=[SOURCE_CONFIG,primary.market.as_ref()],bump,constraint=primary.publisher==primary_publisher.key())]
+    pub primary:Box<Account<'info,SourceConfig>>,
+    #[account(seeds=[DUAL_SOURCE,primary.market.as_ref()],bump,constraint=secondary.market==primary.market,
+        constraint=secondary.primary==primary.key(),constraint=secondary.publisher==secondary_publisher.key())]
+    pub secondary:Box<Account<'info,DualSourceConfig>>,
+    #[account(mut,seeds=[DUAL_FEED,primary.market.as_ref()],bump)]
+    pub feed:AccountLoader<'info,DualPriceFeed>,
+    pub primary_publisher:Signer<'info>,
+    pub secondary_publisher:Signer<'info>,
+}
+
 pub struct UsableMark {
     pub mark: u128,
     pub sequence: u64,
@@ -103,12 +198,13 @@ pub struct UsableMark {
     pub volatility_bps: u16,
     pub source_cap: u8,
     publisher: Option<Pubkey>,
+    secondary_publisher: Option<Pubkey>,
 }
 
 impl UsableMark {
     pub fn require_independent_actor(&self, actor: Pubkey) -> Result<()> {
         require!(
-            self.publisher != Some(actor),
+            self.publisher != Some(actor) && self.secondary_publisher != Some(actor),
             OracleError::PublisherConflict
         );
         Ok(())
@@ -120,40 +216,39 @@ pub fn read_mark(
     market: Pubkey,
     clock: &Clock,
     opening: bool,
+    book_cap: u8,
 ) -> Result<UsableMark> {
     require_keys_eq!(*feed.owner, crate::ID, OracleError::InvalidFeed);
     let data = feed.try_borrow_data()?;
     let mut bytes: &[u8] = &data;
     let live = Pubkey::find_program_address(&[PRICE_FEED, market.as_ref()], &crate::ID).0;
-    if feed.key() == live {
-        require!(
-            bytes.starts_with(PriceFeed::DISCRIMINATOR),
-            OracleError::InvalidFeed
-        );
-        let feed = bytemuck::try_from_bytes::<PriceFeed>(&bytes[PriceFeed::DISCRIMINATOR.len()..])
-            .map_err(|_| OracleError::InvalidFeed)?;
-        require_keys_eq!(feed.market, market, OracleError::InvalidFeed);
-        let assessment = feed.effective(clock.unix_timestamp);
+    let dual=Pubkey::find_program_address(&[DUAL_FEED,market.as_ref()],&crate::ID).0;
+    if feed.key()==live || feed.key()==dual {
+        let (price_feed,second,cap)=if feed.key()==dual {
+            require!(book_cap>10 && bytes.starts_with(DualPriceFeed::DISCRIMINATOR),OracleError::InvalidFeed);
+            let dual=bytemuck::try_from_bytes::<DualPriceFeed>(&bytes[DualPriceFeed::DISCRIMINATOR.len()..])
+                .map_err(|_|OracleError::InvalidFeed)?;
+            require!(dual.secondary_publisher!=Pubkey::default() && dual.secondary_publisher!=dual.inner.publisher,OracleError::InvalidFeed);
+            (&dual.inner,Some(dual.secondary_publisher),book_cap)
+        } else {
+            require!(book_cap<=10 && bytes.starts_with(PriceFeed::DISCRIMINATOR),OracleError::InvalidFeed);
+            let price=bytemuck::try_from_bytes::<PriceFeed>(&bytes[PriceFeed::DISCRIMINATOR.len()..])
+                .map_err(|_|OracleError::InvalidFeed)?;
+            (price,None,10)
+        };
+        require_keys_eq!(price_feed.market,market,OracleError::InvalidFeed);
+        let assessment=price_feed.effective(clock.unix_timestamp);
         match assessment.status {
             OracleStatus::Warmup => return err!(OracleError::Warmup),
             OracleStatus::Halted => return err!(OracleError::Halted),
             OracleStatus::ReduceOnly if opening => return err!(OracleError::ReduceOnly),
-            _ => {}
+            _=>{}
         }
-        let age = clock
-            .unix_timestamp
-            .checked_sub(feed.source_created_at)
-            .and_then(|age| u64::try_from(age).ok())
-            .ok_or(OracleError::InvalidTimestamp)?;
-        return Ok(UsableMark {
-            mark: feed.latest.mark(),
-            sequence: feed.latest.sequence,
-            depth: feed.depth,
-            age,
-            volatility_bps: assessment.volatility_bps,
-            source_cap: 10,
-            publisher: Some(feed.publisher),
-        });
+        let age=clock.unix_timestamp.checked_sub(price_feed.source_created_at)
+            .and_then(|age|u64::try_from(age).ok()).ok_or(OracleError::InvalidTimestamp)?;
+        return Ok(UsableMark{mark:price_feed.latest.mark(),sequence:price_feed.latest.sequence,
+            depth:price_feed.depth,age,volatility_bps:assessment.volatility_bps,source_cap:cap,
+            publisher:Some(price_feed.publisher),secondary_publisher:second});
     }
 
     let fixture = Pubkey::find_program_address(&[FIXTURE_FEED, market.as_ref()], &crate::ID).0;
@@ -168,6 +263,7 @@ pub fn read_mark(
         volatility_bps: 0,
         source_cap: 100,
         publisher: None,
+        secondary_publisher: None,
     })
 }
 

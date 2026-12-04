@@ -81,6 +81,7 @@ pub fn activate_market(ctx: Context<ActivateMarket>) -> Result<()> {
         ctx.accounts.book.market,
         &Clock::get()?,
         true,
+        ctx.accounts.book.max_leverage,
     )?;
     let book = &mut ctx.accounts.book;
     require!(
