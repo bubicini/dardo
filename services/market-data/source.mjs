@@ -11,7 +11,11 @@ const global = PublicKey.findProgramAddressSync([Buffer.from("global")], PUMP)[0
 const finalized = { commitment: "finalized" };
 const methods = new Set(["getGenesisHash", "getMultipleAccounts", "getAccountInfo", "getSignaturesForAddress", "getTransaction", "getBlock", "getSlot", "getBlockTime"]);
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-const sha256 = data => createHash("sha256").update(data).digest("hex");
+// Solana accounts can be up to 10 MiB; base64 for a full account can
+// exceed the bounded RPC response size. Read immutable finalized revisions
+// in 2 MiB slices and bracket the hash with ProgramData header checks.
+const programChunk = 2 * 1024 * 1024;
+const maxProgramData = 10 * 1024 * 1024;
 const signaturePattern = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
 const historyPage = 12;
 const known = new Map([[TROLL, TROLL_MIGRATION]]);
@@ -134,6 +138,7 @@ export function compatibility(rpc, pins, clock = Date.now) {
     assert(Number.isSafeInteger(response.context.slot) && response.context.slot >= previousSlot, "stale-compatibility-context");
     previousSlot = response.context.slot;
     const results = [];
+    let downloaded = false;
     for (const [i, program] of programs.entries()) {
       const executable = info(response.value[i]), data = info(response.value[i + 2]), address = dataAddresses[i];
       assert(executable?.owner.equals(loader) && executable.executable && executable.data.length === 36 &&
@@ -150,18 +155,55 @@ export function compatibility(rpc, pins, clock = Date.now) {
         pin.idl === IDL_REVISION && /^[a-f0-9]{64}$/.test(pin.payloadSha), "unapproved-program-revision");
       let payloadSha = old?.payloadSha;
       if (capture || !payloadSha) {
-        const full = await rpc("getAccountInfo", [address.toBase58(), { ...finalized, minContextSlot: previousSlot, encoding: "base64" }], 1);
-        const bytes = info(full.value);
-        assert(full.context.slot >= previousSlot && bytes?.owner.equals(loader) && !bytes.executable &&
-          bytes.data.length > 49 && bytes.data.subarray(0, 45).equals(data.data) &&
-          bytes.data.subarray(45, 49).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46])), "source-elf-changed");
-        payloadSha = sha256(bytes.data.subarray(45));
+        downloaded = true;
+        const hash = createHash("sha256");
+        let offset = 0;
+        let size = data.space;
+        if (size !== undefined) assert(Number.isSafeInteger(size) && size > 49 && size <= maxProgramData, "source-elf-size");
+        for (;;) {
+          const length = Math.min(programChunk, maxProgramData - offset + 1);
+          const part = await rpc("getAccountInfo", [address.toBase58(), {
+            ...finalized, minContextSlot: previousSlot, encoding: "base64", dataSlice: { offset, length },
+          }], 1);
+          const bytes = info(part.value);
+          assert(Number.isSafeInteger(part.context.slot) && part.context.slot >= previousSlot &&
+            bytes?.owner.equals(loader) && !bytes.executable && bytes.data.length <= length &&
+            offset + bytes.data.length <= maxProgramData, "source-elf-changed");
+          previousSlot = part.context.slot;
+          if (bytes.space !== undefined) {
+            assert(Number.isSafeInteger(bytes.space) && bytes.space > 49 && bytes.space <= maxProgramData &&
+              (size === undefined || bytes.space === size), "source-elf-size");
+            size = bytes.space;
+          }
+          if (size !== undefined) assert(bytes.data.length === Math.max(0, Math.min(length, size - offset)), "source-elf-size");
+          if (offset === 0) {
+            assert(bytes.data.length > 49 && bytes.data.subarray(0, 45).equals(data.data) &&
+              bytes.data.subarray(45, 49).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46])), "source-elf-changed");
+          }
+          hash.update(offset === 0 ? bytes.data.subarray(45) : bytes.data);
+          offset += bytes.data.length;
+          if (bytes.data.length < length || offset === size) break;
+        }
+        payloadSha = hash.digest("hex");
       }
       if (!capture) assert(payloadSha === pin.payloadSha, "source-elf-mismatch");
       const result = { ...identity, payloadSha };
-      if (!capture) verified.set(identity.program, result);
       results.push(result);
     }
+    if (downloaded) {
+      // Both programs must still have the exact original finalized headers
+      // after every slice. Do not cache or publish a mixed revision.
+      const end = await rpc("getMultipleAccounts", [[...programs, ...dataAddresses].map(String),
+        { ...finalized, minContextSlot: previousSlot, encoding: "base64", dataSlice: { offset: 0, length: 45 } }], 1);
+      assert(Number.isSafeInteger(end.context.slot) && end.context.slot >= previousSlot &&
+        end.value.length === response.value.length && end.value.every((raw, i) => {
+          const before = info(response.value[i]), after = info(raw);
+          return before && after && before.owner.equals(after.owner) && before.executable === after.executable &&
+            before.data.equals(after.data) && before.space === after.space;
+        }), "source-elf-changed");
+      previousSlot = end.context.slot;
+    }
+    if (!capture) for (const revision of results) verified.set(revision.program, revision);
     return { context: previousSlot, checkedAt: clock(), revisions: results };
   };
   return { check: () => checking ??= source().finally(() => { checking = undefined; }), fingerprint: () => source(true) };
