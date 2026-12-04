@@ -129,7 +129,7 @@ function validateChanges(original: Message, returned: Message, priceChanged: boo
   throw mismatch("unexplained legacy message change");
 }
 
-function decode(wire: Uint8Array) {
+export function decodeLegacyPacket(wire: Uint8Array) {
   if (!(wire instanceof Uint8Array) || !wire.length || wire.length > PACKET_DATA_SIZE) {
     throw new WalletSignatureError("Wallet returned an invalid transaction size.");
   }
@@ -164,17 +164,19 @@ function verifiesOwner(transaction: VersionedTransaction, message: Message, owne
 
 export function verifyWalletWire(approved: Message, returned: Uint8Array, owner: PublicKey, devnet: boolean) {
   const wire = Uint8Array.from(returned);
-  const { transaction, message } = decode(wire);
+  const { transaction, message } = decodeLegacyPacket(wire);
   const signature = transaction.signatures[0];
   if (!signature || !signature.some(Boolean)) throw new WalletSignatureError("Wallet returned a transaction with a missing signature.");
-  const approvedBytes = approved.serialize();
-  const returnedBytes = message.serialize();
-  const priceChanged = devnet && devnetPrice(approved) !== devnetPrice(message);
-  const firstGuard = sameBytes(approvedBytes, returnedBytes) ? undefined : validateChanges(approved, message, priceChanged, devnet);
+  const firstGuard = validateReviewedMessage(approved, message, devnet);
   if (!verifiesOwner(transaction, message, owner)) {
     throw new WalletSignatureError("Wallet returned a transaction with an invalid owner signature.");
   }
   return { transaction, message, signature, wire, firstGuard };
+}
+
+export function validateReviewedMessage(approved: Message, message: Message, devnet: boolean) {
+  const priceChanged = devnet && devnetPrice(approved) !== devnetPrice(message);
+  return sameBytes(approved.serialize(), message.serialize()) ? undefined : validateChanges(approved, message, priceChanged, devnet);
 }
 
 function budgetEntries(message: Message) {
@@ -274,9 +276,9 @@ export async function diagnoseBudgetReturn(
     category = error.message.replace(/ Review again and report this category if it persists\.$/, "");
   }
 
-  let packet: ReturnType<typeof decode>;
+  let packet: ReturnType<typeof decodeLegacyPacket>;
   try {
-    packet = decode(returned);
+    packet = decodeLegacyPacket(returned);
   } catch (error) {
     if (!(error instanceof WalletSignatureError)) throw error;
     throw new WalletSignatureError(`${prefix} ${error.message}`);

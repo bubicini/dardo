@@ -8,6 +8,7 @@ const deploymentSlot = 331168540n;
 const elfLength = 424248;
 const elfHash = "a89179ae024ac36aa5fc308251caa84cd0a3390ae66d8523514004a86d5148bb";
 
+export const lighthouseAccounts = [lighthouseProgram, programData] as const;
 export const guardAssertionLimit = 4;
 // borsh-derive 0.10.3 uses variant positions, independent of Rust repr values.
 const nonCpiLogs = new Set([0, 1, 2, 4, 5]);

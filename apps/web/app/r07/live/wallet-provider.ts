@@ -53,7 +53,7 @@ export function walletError(error: unknown, name: WalletName, fallback: string) 
 }
 
 export async function signReviewedTransaction(
-  session: WalletSession, transaction: Transaction, chain: SigningChain, onRequest?: () => void, diagnosticRpc?: Connection,
+  session: WalletSession, transaction: Transaction, chain: SigningChain, onRequest?: () => void, diagnosticRpc?: Connection, onWalletReturn?: () => void,
 ) {
   const approved = transaction.compileMessage();
   // Local inspector transactions stay on loopback. Some extensions do not
@@ -69,7 +69,10 @@ export async function signReviewedTransaction(
   const deadline = new Promise<never>((_resolve, reject) => {
     timeout = setTimeout(() => reject(new WalletSignatureError("The wallet signing request timed out. Close the prompt and review again.")), 120_000);
   });
-  const outputs = await Promise.race([request, deadline]).finally(() => clearTimeout(timeout));
+  const outputs = await Promise.race([request, deadline]).finally(() => {
+    clearTimeout(timeout);
+    onWalletReturn?.();
+  });
   if (!Array.isArray(outputs) || outputs.length !== 1) {
     throw new WalletSignatureError("Wallet returned an unexpected number of signed transactions.");
   }

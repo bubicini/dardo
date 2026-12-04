@@ -149,7 +149,7 @@ test(`${walletName} records Compute Budget diagnostics and discards exact and mo
   for (const [mutate, expected] of [
     [false, /Message passed the verifier.*RPC fee for returned message 5000 lamports/],
     ["physical-price", /Message passed the verifier.*price 100000.*23000 lamports/],
-    ["budget-price", /compute budget changed.*price 90000.*23000 lamports/],
+    ["budget-price", /compute budget changed.*price 90000.*18000 lamports.*RPC fee for returned message unavailable/],
     ["budget-with-guard", /compute budget changed.*Lighthouse instructions 1, decoded Lamports assertions 1/],
   ]) {
     await page.evaluate(value => { window.terminalTest.mutate = value; }, mutate);
@@ -376,6 +376,34 @@ test(`${walletName} fails closed on wrong cluster, declined signature, account c
 });
 
 }
+
+test("switching provider during a scoped owner read keeps the old review from reopening", async ({ page }) => {
+  const fixture = await createTerminalFixture();
+  await attachTerminal(page, fixture);
+  await page.goto("/#vaults");
+  await choose(page, "Phantom");
+  await expect(headerWallet(page)).toHaveText("Phantom");
+  await page.getByLabel("Deposit amount in SOL").fill("0.05");
+  await expect(page.getByRole("button", { name: "Deposit liquidity", exact: true })).toBeEnabled();
+
+  let releaseRead;
+  fixture.beforeRpc = request => {
+    if (request.method !== "getAccountInfo" || releaseRead) return;
+    return new Promise(resolve => { releaseRead = resolve; });
+  };
+  await page.getByRole("button", { name: "Deposit liquidity", exact: true }).click();
+  await expect.poll(() => typeof releaseRead).toBe("function");
+  await choose(page, "Solflare");
+  await expect(headerWallet(page)).toHaveText("Solflare");
+  releaseRead();
+  await page.getByLabel("Deposit amount in SOL").fill("0.05");
+  await expect(page.getByRole("button", { name: "Deposit liquidity", exact: true })).toBeEnabled();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect(fixture.signed).toBe(0);
+  expect(fixture.sent).toBe(0);
+  const dialog = await review(page, "Deposit liquidity");
+  await expect(dialog.getByRole("button", { name: "Sign with Solflare" })).toBeVisible();
+});
 
 test("the main terminal and the sample-only preview stay separate at three viewport sizes", async ({ page }) => {
   const fixture = await createTerminalFixture();

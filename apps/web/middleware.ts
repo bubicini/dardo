@@ -8,7 +8,7 @@ export function middleware(request: NextRequest) {
     `script-src 'self' 'nonce-${nonce}'${development ? " 'unsafe-eval'" : ""}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data:",
-    request.nextUrl.pathname === "/" ? "connect-src 'self' http://127.0.0.1:3899 https://api.devnet.solana.com" : "connect-src 'self' http://127.0.0.1:3899",
+    "connect-src 'self' http://127.0.0.1:3899",
     "object-src 'none'",
     "base-uri 'none'",
     "frame-ancestors 'none'",

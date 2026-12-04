@@ -13,6 +13,7 @@
     "test:reference": "python3 -m unittest discover -s reference -v",
     "test:local": "node --test tests/integration/*.test.cjs",
     "test:browser": "playwright test",
+    "test:terminal-rpc": "node --test tests/fixtures/terminal-rpc.test.mjs",
     "check:rpc": "node --env-file-if-exists=.env scripts/check-rpc.mjs",
     "build:web": "pnpm --filter @adaptive-perps/web build",
     "typecheck": "pnpm --filter @adaptive-perps/web typecheck",

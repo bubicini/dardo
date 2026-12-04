@@ -43,6 +43,7 @@ export async function readTerminal(connection: Connection, owner: PublicKey | nu
   const userKey = owner && marginAddress(MARKET, owner);
   const traderKeys = owner && userKey ? [owner, userKey, lpAddress(MARKET, owner), sessionAddress(userKey)] : [];
   const before = userKey ? await connection.getAccountInfoAndContext(userKey, { commitment: "confirmed", minContextSlot }) : null;
+  if (before && minContextSlot !== undefined) requireIdentity(before.context.slot >= minContextSlot);
   const listed = userKey ? await connection.getProgramAccounts(DARDO_PROGRAM_ID, {
     commitment: "confirmed", withContext: true, minContextSlot: before?.context.slot,
     filters: [
@@ -51,10 +52,16 @@ export async function readTerminal(connection: Connection, owner: PublicKey | nu
       { memcmp: { offset: 40, bytes: userKey.toBase58() } },
     ],
   }) : null;
-  const { context, value } = await connection.getMultipleAccountsInfoAndContext([
-    MARKET, configKey, accounts.book, sourceKey, accounts.feed, accounts.lpVault, accounts.marginVault,
-    accounts.feeVault, SYSVAR_CLOCK_PUBKEY, ...traderKeys,
-  ], { commitment: "confirmed", minContextSlot: listed?.context.slot ?? minContextSlot });
+  if (listed && before) requireIdentity(listed.context.slot >= before.context.slot);
+  const floor = listed?.context.slot ?? minContextSlot;
+  const [{ context, value }, vaultRent] = await Promise.all([
+    connection.getMultipleAccountsInfoAndContext([
+      MARKET, configKey, accounts.book, sourceKey, accounts.feed, accounts.lpVault, accounts.marginVault,
+      accounts.feeVault, SYSVAR_CLOCK_PUBKEY, ...traderKeys,
+    ], { commitment: "confirmed", minContextSlot: floor }),
+    connection.getMinimumBalanceForRentExemption(40, "confirmed"),
+  ]);
+  if (floor !== undefined) requireIdentity(context.slot >= floor);
   const [marketInfo, configInfo, bookInfo, sourceInfo, feedInfo, lpVault, marginVault, feeVault, clock, walletInfo, marginInfo, lpInfo, sessionInfo] = value;
   const market = decode("market", marketInfo);
   const config = decode("globalConfig", configInfo);
@@ -79,7 +86,7 @@ export async function readTerminal(connection: Connection, owner: PublicKey | nu
   const reserved = integer(book.reserved);
   const totalFree = integer(book.totalFree);
   const totalLocked = integer(book.totalLocked);
-  const rent = exactLamports(await connection.getMinimumBalanceForRentExemption(40, "confirmed"));
+  const rent = exactLamports(vaultRent);
   requireIdentity(rent > 0n);
   for (const [info, liability] of [[lpVault, capital], [marginVault, totalFree + totalLocked],
     [feeVault, integer(book.protocolFees)]] as const) {

@@ -1,0 +1,175 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Connection, Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
+import { dardoInstructions } from "../../packages/sdk/instructions.ts";
+import { MARKET, DEVNET_GENESIS } from "../../apps/web/app/r07/live/devnet.ts";
+import { withReviewedBudget } from "../../apps/web/app/r07/live/reviewed-wire.ts";
+import { createGateway } from "../../apps/web/app/api/terminal/gateway.ts";
+import { boundedJson, budgetCounter, heliusTransport, isPrivateRequest, privateRpcConfig } from "../../apps/web/app/api/terminal/upstream.ts";
+
+test("RPC configuration requires an explicit private deployment and uses only the designated Developer key", () => {
+  assert.equal(privateRpcConfig({ HELIUS_API_KEY: "developer-fixture" }), null);
+  assert.equal(privateRpcConfig({ DARDO_PRIVATE_RPC: "1", HELIUS_FREE_API: "free-fixture" }), null);
+  assert.equal(privateRpcConfig({ DARDO_PRIVATE_RPC: "1", HELIUS_API_KEY: "developer-fixture", VERCEL: "1" }), null);
+  const config = privateRpcConfig({
+    DARDO_PRIVATE_RPC: "1", HELIUS_API_KEY: "developer-fixture", HELIUS_FREE_API: "free-fixture",
+    DEVNET_RPC_URL: "https://untrusted.invalid", CODESPACES: "true", CODESPACE_NAME: "dar-test",
+    GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN: "app.github.dev",
+  });
+  assert.equal(config.endpoint.origin, "https://devnet.helius-rpc.com");
+  assert.equal(config.endpoint.searchParams.get("api-key"), "developer-fixture");
+  assert.equal(config.codespace, "https://dar-test-3000.app.github.dev");
+  const origin = config.codespace;
+  function request(overrides) {
+    return new Request("http://127.0.0.1:3000/api/terminal", { method: "POST", headers: {
+      host: "dar-test-3000.app.github.dev", origin, "sec-fetch-site": "same-origin", ...overrides,
+    } });
+  }
+  assert.equal(isPrivateRequest(request({}), origin), true);
+  assert.equal(isPrivateRequest(request({ origin: "https://evil.invalid" }), origin), false);
+  assert.equal(isPrivateRequest(request({ host: "anonymous.example" }), origin), false);
+  assert.equal(isPrivateRequest(request({ "sec-fetch-site": "cross-site" }), origin), false);
+});
+
+test("streaming payload bounds reject malformed JSON and bodies without a trusted length", async () => {
+  await assert.rejects(boundedJson(new Response("no-json"), 64, AbortSignal.timeout(100)), SyntaxError);
+  await assert.rejects(boundedJson(new Response("z".repeat(4097)), 4096, AbortSignal.timeout(100)), /payload_size/);
+  assert.deepEqual(await boundedJson(Response.json({ id: 1 }), 64, AbortSignal.timeout(100)), { id: 1 });
+});
+
+test("process budget bounds bursts, weighted entries, program scans and submission rate", () => {
+  let now = 0;
+  const consume = budgetCounter(() => now);
+  consume("sendTransaction");
+  assert.throws(() => consume("sendTransaction"), /local_budget/);
+  for (let n = 0; n < 3; n++) consume("getProgramAccounts");
+  assert.throws(() => consume("getProgramAccounts"), /local_budget/);
+  now = 2000;
+  consume("sendTransaction");
+  for (let n = 0; n < 9; n++) consume("getTransaction");
+  assert.throws(() => consume("getTransaction"), /local_budget/);
+  const burst = budgetCounter(() => now);
+  for (let n = 0; n < 12; n++) burst("getSlot");
+  assert.throws(() => burst("getSlot"), /local_budget/);
+});
+
+test("one genesis probe, bounded transient retries, preserved context and sanitized persistent errors", async () => {
+  const calls = [];
+  let slotAttempts = 0;
+  const transport = heliusTransport(new URL("https://devnet.helius-rpc.com/?api-key=private-fixture"), async (_url, request) => {
+    const { method, params, id } = JSON.parse(request.body);
+    calls.push({ method, params });
+    const response = result => Response.json({ jsonrpc: "2.0", id, result });
+    if (method === "getGenesisHash") return response(DEVNET_GENESIS);
+    if (method === "getSlot") {
+      if (++slotAttempts === 1) return new Response("private-fixture", { status: 429 });
+      if (slotAttempts === 2) return Response.json({ jsonrpc: "2.0", id, error: { code: -32016, message: "private-fixture" } });
+      return response(123);
+    }
+    if (method === "getBlockHeight") return new Response("private-fixture", { status: 503 });
+    return Response.json({ jsonrpc: "2.0", id, error: { code: -32002, message: "private-fixture" } });
+  });
+  const params = [{ commitment: "confirmed", minContextSlot: 120 }];
+  const [slot, genesis] = await Promise.all([transport.call({ method: "getSlot", params }), transport.call({ method: "getGenesisHash" })]);
+  assert.deepEqual(slot, { result: 123 });
+  assert.equal(genesis.result, DEVNET_GENESIS);
+  assert.equal(calls.filter(x => x.method === "getGenesisHash").length, 1);
+  assert.deepEqual(calls.filter(x => x.method === "getSlot").map(x => x.params), [params, params, params]);
+  await assert.rejects(transport.call({ method: "getBlockHeight" }), /^Error: unavailable$/);
+  assert.equal(calls.filter(x => x.method === "getBlockHeight").length, 3);
+  for (const method of ["simulateTransaction", "sendTransaction"]) {
+    await assert.rejects(transport.call({ method }), /^Error: upstream_rpc$/);
+    assert.equal(calls.filter(x => x.method === method).length, 1);
+  }
+});
+
+test("wrong genesis blocks upstream work and an attempt timeout can recover", async () => {
+  const wrongCalls = [];
+  const wrong = heliusTransport(new URL("https://devnet.helius-rpc.com"), async (_url, request) => {
+    const { id, method } = JSON.parse(request.body);
+    wrongCalls.push(method);
+    return Response.json({ jsonrpc: "2.0", id, result: "wrong" });
+  });
+  await assert.rejects(wrong.call({ method: "getSlot" }), /wrong_cluster/);
+  assert.deepEqual(wrongCalls, ["getGenesisHash"]);
+
+  let heights = 0;
+  const timed = heliusTransport(new URL("https://devnet.helius-rpc.com"), async (_url, request) => {
+    const { id, method } = JSON.parse(request.body);
+    if (method === "getGenesisHash") return Response.json({ jsonrpc: "2.0", id, result: DEVNET_GENESIS });
+    if (++heights === 1) await new Promise((resolve, reject) => {
+      const keepAlive = setTimeout(resolve, 4000);
+      request.signal.addEventListener("abort", () => {
+        clearTimeout(keepAlive);
+        reject(request.signal.reason);
+      }, { once: true });
+    });
+    return Response.json({ jsonrpc: "2.0", id, result: 50 });
+  });
+  assert.deepEqual(await timed.call({ method: "getBlockHeight" }), { result: 50 });
+  assert.equal(heights, 2);
+});
+
+test("gateway rejects unscoped reads, malformed packets and duplicate submission without forwarding", async () => {
+  const calls = [];
+  const connection = new Connection("http://127.0.0.1:1", { fetch: async (_url, request) => {
+    const { id, method } = JSON.parse(request.body);
+    assert.equal(method, "getFeeForMessage");
+    return Response.json({ jsonrpc: "2.0", id, result: { context: { slot: 1 }, value: 5000 } });
+  } });
+  const sdk = dardoInstructions({ connection });
+  const owner = Keypair.generate();
+  const blockhash = Keypair.generate().publicKey.toBase58();
+  const transaction = ix => withReviewedBudget(new Transaction({ feePayer: owner.publicKey, recentBlockhash: blockhash }).add(ix));
+  const tx = transaction(await sdk.changeLp(MARKET, owner.publicKey, "deposit", 1n, 1n));
+  tx.sign(owner);
+  const { encodeSignature } = await import("../../packages/sdk/instructions.ts");
+  const gateway = createGateway({ connection: () => connection, call: async body => {
+    calls.push(body);
+    return { result: body.method === "sendTransaction" ? encodeSignature(tx.signature) : null };
+  } });
+  const call = (method, params) => gateway({ jsonrpc: "2.0", id: 12, method, params });
+  const wire = tx.serialize().toString("base64");
+  const options = { encoding: "base64", maxRetries: 2, preflightCommitment: "confirmed", minContextSlot: 1 };
+  await assert.rejects(gateway([]), /invalid_parameters/);
+  await assert.rejects(call("getProgramAccounts", [MARKET.toBase58()]), /method_not_allowed/);
+  await assert.rejects(call("getLatestBlockhash", [{ commitment: "processed" }]), /invalid_parameters/);
+  await assert.rejects(call("getMultipleAccounts", [[MARKET.toBase58()], { commitment: "confirmed", encoding: "base64" }]), /invalid_parameters/);
+  await assert.rejects(call("sendTransaction", [wire, { ...options, skipPreflight: true }]), /invalid_parameters/);
+  await assert.rejects(call("sendTransaction", ["bad", options]), /invalid_parameters/);
+  const transfer = transaction(SystemProgram.transfer({ fromPubkey: owner.publicKey, toPubkey: PublicKey.default, lamports: 1 }));
+  transfer.sign(owner);
+  await assert.rejects(call("sendTransaction", [transfer.serialize().toString("base64"), options]), /invalid_parameters/);
+  const wrongMarket = transaction(await sdk.changeLp(Keypair.generate().publicKey, owner.publicKey, "deposit", 1n, 1n));
+  wrongMarket.sign(owner);
+  await assert.rejects(call("sendTransaction", [wrongMarket.serialize().toString("base64"), options]), /account keys|instruction/);
+  const broken = tx.serialize();
+  broken[1] ^= 1;
+  await assert.rejects(call("sendTransaction", [broken.toString("base64"), options]), /invalid owner signature/);
+  assert.deepEqual(calls, []);
+  await call("sendTransaction", [wire, options]);
+  await assert.rejects(call("sendTransaction", [wire, options]), /submission_already_attempted/);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].params[0], wire);
+});
+
+
+test("gateway fails closed when a provider returns a slot below the requested floor", async () => {
+  const connection = new Connection("http://127.0.0.1:1");
+  const gateway = createGateway({ connection: () => connection, call: async () => ({ result: 19 }) });
+  await assert.rejects(gateway({ jsonrpc: "2.0", id: 1, method: "getSlot",
+    params: [{ commitment: "confirmed", minContextSlot: 20 }] }), /stale_context/);
+});
+
+test("malformed upstream encoding or error envelopes are never retried", async () => {
+  let calls = 0;
+  const rpc = heliusTransport(new URL("https://devnet.helius-rpc.com"), async (_url, request) => {
+    const { method, id } = JSON.parse(request.body);
+    if (method === "getGenesisHash") return Response.json({ jsonrpc: "2.0", id, result: DEVNET_GENESIS });
+    calls++;
+    return method === "getSlot" ? new Response(Uint8Array.of(255)) : Response.json({ jsonrpc: "2.0", id, error: null });
+  });
+  await assert.rejects(rpc.call({ method: "getSlot" }), /invalid_response/);
+  await assert.rejects(rpc.call({ method: "getBlockHeight" }), /invalid_response/);
+  assert.equal(calls, 2);
+});

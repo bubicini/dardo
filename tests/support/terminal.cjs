@@ -238,9 +238,9 @@ async function createTerminalFixture() {
 
   const connection = connectionFor(async (_url, options) =>
     Response.json(handle(JSON.parse(options.body), false)));
-  const state = (address = owner.publicKey) => readTerminal(connection, address);
+  const state = (address = owner.publicKey, minContextSlot) => readTerminal(connection, address, minContextSlot);
   Object.assign(fixture, {
-    owner, other, handle, state, publish, local, book, market: MARKET,
+    owner, other, handle, state, publish, local, book, market: MARKET, connection,
     advanceSlots(offset) {
       const clock = local.getClock();
       clock.slot += BigInt(offset);
@@ -262,8 +262,8 @@ async function createTerminalFixture() {
       const spendable = key => BigInt(local.getAccount(key).lamports) - rent;
       return { lp: spendable(lpVault), margin: spendable(marginVault), fees: spendable(feeVault) };
     },
-    async snapshot(ownerAddress) {
-      return encodeTerminal(await state(ownerAddress ? new PublicKey(ownerAddress) : null));
+    async snapshot(ownerAddress, minContextSlot) {
+      return encodeTerminal(await state(ownerAddress ? new PublicKey(ownerAddress) : null, minContextSlot));
     },
     async initializeMargin(deposit = 0n) {
       signAndSend(owner, [await sdk.initializeMargin(MARKET, owner.publicKey)]);
@@ -346,15 +346,35 @@ async function attachTerminal(page, fixture, { names = ["Phantom", "Solflare"], 
     owner: accountFixture(fixture.owner.publicKey), other: accountFixture(fixture.other.publicKey),
     names, local, binding: "signTerminalTestTransaction",
   });
-  await page.route("https://api.devnet.solana.com/", async route => {
-    const request = route.request().postDataJSON();
-    await fixture.beforeRpc?.(request);
-    await route.fulfill({ json: fixture.handle(request),
-      headers: { "Access-Control-Allow-Origin": "*" } });
+  const { createGateway } = await import("../../apps/web/app/api/terminal/gateway.ts");
+  const gateway = createGateway({
+    call: async body => {
+      await fixture.beforeRpc?.(body);
+      const reply = fixture.handle({ id: 1, ...body });
+      if (reply.error) throw Object.assign(new Error("fixture RPC error"), { code: reply.error.code });
+      return reply;
+    },
+    connection: () => fixture.connection,
   });
   await page.route("**/api/terminal*", async route => {
-    const owner = new URL(route.request().url()).searchParams.get("owner");
-    await route.fulfill({ body: await fixture.snapshot(owner), contentType: "application/json" });
+    if (route.request().method() === "POST") {
+      const request = route.request().postDataJSON();
+      try {
+        await route.fulfill({ json: { jsonrpc: "2.0", ...await gateway(request) } });
+      } catch (error) {
+        await route.fulfill({ json: { jsonrpc: "2.0", id: request.id,
+          error: { code: error.code ?? -32602, message: "Fixture gateway rejected the request." } } });
+      }
+      return;
+    }
+    const query = new URL(route.request().url()).searchParams;
+    const owner = query.get("owner");
+    if (owner) await fixture.beforeRpc?.({ method: "getAccountInfo", params: [owner] });
+    if (fixture.failOwnerRead && owner) {
+      await route.fulfill({ status: 503, json: { error: "Fixture snapshot unavailable." } });
+      return;
+    }
+    await route.fulfill({ body: await fixture.snapshot(owner, Number(query.get("minContextSlot") ?? 0)), contentType: "application/json" });
   });
 }
 

@@ -1,0 +1,86 @@
+import { Connection, Message, PACKET_DATA_SIZE, Transaction } from "@solana/web3.js";
+import { DARDO_PROGRAM_ID, dardoInstructions } from "@adaptive-perps/sdk/instructions";
+import { MARKET } from "../../r07/live/devnet.ts";
+import { lighthouseProgram } from "../../r07/live/lighthouse.ts";
+import { decodeLegacyPacket, validateReviewedMessage, verifyWalletWire, withReviewedBudget } from "../../r07/live/reviewed-wire.ts";
+import { RpcFailure } from "./upstream.ts";
+
+export function requireRpc(condition: unknown): asserts condition {
+  if (!condition) throw new RpcFailure(-32602, "invalid_parameters");
+}
+
+export function fromBase64(value: unknown) {
+  requireRpc(typeof value === "string" && value.length <= 4 * Math.ceil(PACKET_DATA_SIZE / 3));
+  const bytes = Buffer.from(value, "base64");
+  requireRpc(bytes.length > 0 && bytes.length <= PACKET_DATA_SIZE && bytes.toString("base64") === value);
+  return bytes;
+}
+
+async function reviewedMessage(connection: Connection, message: Message) {
+  const owner = message.accountKeys[0];
+  requireRpc(owner && message.header.numRequiredSignatures === 1);
+  const sdk = dardoInstructions({ connection });
+  const coder = sdk.program.coder.instruction;
+  const decode = "decode" in coder ? coder.decode : null;
+  requireRpc(typeof decode === "function");
+  const instructions = message.compiledInstructions.slice(2);
+  const firstGuard = instructions.findIndex(ix => message.accountKeys[ix.programIdIndex]?.equals(lighthouseProgram));
+  const trade = firstGuard === -1 ? instructions : instructions.slice(0, firstGuard);
+  requireRpc(trade.length === 1 || trade.length === 2);
+  const decoded = trade.map(ix => {
+    requireRpc(message.accountKeys[ix.programIdIndex]?.equals(DARDO_PROGRAM_ID));
+    const item = decode.call(coder, Buffer.from(ix.data)) as { name: string; data: Record<string, unknown> } | null;
+    requireRpc(item);
+    return item;
+  });
+  requireRpc(decoded.length === 1 ? decoded[0].name !== "initializeLpPosition" :
+    decoded[0].name === "initializeLpPosition" && decoded[1].name === "depositLp");
+
+  const unsigned = new Transaction({ feePayer: owner, recentBlockhash: message.recentBlockhash });
+  for (const { name, data } of decoded) {
+    const int = (value: unknown) => BigInt(String(value));
+    switch (name) {
+      case "initializeUserMargin": unsigned.add(await sdk.initializeMargin(MARKET, owner)); break;
+      case "depositMargin": case "withdrawMargin":
+        unsigned.add(await sdk.changeMargin(MARKET, owner, name === "depositMargin" ? "deposit" : "withdraw", int(data.amount))); break;
+      case "initializeLpPosition": unsigned.add(await sdk.initializeLp(MARKET, owner)); break;
+      case "depositLp": unsigned.add(await sdk.changeLp(MARKET, owner, "deposit", int(data.amount), int(data.minShares))); break;
+      case "withdrawLp": unsigned.add(await sdk.changeLp(MARKET, owner, "withdraw", int(data.shares), int(data.minAssets))); break;
+      case "revokeSession": unsigned.add(await sdk.revokeSession(MARKET, owner, int(data.expectedGeneration))); break;
+      case "openPosition": {
+        const { side, leverage } = data;
+        const intent = data.intent as Record<string, unknown>;
+        requireRpc(side && typeof side === "object" && typeof leverage === "number" && intent);
+        unsigned.add(await sdk.open(MARKET, owner, "long" in side ? "long" : "short", int(data.margin), leverage, {
+          nonce: int(intent.nonce), sequence: int(intent.sequence), expiresAtSlot: int(intent.expiresAtSlot),
+          limitPrice: int(intent.limitPrice), maxOpenFee: int(intent.maxOpenFee),
+        }, "live")); break;
+      }
+      case "closePosition": {
+        const intent = data.intent as Record<string, unknown>;
+        requireRpc(intent);
+        unsigned.add(await sdk.close(MARKET, owner, int(data.nonce), {
+          sequence: int(intent.sequence), expiresAtSlot: int(intent.expiresAtSlot), minPayout: int(intent.minPayout),
+        }, "live")); break;
+      }
+      default: throw new RpcFailure(-32602, "invalid_parameters");
+    }
+  }
+  return withReviewedBudget(unsigned).compileMessage();
+}
+
+export async function validatePacket(connection: Connection, value: unknown, signed: boolean) {
+  const wire = fromBase64(value);
+  const { transaction, message } = decodeLegacyPacket(wire);
+  const approved = await reviewedMessage(connection, message);
+  if (signed) return verifyWalletWire(approved, wire, approved.accountKeys[0], true);
+  requireRpc(transaction.signatures.every(sig => !sig.some(Boolean)) && Buffer.from(approved.serialize()).equals(message.serialize()));
+  return null;
+}
+
+export async function validateFeeMessage(connection: Connection, value: unknown) {
+  const wire = fromBase64(value);
+  const message = Message.from(wire);
+  requireRpc(wire.equals(message.serialize()));
+  validateReviewedMessage(await reviewedMessage(connection, message), message, true);
+}
