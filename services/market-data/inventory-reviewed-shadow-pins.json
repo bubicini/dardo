@@ -1,0 +1,18 @@
+{
+  "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P": {
+    "program": "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P",
+    "programData": "B5MvUwXdiW1NMM6QFFD3ssPKBujD4zMohncbM73Z2BQu",
+    "slot": 474715515,
+    "authority": "7gZufwwAo17y5kg8FMyJy2phgpvv9RSdzWtdXiWHjFr8",
+    "idl": "e244b35ba70864c029411e81ed1bbd4dee4d2926",
+    "payloadSha": "4df2b92842f6b6c0ed8e44c0834615e088c0cf362994c8b58dfdd1ce68ad266f"
+  },
+  "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA": {
+    "program": "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA",
+    "programData": "6naEzKeUuFh1Jeeu51NXQgr5qkXgXtc9WKNct4xynVJc",
+    "slot": 471854493,
+    "authority": "7gZufwwAo17y5kg8FMyJy2phgpvv9RSdzWtdXiWHjFr8",
+    "idl": "e244b35ba70864c029411e81ed1bbd4dee4d2926",
+    "payloadSha": "c75b6c042e6111965915ebafaba02fd4b241ff508326f6d7c83873910bba1722"
+  }
+}

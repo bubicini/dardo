@@ -27,7 +27,7 @@ test("rank by physical usable reserves, never virtual liquidity or spoofed vault
 });
 test("persist cursor across empty page; rank real canonical pools after resume",async()=>{
   const a=fixture(81,100n*SOL),b=fixture(82,200n*SOL);
-  const map=new Map(),store={get:k=>map.get(k),set:(k,v)=>map.set(k,v)};
+  const map=new Map(),store={get:k=>map.get(k),commitInventoryPage:(revision,k,v)=>map.set(k,v)};
   const guard={check:async()=>({context:100,revisions:[{payloadSha:"a"},{payloadSha:"b"}]})};
   const rpc=async(method,params)=>{
     if(method==="getProgramAccountsV2"){

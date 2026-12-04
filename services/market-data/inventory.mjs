@@ -77,7 +77,7 @@ export async function inventoryStep(rpc,store,guard,{pages=3,limit=500,retain=20
     Number.isInteger(retain)&&retain>=20&&retain<=500,"inventory-bounds");
   const checked=await guard.check();
   const revision=checked.revisions.map(x=>x.payloadSha).join(":");
-  const id="inventory:v1:"+revision+":"+limit;
+  const id="inventory:v2:"+revision+":"+limit;
   let state=store.get(id)??{cursor:null,done:false,pages:0,scanned:0,canonical:0,measured:0,rejected:{},top:[],recentCursors:[]};
   for(let i=0;i<pages&&!state.done;i++){
     const response=await rpc("getProgramAccountsV2",[String(AMM),{...final,withContext:true,
@@ -113,9 +113,9 @@ export async function inventoryStep(rpc,store,guard,{pages=3,limit=500,retain=20
       measured:state.measured+measured.filter(x=>x.ok).length,rejected,
       top:[...top.values()].sort(compareLiquidity).slice(0,retain),lastSlot:slot,
       recentCursors:page.paginationKey?[...(state.recentCursors??[]),page.paginationKey].slice(-64):[]};
-    store.set(id,state);
+    store.commitInventoryPage(revision,id,state,measured,slot);
   }
-  return state;
+  return {...state,revision};
 }
 // Full account validation is independent of discovery ranking. Pin check
 // must precede this function; the existing strict decoder still governs relay.

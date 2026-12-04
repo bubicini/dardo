@@ -5,6 +5,8 @@ const schema = `
   CREATE TABLE IF NOT EXISTS markets (mint TEXT PRIMARY KEY, pool TEXT UNIQUE, symbol TEXT, name TEXT, data TEXT);
   CREATE TABLE IF NOT EXISTS migration_catalog (mint TEXT PRIMARY KEY, slot INTEGER NOT NULL, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS checkpoints (key TEXT PRIMARY KEY, json TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS inventory_pools (revision TEXT NOT NULL, mint TEXT NOT NULL, usable_key TEXT NOT NULL, slot INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(revision,mint));
+  CREATE INDEX IF NOT EXISTS inventory_rank ON inventory_pools(revision,usable_key DESC,mint);
   CREATE TABLE IF NOT EXISTS discovery_quarantine (mint TEXT PRIMARY KEY, revision TEXT NOT NULL, reason TEXT NOT NULL, checked INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS swaps (
     mint TEXT, signature TEXT, outer_ix INTEGER, inner_ix INTEGER, slot INTEGER, ordinal INTEGER, time INTEGER,
@@ -37,6 +39,10 @@ export function storeAt(path) {
   const write = db.prepare("INSERT OR REPLACE INTO checkpoints VALUES (?,?)");
   const get = key => JSON.parse(read.get(key)?.json ?? "null");
   const set = (key, data) => write.run(key, JSON.stringify(data));
+  const putInventory = db.prepare("INSERT INTO inventory_pools VALUES(?,?,?,?,?) ON CONFLICT(revision,mint) DO UPDATE SET usable_key=excluded.usable_key,slot=excluded.slot,data=excluded.data WHERE excluded.slot>=inventory_pools.slot");
+  const listInventory = db.prepare("SELECT data FROM inventory_pools WHERE revision=? ORDER BY usable_key DESC,mint LIMIT ? OFFSET ?");
+  const countInventory = db.prepare("SELECT count(*) AS n FROM inventory_pools WHERE revision=? AND usable_key>=?");
+  const usableKey = value => { const n=BigInt(value); assert(n>=0n&&n<=0xffffffffffffffffn,"invalid-inventory-amount"); return String(n).padStart(20,"0"); };
   const marketByMint = db.prepare("SELECT data FROM markets WHERE mint = ?");
   const market = mint => JSON.parse(marketByMint.get(mint)?.data ?? "null");
   const find = db.prepare("SELECT data FROM markets WHERE instr(lower(symbol), ?) > 0 OR instr(lower(name), ?) > 0 OR mint = ? ORDER BY mint = ? DESC, mint LIMIT 128 OFFSET ?");
@@ -77,6 +83,19 @@ export function storeAt(path) {
 
   return {
     market, get, set, close: () => db.close(),
+    commitInventoryPage(revision,key,state,rows,slot) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        for (const row of rows) putInventory.run(revision,row.mint,usableKey(row.ok?row.usable:0),row.slot??slot,JSON.stringify(row));
+        set(key,state);
+        db.exec("COMMIT");
+      } catch(error) { db.exec("ROLLBACK"); throw error; }
+    },
+    inventoryRows(revision,limit=100,offset=0) {
+      assert(Number.isInteger(limit)&&limit>=1&&limit<=1000&&Number.isSafeInteger(offset)&&offset>=0,"inventory-page-bounds");
+      return listInventory.all(revision,limit,offset).map(row=>JSON.parse(row.data));
+    },
+    inventoryCount(revision,minUsable=0n) { return countInventory.get(revision,usableKey(minUsable)).n; },
     quarantineReason(mint, revision) { return quarantined.get(mint, revision, Date.now() - 600_000)?.reason ?? null; },
     quarantine(mint, revision, reason) { quarantine.run(mint, revision, reason, Date.now()); trimQuarantine.run(); },
     proof(mint) { return JSON.parse(readProof.get(mint)?.data ?? "null"); },
