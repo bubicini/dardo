@@ -522,16 +522,19 @@ pub struct UpdateProfitPolicy<'info> {
     pub risk_authority: Signer<'info>,
 }
 
+// OpenPosition already deserializes its instruction prefix for the nonce.
+// Do not deserialize a second prefix in the enclosing Accounts struct.
+// The permit PDA is derived from its stored generation; the handler binds
+// that generation to BOTH the signed argument and the current SessionGrant.
 #[derive(Accounts)]
-#[instruction(side:TradeSide,margin:u64,leverage:u8,intent:OpenIntent,profit_reserve:u64,generation:u64)]
 pub struct OpenReservedDelegated<'info> {
     pub trade: OpenPosition<'info>,
     #[account(seeds=[PROFIT_POLICY,trade.book.market.as_ref()],bump,constraint=policy.market==trade.book.market)]
     pub policy: Account<'info,ProfitPolicy>,
     #[account(mut,seeds=[SESSION,trade.user_margin.key().as_ref()],bump,constraint=session.user_margin==trade.user_margin.key())]
     pub session: Account<'info,SessionGrant>,
-    #[account(mut,seeds=[RESERVED_SESSION,trade.user_margin.key().as_ref(),&generation.to_le_bytes()],bump,
-        constraint=permit.user_margin==trade.user_margin.key(),constraint=permit.generation==generation)]
+    #[account(mut,seeds=[RESERVED_SESSION,trade.user_margin.key().as_ref(),&permit.generation.to_le_bytes()],bump,
+        constraint=permit.user_margin==trade.user_margin.key())]
     pub permit: Account<'info,ReservedSession>,
     pub actor: Signer<'info>,
 }

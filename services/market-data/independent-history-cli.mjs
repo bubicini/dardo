@@ -16,7 +16,7 @@ const targets=[
   {mint:"2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM",secondary:"Cn3A8CjrTqbAZ9drYkE2KBkCdnorSNdCg4rrmjtWqF4j"}
 ];
 const env=process.env,finalized={commitment:"finalized"},emit=(kind,x)=>console.log(JSON.stringify({kind,...x}));
-let governor,calls=0;
+let governor,calls=0,phase="configuration";
 const limit=Number(env.DARDO_HISTORY_PER_POOL??"32");
 const ceiling=180;
 function data(raw,owner){assert(raw&&!raw.executable&&raw.owner===String(owner)&&raw.data?.[1]==="base64","wrong-account-owner");return Buffer.from(raw.data[0],"base64");}
@@ -64,26 +64,43 @@ async function inspectTarget(rpc,t){
 try{
   assert(Number.isInteger(limit)&&limit>=4&&limit<=32&&env.HELIUS_API_KEY&&env.DARDO_HELIUS_BUDGET_DB,"history-configuration");
   governor=configuredGovernor();assert(governor,"developer-mainnet-unconfigured");
-  const rpc=mainnetRead(env.HELIUS_API_KEY,{take(method,params,priority){
+  const read=mainnetRead(env.HELIUS_API_KEY,{take(method,params,priority){
     if(calls>=ceiling)return "credit_budget";
     const denied=governor.take(method,params,priority);if(!denied)calls++;return denied;
   }});
-  await rpc("getGenesisHash",[],1);
-  const before=await compatibility(rpc).fingerprint(),clmm=await clmmRevision(rpc);
+  const rpc=async(method,params=[],priority=2)=>{
+    try{return await read(method,params,priority);}
+    catch(e){
+      // Only public addresses/signatures and numeric RPC codes; never print
+      // provider URL, raw error object, credentials or request headers.
+      emit("RPC_READ_BLOCKED",{phase,method,rpcCode:Number.isSafeInteger(e.rpcCode)?e.rpcCode:null,
+        address:typeof params[0]==="string"&&/^[1-9A-HJ-NP-Za-km-z]{32,88}$/.test(params[0])?params[0]:null,
+        minContextSlot:params[1]?.minContextSlot??null,dataSlice:params[1]?.dataSlice??null,
+        reason:String(e.message).slice(0,80)});
+      throw e;
+    }
+  };
+  phase="genesis";await rpc("getGenesisHash",[],1);
+  phase="pump-fingerprint-before";const before=await compatibility(rpc).fingerprint();
+  phase="clmm-header-before";const clmm=await clmmRevision(rpc);
+  emit("HISTORY_REVISIONS",{pump:before.revisions,clmm,executionAuthorized:false});
   mkdirSync(".dardo-data",{recursive:true});
   const dir=mkdtempSync(".dardo-data/independent-history-");
   const rows=[];
   for(const target of targets){
     let identity;
+    phase="pair-identity:"+target.mint;
     try{identity=await inspectTarget(rpc,target);}catch(e){emit("PAIR_BLOCKED",{mint:target.mint,reason:String(e.message).slice(0,80)});continue;}
     writeFileSync(join(dir,target.mint+".json"),JSON.stringify(identity));
     for(const pool of identity.pools){
+      phase="signature-page:"+pool.pool;
       const list=await rpc("getSignaturesForAddress",[pool.pool,{...finalized,limit}],2);
       assert(Array.isArray(list)&&list.length<=limit,"invalid-signature-page");
       let kept=0,missing=0,minTime=null,maxTime=null;
       for(const row of list){
         if(row.err)continue;
-        const tx=await rpc("getTransaction",[row.signature,{...finalized,encoding:"json",maxSupportedTransactionVersion:0}],2);
+        phase="receipt:"+pool.pool;
+        const tx=await rpc("getTransaction",[row.signature,{...finalized,encoding:"json",maxSupportedTransactionVersion:1}],2);
         if(!tx||tx.meta?.err!==null||tx.transaction?.signatures?.[0]!==row.signature||
             tx.slot!==row.slot||!Number.isSafeInteger(tx.blockTime)){missing++;continue;}
         const keys=[...tx.transaction.message.accountKeys,...(tx.meta.loadedAddresses?.writable??[]),...(tx.meta.loadedAddresses?.readonly??[])];
@@ -94,11 +111,12 @@ try{
       rows.push({mint:target.mint,program:pool.program,pool:pool.pool,listed:list.length,kept,missing,minTime,maxTime,grossQuote:pool.grossQuote});
     }
   }
-  const after=await compatibility(rpc).fingerprint(),endClmm=await clmmRevision(rpc);
+  phase="pump-fingerprint-after";const after=await compatibility(rpc).fingerprint();
+  phase="clmm-header-after";const endClmm=await clmmRevision(rpc);
   assert(JSON.stringify(before.revisions)===JSON.stringify(after.revisions)&&clmm.header===endClmm.header,"source-revision-changed");
   const summary={directory:dir,rows,pumpRevisions:before.revisions,clmmHeader:clmm,completeHistory:false,
     synchronizedMarks:false,pricingApproved:false,executionAuthorized:false};
   writeFileSync(join(dir,"summary.json"),JSON.stringify(summary,null,2));
   emit("NATIVE_INDEPENDENT_HISTORY",summary);
-}catch(e){emit("HISTORY_BLOCKED",{reason:String(e.message).slice(0,80),executionAuthorized:false});process.exitCode=1;}
+}catch(e){emit("HISTORY_BLOCKED",{phase,reason:String(e.message).slice(0,80),rpcCode:Number.isSafeInteger(e.rpcCode)?e.rpcCode:null,executionAuthorized:false});process.exitCode=1;}
 finally{if(governor){emit("USAGE_ESTIMATE",{calls,remaining:governor.status().remaining});governor.close();}}
