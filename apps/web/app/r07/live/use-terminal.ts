@@ -3,14 +3,15 @@
 import { useEffect, useRef, useState } from "react";
 import { encodeSignature } from "@adaptive-perps/sdk/instructions";
 import { sol } from "./admission";
-import { readActivity, rememberActivity, type Activity } from "./activity";
+import { readActivity, rememberActivity, mergeActivity, validFact, type Activity } from "./activity";
+import { tradeFact } from "./history-receipt";
 import { reportFailure, type ClientReason, type ClientStage } from "./diagnostic-events";
 import { terminalConnection, verifyDevnet } from "./devnet";
 import { verifyLighthouseDeployment } from "./lighthouse";
 import { terminalProtocol } from "./protocol";
 import type { TerminalState } from "./state";
 import { accountRents, assertReviewCurrent, assertTradeConsent, assertWalletFunds, refreshTradePlan, recheckPlan, ReviewError, simulate, type Action, type Plan } from "./transaction";
-import { clearPending, confirmedNetworkFee, pendingFor, statusOf, storePending } from "./wallet";
+import { clearPending, confirmedReceipt, pendingFor, statusOf, storePending } from "./wallet";
 import { computeLimit, unsignedWire, verifiedDevnetFee } from "./reviewed-wire";
 import { decodeTerminal } from "./wire";
 import { useWalletSession } from "./use-wallet-session";
@@ -176,7 +177,21 @@ export function useTerminal() {
     const current = () => !controller.signal.aborted && generation === wallet.epoch.current;
     let timer: ReturnType<typeof setTimeout>;
     let running = false, queued = false, pendingPolls = 0, failures = 0, lastRead = -Infinity;
-    if (owner) setActivity(readActivity(owner));
+    if (owner) {
+      setActivity(readActivity(owner));
+      // Optional owner-scoped, locally prepared history from finalized receipts.
+      // No upstream requests are made by this route.
+      void fetch(`/api/terminal/history?owner=${encodeURIComponent(owner)}`, {
+        cache: "no-store", signal: controller.signal,
+      }).then(response => response.ok ? response.json() : null).then(value => {
+        if (!current() || !Array.isArray(value) || value.length > 20) return;
+        const rows = value.filter((row): row is Activity => row && typeof row.signature === "string" &&
+          /^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(row.signature) &&
+          Number.isSafeInteger(row.confirmedAt) && row.confirmedAt > 0 && row.confirmedAt <= Date.now() &&
+          (row.label === "Open position" || row.label === "Close position") && validFact(row.trade));
+        if (rows.length) setActivity(mergeActivity(owner, rows));
+      }).catch(() => {});
+    }
     function wake() {
       if (!current()) return;
       clearTimeout(timer);
@@ -199,10 +214,12 @@ export function useTerminal() {
             if (!current()) return;
             if (outcome.kind !== "pending") {
               setFeedback({ text: "Reconciling the transaction with confirmed account balances…", tone: "working" });
-              const [fresh, paidFee] = await phase("reconciliation", () => Promise.all([
+              const [fresh, confirmedTx] = await phase("reconciliation", () => Promise.all([
                 readState(owner, Math.max(revision.current, outcome.slot ?? 0), controller.signal),
-                outcome.kind === "confirmed" ? confirmedNetworkFee(rpc, record, owner, outcome.slot) : null,
+                outcome.kind === "confirmed" ? confirmedReceipt(rpc, record, owner, outcome.slot) : null,
               ]));
+              const paidFee = confirmedTx?.meta ? BigInt(confirmedTx.meta.fee) : null;
+              const fact = confirmedTx ? await tradeFact(rpc, confirmedTx, owner) : undefined;
               if (!current()) return;
               waiting = false;
               pendingPolls = 0;
@@ -210,7 +227,7 @@ export function useTerminal() {
               clearPending(owner, record);
               setPending(false);
               setReceipt(outcome.kind === "confirmed" ? record.signature : null);
-              if (outcome.kind === "confirmed") setActivity(rememberActivity(owner, record.signature, record.action));
+              if (outcome.kind === "confirmed") setActivity(rememberActivity(owner, record.signature, record.action, fact));
               const status = outcome.kind === "confirmed" ? "Confirmed on Devnet." :
                 outcome.kind === "failed" ? "Devnet rejected the transaction. Account state refreshed." :
                   "Blockhash expired. Account state refreshed. Review a new transaction to retry.";
