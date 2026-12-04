@@ -711,3 +711,13 @@ test("pinned boost buy-and-burn authenticates paired events and exact transfer/b
   assert.equal(store.snapshot(m.mint,"5m").candles[0].quote,String(quote));
   assert.equal(store.snapshot(m.mint,"5m").candles[0].trades,1);
 });
+
+test("new observed revision candidate requires the exact standard 89-byte event and CPI proof",()=>{
+ const pin={...observedAmm,slot:477469907,payloadSha:"f805e0e4f4af4113e4b131b845de63d4c3562c0c7dc26a7d92b1717253e2f47e"};
+ const tx={...receipt({extra:89,nested:true,variant:"buy_exact_quote_in"}),slot:pin.slot+1};
+ const events=decodeSwaps(tx,second,market,0,pin);
+ assert.equal(events.length,1);assert.equal(events[0].candidateRevision,true);assert.equal(events[0].amountProof,"spl-cpi");
+ for(const options of [{extra:88},{extra:89,multi:true},{extra:89,mutate:"decimals"}]) {
+  assert.throws(()=>decodeSwaps({...receipt(options),slot:pin.slot+1},second,market,0,pin));
+ }
+});

@@ -35,6 +35,12 @@ const keyAt = (data, offset) => new PublicKey(data.subarray(offset, offset + 32)
 const multiHop = tagFor("multi_hop_swap");
 const boostBuy = tagFor("boost_buy_and_burn");
 const boostEvent = Buffer.from("3f451c16305cc2b9", "hex");
+// Candidate-only parser for the exact new observed executable. IDL field
+// order is from e244b35; actual receipts must independently reconcile.
+function candidateStandardAmm(revision,slot) {
+  return revision?.program===amm && revision.idl===IDL_REVISION &&
+    revision.slot===477469907 && revision.payloadSha==="f805e0e4f4af4113e4b131b845de63d4c3562c0c7dc26a7d92b1717253e2f47e" && slot>=revision.slot;
+}
 function reviewedAmm(revision, slot) {
   return revision?.program === amm && revision.idl === IDL_REVISION &&
     revision.slot === reconciledRevision.slot && revision.payloadSha === reconciledRevision.payloadSha && slot >= revision.slot;
@@ -208,8 +214,18 @@ function swapEvent(payload, side, market, user, target, receiptSlot, revision) {
     tail = 397 + size;
   }
   const extra = payload.length - tail;
+  const candidate = candidateStandardAmm(revision,receiptSlot);
+  // The new revision is not allowed to fall back to unproved event fields.
+  // Standard zero-virtual/no-holder/no-cashback swaps only, exact IDL tail.
+  if(candidate) {
+    assert(!target.multi && extra===89,"unsupported-event-layout");
+    assert(payload.subarray(tail+32,tail+48).every(b=>b===0) &&
+      payload.readBigUInt64LE(tail)===0n && payload.readBigUInt64LE(tail+8)===0n &&
+      payload.readBigUInt64LE(tail+57)===0n && payload.readBigUInt64LE(tail+65)===0n &&
+      payload[tail+48]<=1,"unsupported-swap-fee-mode");
+  }
   const reviewed = reviewedAmm(revision, receiptSlot);
-  const reconciled = reviewed && !target.multi;
+  const reconciled = (reviewed || candidate) && !target.multi;
   assert(optionalTail.has(extra) || (extra === 89 && reconciled), "unsupported-event-layout");
   let base = payload.readBigUInt64LE(8), quote = payload.readBigUInt64LE(56), evidence;
   if (reconciled) {
@@ -228,6 +244,7 @@ function swapEvent(payload, side, market, user, target, receiptSlot, revision) {
   const price = quote * 10n ** BigInt(9 + market.decimals) / base;
   assert(price > 0n, "swap-below-price-resolution");
   return { base: String(base), quote: String(quote), price: String(price), side,
+    ...(candidate && { candidateRevision: true }),
     ...(evidence && { amountProof: "spl-cpi", instruction: evidence.instruction,
       userQuote: evidence.userQuote, vaultQuote: evidence.vaultQuote, buyback: evidence.buyback }) };
 }

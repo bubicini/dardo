@@ -406,6 +406,7 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
     assert(observation.slot >= revision.slot, "historical-program-revision-unverified");
     try {
       const events = decodeSwaps(observation, signature, market, 0, revision);
+      assert(!events.some(event=>event.candidateRevision), "candidate-receipt-review-required");
       if (!events.length) return { order: null, events };
       const order = await getOrder(observation.slot, signature, priority);
       return { order, events: events.map(event => ({ ...event, order })) };
