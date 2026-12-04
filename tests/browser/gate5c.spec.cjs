@@ -172,22 +172,26 @@ test("lock, account read and simulation failures stay visible in context before 
   expect(fixture.sent).toBe(0);
 });
 
-test("a trade keeps the 32-slot deadline before and after wallet latency", async ({ page }) => {
+test("trade consent expiry and the immutable signed deadline fail closed", async ({ page }) => {
   const fixture = await createTerminalFixture();
   await fixture.initializeMargin(1_000_000_000n);
   await openVaults(page, fixture);
   await page.getByRole("navigation").getByRole("button", { name: "Trade" }).click();
   await page.getByLabel("Margin in SOL", { exact: true }).fill("0.1");
   await page.getByRole("button", { name: "Review long" }).click();
-  await expect(dialog(page)).toContainText("Expires at slot");
-  await expect(dialog(page).getByText("33", { exact: true })).toBeVisible();
-  fixture.advanceSlots(33);
+  await expect(dialog(page)).toContainText("128 slots");
+  // Advance only the monotonic consent clock, not the bank clock, to
+  // reproduce a user leaving the economic review open for >60 seconds.
+  await page.evaluate(() => {
+    const originalNow = performance.now.bind(performance);
+    Object.defineProperty(performance, "now", { configurable: true, value: () => originalNow() + 61_000 });
+  });
   await sign(page);
-  await expect(status(page)).toContainText("The quote expired");
+  await expect(status(page)).toContainText("The trade review expired");
   expect(fixture.signed).toBe(0);
   await dialog(page).getByRole("button", { name: "Review again" }).click();
   await expect(dialog(page).getByRole("button", { name: "Sign with Phantom" })).toBeEnabled();
-  fixture.advanceOnSign = 33;
+  fixture.advanceOnSign = 129;
   await sign(page);
   await expect(status(page)).toContainText("The quote expired");
   expect(fixture.signed).toBe(1);
