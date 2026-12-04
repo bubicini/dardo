@@ -127,7 +127,9 @@ function inspect(tx, candidatePools) {
       bytes: ix.data.length, accountCount: ix.accounts.length, firstAccount: ix.accounts[0],
       pools: candidatePools.filter(pool => ix.accounts.includes(pool)),
       // Only short instruction arguments, never raw full transactions.
-      ...(event === null && ix.data.length <= 64 ? { argsHex: ix.data.subarray(8).toString("hex") } : {}) }];
+      ...(event === null && ix.data.length <= 64 ? { argsHex: ix.data.subarray(8).toString("hex") } : {}),
+      ...(["BoostBuyAndBurnEvent", "InitBoostEvent"].includes(eventNames[event]) && ix.data.length <= 256 ?
+        { eventPayloadHex: ix.data.subarray(16).toString("hex") } : {}) }];
   });
 }
 function capture(mint) {
@@ -155,7 +157,16 @@ try {
   const pools = seeds.map(row => String(canonicalPool(new PublicKey(row.mint)).pool));
   const tx = await receipt(rpc, blocker);
   const wire = inspect(tx, pools);
-  emit("BLOCKED_RECEIPT_WIRE", { ...blocker, instructions: wire });
+  const original = seeds[2];
+  const originalPool = pools[2];
+  const expected = canonicalPool(new PublicKey(original.mint), TOKEN_2022);
+  const vaults = [String(expected.baseVault), String(expected.quoteVault)];
+  const tokenCalls = instructions(tx).filter(ix => [String(TOKEN), String(TOKEN_2022)].includes(ix.program) &&
+    ix.accounts.some(account => vaults.includes(account))).map(ix => ({
+    outer: ix.outer, inner: ix.inner, depth: ix.depth, program: ix.program, accounts: ix.accounts,
+    opcode: ix.data[0], dataHex: ix.data.length <= 32 ? ix.data.toString("hex") : null,
+  }));
+  emit("BLOCKED_RECEIPT_WIRE", { ...blocker, originalMint: original.mint, originalPool, instructions: wire, tokenCalls });
   folder = mkdtempSync(join(tmpdir(), "dardo-series-"));
   const path = join(folder, "series.sqlite");
   store = storeAt(path);
@@ -171,7 +182,7 @@ try {
       store.saveProof(proof);
       const item = await engine.resolve(seed.mint, { referenceSeed: false });
       assert(item?.pool === proof.pool, "no-compatible-market");
-      if (blockerCandidates.includes(item.pool)) {
+      if (item.pool === originalPool && blockerCandidates.includes(item.pool)) {
         try {
           const decoded = decodeSwaps(tx, blocker.signature, item, 0, checked.revisions[1]);
           emit("ORIGINAL_RECEIPT_DECODED", { mint: item.mint, pool: item.pool, count: decoded.length, evidence: decoded });
@@ -207,14 +218,15 @@ try {
         trades: store.trades(row.mint, Number.MAX_SAFE_INTEGER), proof: store.proof(row.mint), cursor: store.get(`sync:${row.mint}`),
       }) === JSON.stringify(row);
     });
-  const originalIdentified = blockerCandidates.length > 0;
+  const originalIdentified = blockerCandidates.includes(originalPool);
+  const accepted = originalIdentified && originalResolved && persistent && results.some(row => row.mint === TROLL) &&
+    results.some(row => row.mint === original.mint) && results.some(row => row.mint === seeds[1].mint) &&
+    results.filter(row => row.market.tokenProgram === String(TOKEN_2022)).length >= 2;
   emit("FOCUSED_ACCEPTANCE", { originalIdentified, originalResolved, independentMarkets: results.length,
     token2022Series: results.filter(row => row.market.tokenProgram === String(TOKEN_2022)).length,
     persistentIsolation: persistent, markets: results.map(row => row.mint), failures,
-    accepted: originalIdentified && originalResolved && persistent && results.some(row => row.mint === TROLL) &&
-      results.filter(row => row.market.tokenProgram === String(TOKEN_2022)).length >= 2 });
-  if (!(originalIdentified && originalResolved && persistent && results.some(row => row.mint === TROLL) &&
-    results.filter(row => row.market.tokenProgram === String(TOKEN_2022)).length >= 2)) process.exitCode = 1;
+    accepted });
+  if (!accepted) process.exitCode = 1;
 } catch (error) {
   emit("BLOCKED", safe(error)); process.exitCode = 1;
 } finally {
