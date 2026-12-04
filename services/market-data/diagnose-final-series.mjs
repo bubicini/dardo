@@ -180,6 +180,51 @@ try {
   const results = [], failures = [];
   let originalResolved = false;
   const blockerCandidates = wire.flatMap(row => row.pools);
+  if (process.env.DARDO_GATE6_RECEIPT_ONLY === "1") {
+    // Earlier owner runs already proved the three live series and reopen equality.
+    // Independently verify and persist the exact historical receipt; do not claim
+    // continuous coverage from this isolated receipt or overwrite a live cursor.
+    assert(blockerCandidates.includes(originalPool), "missing-original-pool");
+    const migrated = await receipt(rpc, original);
+    const proof = migrationProof(migrated, original.signature).find(p => p.mint === original.mint);
+    assert(proof?.pool === originalPool, "missing-migration-proof");
+    store.saveProof(proof);
+    const item = await engine.resolve(original.mint, { referenceSeed: false });
+    assert(item?.pool === originalPool, "no-compatible-market");
+    const { events } = await engine.inspectSwapReceipt(blocker, item);
+    assert(events.length === 1 && events[0].kind === "boost-buy-burn" &&
+      events[0].instruction === "boost_buy_and_burn" && events[0].amountProof === "spl-cpi-burn" &&
+      events[0].fundingSource === "boost-vault" && events[0].userQuote === undefined &&
+      events[0].base === "3231843657" && events[0].quote === "766048280" &&
+      events[0].outer === 2 && events[0].inner === 2 && events[0].side === "buy",
+      "boost-evidence-mismatch");
+    const event = events[0];
+    emit("ORIGINAL_RECEIPT_DECODED", { mint: item.mint, pool: item.pool, count: events.length, evidence: events });
+    // Negative proof against a real transaction, rather than just a fixture.
+    const modified = structuredClone(tx);
+    const ix = modified.meta.innerInstructions.find(group => group.index === 2).instructions[1];
+    const bytes = Buffer.from(utils.bytes.bs58.decode(ix.data)); bytes[1] ^= 1;
+    ix.data = utils.bytes.bs58.encode(bytes);
+    let rejected = false;
+    try { decodeSwaps(modified, blocker.signature, item, event.order, checked.revisions[1]); }
+    catch (error) { rejected = error.message === "boost-cpi-amount-mismatch"; }
+    assert(rejected, "mutated-boost-receipt-accepted");
+    await engine.verify(true);
+    const coverage = { since: event.time, through: event.time, gap: true, verifiedAt: null,
+      historyFloorSlot: Math.max(item.slot, checked.revisions[1].slot) };
+    store.apply(item.mint, [event, event], coverage, null);
+    store.close(); store = storeAt(path);
+    const snap = store.snapshot(item.mint, "5m"), rows = store.trades(item.mint, Number.MAX_SAFE_INTEGER);
+    assert(rows.length === 1 && rows[0].signature === blocker.signature && rows[0].kind === "boost-buy-burn" &&
+      rows[0].quote === event.quote && rows[0].base === event.base && rows[0].ordinal === event.order &&
+      snap.candles.length === 1 && snap.candles[0].quote === event.quote && snap.candles[0].trades === 1 &&
+      snap.candles[0].close === event.price && snap.coverage.gap && !snap.readiness.dataAvailable &&
+      store.get(`sync:${item.mint}`) === null && store.proof(item.mint)?.signature === original.signature,
+      "boost-persistence-mismatch");
+    emit("RECEIPT_ACCEPTANCE", { accepted: true, originalResolved: true, mutationRejected: true,
+      persistedOnce: true, historyClaimed: false, receipt: blocker.signature, slot: blocker.slot, quote: event.quote,
+      base: event.base, kind: event.kind, candle: snap.candles[0] });
+  } else {
   for (const seed of seeds) {
     try {
       const migrated = await receipt(rpc, seed);
@@ -236,6 +281,7 @@ try {
     persistentIsolation: persistent, markets: results.map(row => row.mint), failures,
     accepted });
   if (!accepted) process.exitCode = 1;
+  }
 } catch (error) {
   emit("BLOCKED", safe(error)); process.exitCode = 1;
 } finally {
