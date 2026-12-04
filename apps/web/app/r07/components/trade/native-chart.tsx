@@ -30,6 +30,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
   const hasData = Boolean(active && snapshot?.candles.length);
   const overlayKey = JSON.stringify(overlays);
   const markFallback = active && !hasData && Boolean(marks?.length);
+  const partial = snapshot?.coverage?.partialCandidate === true;
   useEffect(() => {
     if (!hasData || !mount.current) return;
     const chart = createChart(mount.current, {
@@ -98,18 +99,18 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
           {intervals.map(value => <button key={value} type="button" aria-pressed={timeframe === value}
             className={timeframe === value ? "active" : undefined} onClick={() => setTimeframe(value)}>{value}</button>)}
         </div>
-        <span className="tiny muted" role="region" aria-label="Market data connection" aria-live="polite">{markFallback ? `Oracle ${markStatus ?? "unverified"} · trade history unavailable` : state}</span>
+        <span className="tiny muted" role="region" aria-label="Market data connection" aria-live="polite">{markFallback ? `Oracle ${markStatus ?? "unverified"} · trade history unavailable` : partial ? `Partial trade sample · ${state === "Stale / disconnected" ? "stale" : "incomplete"}` : state}</span>
       </div>
       <div className="row between native-chart-summary">
-        <b>{snapshot?.spot ? `Spot ${price(BigInt(snapshot.spot.price))} SOL` : markFallback && marks?.length ? `Oracle mark ${price(BigInt(marks[marks.length-1].price))} SOL` : "Spot unavailable"}</b>
-        <span className="muted">{markFallback ? "UTC · sampled oracle marks" : "UTC · Volume in SOL"}</span>
+        <b>{snapshot?.spot ? `${partial ? "Last matched trade" : "Spot"} ${price(BigInt(snapshot.spot.price))} SOL` : markFallback && marks?.length ? `Oracle mark ${price(BigInt(marks[marks.length-1].price))} SOL` : "Spot unavailable"}</b>
+        <span className="muted">{markFallback ? "UTC · sampled oracle marks" : partial ? "UTC · matched volume only" : "UTC · Volume in SOL"}</span>
       </div>
       {hasData ? <><output className="native-ohlc" ref={hover}/><div ref={mount} className="native-chart-surface" data-interval={timeframe} /></> :
         markFallback ? <OracleMarkChart mint={mint} marks={marks!} status={markStatus} overlays={overlays} /> :
         <p className="native-chart-empty muted">Historical candles unavailable</p>}
       {snapshot?.coverage?.through && <p className="native-coverage muted">
         {snapshot.coverage.since ? timeFormat.format(snapshot.coverage.since * 1000) + " → " : ""}
-        {timeFormat.format(snapshot.coverage.through * 1000)} UTC · Verified coverage{snapshot.coverage.gap ? " · Gap pending" : ""}
+        {timeFormat.format(snapshot.coverage.through * 1000)} UTC · {partial ? `Incomplete sample · ${snapshot.coverage.excluded ?? 0} excluded receipts` : `Verified coverage${snapshot.coverage.gap ? " · Gap pending" : ""}`}
       </p>}
       {snapshot?.market?.reference && <p className="native-coverage muted">
         Reserve reference {price(BigInt(snapshot.market.reference.price))} SOL · 1% depth floor {sol(BigInt(snapshot.market.reference.depth))}

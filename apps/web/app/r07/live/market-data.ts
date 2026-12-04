@@ -12,7 +12,7 @@ export type Candle = { time: number; open: string; high: string; low: string; cl
 type Snapshot = {
   mint: string; timeframe: Interval; market?: Token; state: "live" | "partial" | "stale" | "empty";
   candles: Candle[]; spot: { price: string; time: number } | null;
-  coverage: { since: number; through: number | null; gap: boolean } | null;
+  coverage: { since: number; through: number | null; gap: boolean; partialCandidate?: boolean; excluded?: number } | null;
   metrics: { volume24h: string; change24hBps: string | null; from: number; through: number } | null;
 };
 export const intervals: Interval[] = ["1m", "5m", "15m", "1h", "4h", "1D"];

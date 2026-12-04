@@ -216,7 +216,7 @@ export function compatibility(rpc, pins, clock = Date.now) {
 }
 
 export function sourceEngine(rpc, store, guard, changed = () => {}, {
-  oldestLookup = process.env.DARDO_ARCHIVAL_LOOKUP === "1",
+  oldestLookup = process.env.DARDO_ARCHIVAL_LOOKUP === "1", partialCandidate = false,
 } = {}) {
   const blockOrder = new Map();
   const resolving = new Map();
@@ -225,7 +225,11 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
   let health = null, retryAt = 0;
   async function verify(force = false) {
     if (!force && health && Date.now() - health.checkedAt < 5000) return health;
-    try { return health = await guard.check(); }
+    try {
+      const checked=await guard.check();
+      if(partialCandidate) assert(checked.revisions[1].slot===477469907 && checked.revisions[1].payloadSha==="f805e0e4f4af4113e4b131b845de63d4c3562c0c7dc26a7d92b1717253e2f47e","candidate-revision-required");
+      return health=checked;
+    }
     catch (error) { health = null; throw error; }
   }
   function tx(signature, priority) {
@@ -406,7 +410,7 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
     assert(observation.slot >= revision.slot, "historical-program-revision-unverified");
     try {
       const events = decodeSwaps(observation, signature, market, 0, revision);
-      assert(!events.some(event=>event.candidateRevision), "candidate-receipt-review-required");
+      assert(partialCandidate ? events.every(event=>event.candidateRevision && event.amountProof==="spl-cpi") : !events.some(event=>event.candidateRevision), "candidate-receipt-review-required");
       if (!events.length) return { order: null, events };
       const order = await getOrder(observation.slot, signature, priority);
       return { order, events: events.map(event => ({ ...event, order })) };
@@ -454,7 +458,7 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
     try {
       const checked = await verify();
       const historyFloorSlot = Math.max(item.slot, checked.revisions[1].slot);
-      let oldestCovered;
+      let oldestCovered, skipped=0;
       const result = await page(item.pool, key, checked, async rows => {
         const output = [];
         for (const row of rows) {
@@ -462,7 +466,12 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
           oldestCovered = row;
           if (row.err) continue;
           const observation = await receipt(row);
-          output.push(...(await verifiedSwaps(observation, row.signature, item, checked)).events);
+          try { output.push(...(await verifiedSwaps(observation, row.signature, item, checked)).events); }
+          catch(error){
+            if(!partialCandidate || !["unsupported-swap-fee-mode","unsupported-event-layout","unsupported-boost-revision","unreviewed-pool-instruction","unsupported-hop-layout"].includes(error.message))throw error;
+            skipped++;
+            console.log(JSON.stringify({kind:"PARTIAL_RECEIPT_EXCLUDED",mint,signature:row.signature,slot:row.slot,reason:error.message,feeMode:error.feeMode}));
+          }
         }
         return output;
       });
@@ -476,9 +485,10 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
         before: result.oldest.signature, done: result.oldest.slot < historyFloorSlot,
       } : null;
       store.apply(mint, result.events, { since, historyFloorSlot, through: result.clock ?? prior?.through ?? null,
-        gap: !result.caughtUp, verifiedAt: result.caughtUp ? Date.now() : prior?.verifiedAt ?? null }, result.next, refreshed, historical);
+        gap: partialCandidate || !result.caughtUp, verifiedAt: result.caughtUp ? Date.now() : prior?.verifiedAt ?? null,
+        ...(partialCandidate && {partialCandidate:true,excluded:(prior?.excluded??0)+skipped}) }, result.next, refreshed, historical);
       if (refreshed || result.events.length || !prior || prior.gap !== !result.caughtUp) changed(mint);
-      return { events: result.events.length, caughtUp: result.caughtUp };
+      return { events: result.events.length, caughtUp: result.caughtUp, ...(partialCandidate && {partialCandidate:true,skipped}) };
     } catch (error) {
       const prior = store.get(`coverage:${mint}`);
       if (prior) store.set(`coverage:${mint}`, { ...prior, verifiedAt: null, gap: true });
@@ -488,6 +498,7 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
   }
 
   async function backfill(mint) {
+    if(partialCandidate)return; // Never imply complete historical coverage for this database.
     const item = store.market(mint);
     const progress = store.get(`backfill:${mint}`);
     const coverage = store.get(`coverage:${mint}`);

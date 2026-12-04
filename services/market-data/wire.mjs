@@ -219,10 +219,13 @@ function swapEvent(payload, side, market, user, target, receiptSlot, revision) {
   // Standard zero-virtual/no-holder/no-cashback swaps only, exact IDL tail.
   if(candidate) {
     assert(!target.multi && extra===89,"unsupported-event-layout");
-    assert(payload.subarray(tail+32,tail+48).every(b=>b===0) &&
-      payload.readBigUInt64LE(tail)===0n && payload.readBigUInt64LE(tail+8)===0n &&
-      payload.readBigUInt64LE(tail+57)===0n && payload.readBigUInt64LE(tail+65)===0n &&
-      payload[tail+48]<=1,"unsupported-swap-fee-mode");
+    const feeMode={virtual:String((payload.readBigInt64LE(tail+40)<<64n)|payload.readBigUInt64LE(tail+32)),
+      cashbackBps:String(payload.readBigUInt64LE(tail)),cashback:String(payload.readBigUInt64LE(tail+8)),
+      holderBps:String(payload.readBigUInt64LE(tail+57)),holder:String(payload.readBigUInt64LE(tail+65)),
+      creatorUnclaimed:String(payload.readBigUInt64LE(tail+81)),boost:payload[tail+48]};
+    if(feeMode.virtual!=="0"||feeMode.cashbackBps!=="0"||feeMode.cashback!=="0"||feeMode.holderBps!=="0"||feeMode.holder!=="0"||feeMode.boost>1){
+      const error=new Error("unsupported-swap-fee-mode");error.feeMode=feeMode;throw error;
+    }
   }
   const reviewed = reviewedAmm(revision, receiptSlot);
   const reconciled = (reviewed || candidate) && !target.multi;

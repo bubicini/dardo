@@ -11,7 +11,8 @@ import { catalogInventoryStep, readPairs, fromMint, reviewedInventoryRevision } 
 
 const env = process.env;
 const configured = new Set(executionMints(env.DARDO_EXECUTION_MINTS));
-const path = env.DARDO_MARKET_DB || ".dardo-data/markets.sqlite";
+const partialCandidate=env.DARDO_PARTIAL_RECEIPT_CHART==="1" && env.DARDO_PRIVATE_RPC==="1";
+const path = partialCandidate ? ".dardo-data/gate6g-partial-477469907.sqlite" : env.DARDO_MARKET_DB || ".dardo-data/markets.sqlite";
 const port = Number(env.DARDO_MARKET_DATA_PORT || 3180);
 const mode = process.argv[2] ?? "serve";
 const pathToPins = env.DARDO_SOURCE_PINS;
@@ -101,9 +102,9 @@ async function main() {
   const pins = rpc ? JSON.parse(readFileSync(file, "utf8")) : null;
   let server;
   const guard = rpc ? compatibility(rpc,pins) : null;
-  const inventoryEnabled = env.DARDO_NATIVE_CATALOG === "1";
+  const inventoryEnabled = !partialCandidate && env.DARDO_NATIVE_CATALOG === "1";
   const source = rpc ? sourceEngine(rpc, store, guard, mint => server?.change(mint),
-    {oldestLookup: inventoryEnabled || env.DARDO_ARCHIVAL_LOOKUP === "1"}) : null;
+    {oldestLookup: inventoryEnabled || env.DARDO_ARCHIVAL_LOOKUP === "1",partialCandidate}) : null;
   const hints = inventoryEnabled ? [...new Set((env.DARDO_TRENDING_MINTS??"").split(/[\s,]+/).filter(Boolean))] : [];
   if(hints.length>1000 || !hints.every(asAddress))throw new Error("invalid-trending-mints");
   if (mode === "once" || shadow) {
@@ -111,7 +112,7 @@ async function main() {
     await rpc("getGenesisHash", [], 1);
     const market = await source.resolve(TROLL);
     if (!market) throw new Error("missing-troll-migration");
-    const discovery = await source.discover();
+    const discovery = partialCandidate ? null : await source.discover();
     const sync = await source.sync(TROLL);
     const result = store.snapshot(TROLL, "5m");
     console.log(JSON.stringify({ mode, market, discovery, sync, coverage: result.coverage, candles: result.candles.length,
@@ -126,7 +127,7 @@ async function main() {
   const historyRuns = new Map();
   let nextInventory = 0, nextInventoryScan = 0, nextHints = 0, hintsCursor = 0;
   function touch(mint) {
-    if (mint === TROLL) return;
+    if (mint === TROLL || (partialCandidate && !configured.has(mint))) return;
     const previous = watched.get(mint);
     if (watched.size >= 8 && !previous) watched.delete(watched.keys().next().value);
     watched.delete(mint);
@@ -135,7 +136,7 @@ async function main() {
     watched.set(mint, view);
   }
   async function sync(mint) {
-    try { return await source.sync(mint); }
+    try { if(!store.market(mint)&&!(await source.resolve(mint)))return null; return await source.sync(mint); }
     catch (error) { note(error); server.change(); return null; }
   }
   server = marketServer(store, {
@@ -145,7 +146,7 @@ async function main() {
       const coverage = store.get(`coverage:${mint}`);
       const market = store.market(mint);
       if (market && configured.has(mint)) touch(mint);
-      return { open: Boolean(configured.has(mint) && source?.healthy() && allowance?.open && (mint === TROLL || market?.poolMode === "standard-observation") && !coverage?.gap &&
+      return { open: Boolean(!partialCandidate && configured.has(mint) && source?.healthy() && allowance?.open && (mint === TROLL || market?.poolMode === "standard-observation") && !coverage?.gap &&
           coverage?.verifiedAt && Date.now() - coverage.verifiedAt <= seriesMillis), verified: Boolean(source?.healthy()),
         readers: server.viewers() };
     },
@@ -200,7 +201,7 @@ async function main() {
             view.next = Date.now() + (!result ? 40_000 : !result.caughtUp ? 5000 : result.events ? 20_000 : 38_000);
           }
         }
-        if (now >= nextDiscovery) {
+        if (!partialCandidate && now >= nextDiscovery) {
           nextDiscovery = Date.now() + 60_000;
           const result = await source.discover();
           if (!result.caughtUp) nextDiscovery = Date.now() + 5000;
@@ -224,7 +225,7 @@ async function main() {
           const result=await catalogInventoryStep(rpc,store,source,guard,{scan});
           console.log(JSON.stringify({mode,state:"inventory-catalog",...result}));
         }
-        if (now >= nextHistory && governor.status().open) {
+        if (!partialCandidate && now >= nextHistory && governor.status().open) {
           nextHistory = Date.now() + 45_000;
           const candidates = [TROLL, ...watched.keys(), "catalog"];
           for (const candidate of historyRuns.keys()) if (!candidates.includes(candidate)) historyRuns.delete(candidate);
