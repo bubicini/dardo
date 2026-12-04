@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Owner-only private Devnet QA startup. No build, deployment or funding.
+# Owner-only private Devnet QA startup. Only explicit fund mode signs a bounded top-up.
 set -euo pipefail
 set +x
 cd "$(git rev-parse --show-toplevel)"
@@ -8,6 +8,14 @@ export DARDO_RPC_METRICS=1
 case "${1:-}" in
   check)
     node services/live/wallet-first-runtime-check.mjs prestart
+    ;;
+  fund)
+    CUSTODY="$HOME/.dardo-custody"
+    test -d "$CUSTODY" && test ! -L "$CUSTODY"
+    test "$(stat -c '%a:%u' "$CUSTODY")" = "700:$(id -u)"
+    exec 9< "$CUSTODY"
+    flock -n 9
+    node services/live/wallet-first-runtime-check.mjs fund
     ;;
   keeper)
     node services/live/wallet-first-runtime-check.mjs prestart
@@ -28,5 +36,5 @@ case "${1:-}" in
     node services/live/wallet-first-runtime-check.mjs ready
     exec corepack pnpm --filter @adaptive-perps/web dev --hostname 127.0.0.1 --port 3000
     ;;
-  *) echo "Use check, keeper, relay, market or web"; exit 2 ;;
+  *) echo "Use check, fund, keeper, relay, market or web"; exit 2 ;;
 esac
