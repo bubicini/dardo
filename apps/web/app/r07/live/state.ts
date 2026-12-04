@@ -1,7 +1,7 @@
 import { type AccountInfo, type Connection, PublicKey, SYSVAR_CLOCK_PUBKEY, SystemProgram } from "@solana/web3.js";
 import {
   DARDO_PROGRAM_ID, dardoInstructions, lpAddress, marginAddress, marketAccounts, sessionAddress,
-  traderAccounts, type DardoAccounts,
+  traderAccounts, profitPolicyAddress, decodeProfitPolicy, type DardoAccounts,
 } from "@adaptive-perps/sdk/instructions";
 import type { Side, Terms } from "@adaptive-perps/sdk/quote";
 import { MARKET, MINT, SOURCE_POOL, SOURCE_PROGRAM, verifyDevnet } from "./devnet.ts";
@@ -54,10 +54,12 @@ export async function readTerminal(connection: Connection, owner: PublicKey | nu
   }) : null;
   if (listed && before) requireIdentity(listed.context.slot >= before.context.slot);
   const floor = listed?.context.slot ?? minContextSlot;
+  const explicitProfit = process.env.DARDO_EXPLICIT_PROFIT_REVIEW === "1";
   const [{ context, value }, vaultRent] = await Promise.all([
     connection.getMultipleAccountsInfoAndContext([
       MARKET, configKey, accounts.book, sourceKey, accounts.feed, accounts.lpVault, accounts.marginVault,
       accounts.feeVault, SYSVAR_CLOCK_PUBKEY, ...traderKeys,
+      ...(explicitProfit ? [profitPolicyAddress(MARKET)] : []),
     ], { commitment: "confirmed", minContextSlot: floor }),
     connection.getMinimumBalanceForRentExemption(40, "confirmed"),
   ]);
@@ -100,6 +102,7 @@ export async function readTerminal(connection: Connection, owner: PublicKey | nu
     shares: integer(book.totalShares), longOi: integer(book.longOi), shortOi: integer(book.shortOi),
     active: book.active, cap: Math.min(config.maxLeverage, book.maxLeverage, 10),
     terms: terms(book.terms),
+    ...(explicitProfit && {profitPolicy: decodeProfitPolicy(MARKET,value.at(-1))}),
   };
 
   const margin = marginInfo ? decode("userMargin", marginInfo) : null;

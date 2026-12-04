@@ -17,7 +17,7 @@ export type Action =
   | { kind: "close"; nonce: bigint };
 
 type ReviewedTrade = { sequence: bigint } & (
-  { kind: "open"; nonce: bigint; limitPrice: bigint; maxOpenFee: bigint; terms: Terms; initializeMargin: boolean } |
+  { kind: "open"; nonce: bigint; limitPrice: bigint; maxOpenFee: bigint; terms: Terms; initializeMargin: boolean; profitReserve?: bigint } |
   { kind: "close"; minPayout: bigint }
 );
 
@@ -104,8 +104,10 @@ export async function planAction(connection: Connection, state: TerminalState, a
       plan.rentSizes.push(137);
       const intent = { nonce: state.margin?.nonce ?? 0n, sequence, expiresAtSlot: deadline, limitPrice: mark, maxOpenFee: values.openFee };
       plan.trade = { kind: "open", sequence, nonce: intent.nonce, limitPrice: mark, maxOpenFee: values.openFee,
-        terms: { ...state.terms }, initializeMargin };
-      plan.instructions.push(await sdk.open(MARKET, owner, action.side, action.margin, action.leverage, intent, "live"));
+        terms: { ...state.terms }, initializeMargin, ...(values.profitReserve!==undefined && {profitReserve:values.profitReserve}) };
+      plan.instructions.push(values.profitReserve!==undefined ?
+        await sdk.openReserved(MARKET,owner,action.side,action.margin,action.leverage,intent,values.profitReserve,"live") :
+        await sdk.open(MARKET, owner, action.side, action.margin, action.leverage, intent, "live"));
     } else {
       const position = state.trades.find(item => item.nonce === action.nonce);
       if (!position) throw new ReviewError("This position is no longer open.");
@@ -176,7 +178,8 @@ export async function recheckPlan(connection: Connection, plan: Plan, state: Ter
       if (action.side === "long" ? mark > trade.limitPrice : mark < trade.limitPrice) {
         throw new ReviewError("The entry price is outside the reviewed limit.");
       }
-      const current = openQuote(state, action.side, action.margin, action.leverage);
+      const current = openQuote(state, action.side, action.margin, action.leverage,trade.profitReserve);
+      if (current.profitReserve!==trade.profitReserve) throw changed();
       if (current.shortfall !== plan.debit) throw new ReviewError("The wallet funding amount changed. Review the trade again.");
       if (current.openFee > trade.maxOpenFee) throw new ReviewError("The opening fee exceeds the reviewed maximum.");
     } else if (trade.kind === "close" && action.kind === "close") {
@@ -217,9 +220,13 @@ export async function refreshTradePlan(connection: Connection, reviewed: Plan, s
   const sdk = dardoInstructions({ connection });
   const owner = new PublicKey(reviewed.owner);
   const ix = trade.kind === "open" && action.kind === "open"
-    ? await sdk.open(MARKET, owner, action.side, action.margin, action.leverage, {
+    ? await (trade.profitReserve!==undefined ?
+      sdk.openReserved(MARKET,owner,action.side,action.margin,action.leverage,{
+        nonce:trade.nonce,sequence,expiresAtSlot:deadline,limitPrice:trade.limitPrice,maxOpenFee:trade.maxOpenFee,
+      },trade.profitReserve,"live") :
+      sdk.open(MARKET, owner, action.side, action.margin, action.leverage, {
         nonce: trade.nonce, sequence, expiresAtSlot: deadline, limitPrice: trade.limitPrice, maxOpenFee: trade.maxOpenFee,
-      }, "live")
+      }, "live"))
     : trade.kind === "close" && action.kind === "close"
       ? await sdk.close(MARKET, owner, action.nonce, {
           sequence, expiresAtSlot: deadline, minPayout: trade.minPayout,

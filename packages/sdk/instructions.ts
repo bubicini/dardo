@@ -1,6 +1,6 @@
 import * as anchor from "@coral-xyz/anchor";
 import type { AnchorProvider, IdlAccounts } from "@coral-xyz/anchor";
-import { PublicKey, SystemProgram } from "@solana/web3.js";
+import { PublicKey, SystemProgram, TransactionInstruction, type AccountInfo } from "@solana/web3.js";
 import idl from "../idl/adaptive_perps.json" with { type: "json" };
 import type { AdaptivePerps } from "../idl/adaptive_perps.ts";
 import { PRICE_MAX, U64_MAX, type Side } from "./quote.ts";
@@ -56,6 +56,35 @@ export function traderAccounts(market: PublicKey, owner: PublicKey, nonce: bigin
   };
 }
 
+// Candidate ABI: legacy open prefix plus one u64 reserve and canonical
+// policy account. Generated Anchor IDL parity must be checked before upgrade.
+const reservedOpenTag = Buffer.from([125,214,26,208,11,210,41,171]);
+const legacyOpenTag = Buffer.from([135,128,47,77,15,152,240,49]);
+const profitPolicyTag = Buffer.from([231,117,26,223,19,76,149,146]);
+export function profitPolicyAddress(market: PublicKey) {
+  return derive("profit-policy",market.toBytes());
+}
+export function decodeProfitPolicy(market: PublicKey, info: AccountInfo<Buffer> | null | undefined) {
+  if (!info) return null;
+  const d = Buffer.from(info.data);
+  if (info.executable || !info.owner.equals(DARDO_PROGRAM_ID) || d.length !== 56 ||
+      !d.subarray(0,8).equals(profitPolicyTag) || !d.subarray(8,40).equals(market.toBuffer()))
+    throw new Error("Invalid profit policy account");
+  const maxPositionReserve = d.readBigUInt64LE(40), maxTotalReserved = d.readBigUInt64LE(48);
+  if (!maxPositionReserve || maxPositionReserve > maxTotalReserved) throw new Error("Invalid profit policy bounds");
+  return {maxPositionReserve,maxTotalReserved};
+}
+export function decodeReservedOpen(bytes: Uint8Array) {
+  const d = Buffer.from(bytes);
+  if (!d.subarray(0,8).equals(reservedOpenTag)) return null;
+  if (d.length !== 74 || d[8]>1 || d[17]<1 || d[17]>100 || !d.readBigUInt64LE(66))
+    throw new Error("Invalid reserved opening");
+  const intent = {nonce:d.readBigUInt64LE(18),sequence:d.readBigUInt64LE(26),
+    expiresAtSlot:d.readBigUInt64LE(34),limitPrice:d.readBigUInt64LE(42)|(d.readBigUInt64LE(50)<<64n),
+    maxOpenFee:d.readBigUInt64LE(58)};
+  return {name:"openReservedPosition",data:{side:d[8]===0?{long:{}}:{short:{}},
+    margin:d.readBigUInt64LE(9),leverage:d[17],intent,profitReserve:d.readBigUInt64LE(66)}};
+}
 type OpenIntent = {
   nonce: bigint; sequence: bigint; expiresAtSlot: bigint; limitPrice: bigint; maxOpenFee: bigint;
 };
@@ -177,6 +206,19 @@ export function dardoInstructions(provider: Pick<AnchorProvider, "connection">) 
       return program.methods.openPosition(...openArgs(side, margin, leverage, intent))
         .accountsStrict({ ...marketAccounts(market, mode), ...traderAccounts(market, owner, intent.nonce),
           config, owner, rentPayer: owner, systemProgram }).instruction();
+    },
+    async openReserved(market: PublicKey, owner: PublicKey, side: Side, margin: bigint, leverage: number,
+      intent: OpenIntent, profitReserve: bigint, mode: SourceMode = "live") {
+      if (profitReserve<=0n || profitReserve>U64_MAX || margin+profitReserve>U64_MAX ||
+          (side==="short" && profitReserve>margin*BigInt(leverage))) throw new RangeError("Invalid absolute profit reserve");
+      const legacy = await program.methods.openPosition(...openArgs(side,margin,leverage,intent))
+        .accountsStrict({ ...marketAccounts(market,mode), ...traderAccounts(market,owner,intent.nonce),
+          config,owner,rentPayer:owner,systemProgram }).instruction();
+      if (legacy.data.length!==66 || !legacy.data.subarray(0,8).equals(legacyOpenTag)) throw new Error("Unexpected opening ABI");
+      const reserve=Buffer.alloc(8);reserve.writeBigUInt64LE(profitReserve);
+      return new TransactionInstruction({programId:legacy.programId,
+        keys:[...legacy.keys,{pubkey:profitPolicyAddress(market),isSigner:false,isWritable:false}],
+        data:Buffer.concat([reservedOpenTag,legacy.data.subarray(8),reserve])});
     },
     openDelegated(market: PublicKey, owner: PublicKey, delegate: PublicKey, rentPayer: PublicKey,
       generation: bigint, side: Side, margin: bigint, leverage: number, intent: OpenIntent, mode: SourceMode) {

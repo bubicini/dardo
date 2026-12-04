@@ -37,7 +37,7 @@ pub fn open_reserved_position(
     let accounts = ctx.accounts;
     require_keys_eq!(accounts.trade.owner.key(), accounts.trade.rent_payer.key(), CustodyError::WrongAuthority);
     require!(
-        profit_reserve > 0
+        accounts.trade.book.terms.cap == 0 && profit_reserve > 0
             && profit_reserve <= accounts.policy.max_position_reserve
             && add(accounts.trade.book.reserved, profit_reserve)? <= accounts.policy.max_total_reserved,
         CustodyError::RiskLimit
@@ -49,9 +49,9 @@ pub fn initialize_profit_policy(
     ctx: Context<InitializeProfitPolicy>,
     max_position_reserve: u64, max_total_reserved: u64,
 ) -> Result<()> {
-    let book = &ctx.accounts.book;
+    let book = &mut ctx.accounts.book;
     require!(
-        !book.active && book.reserved == 0 && book.long_oi == 0 && book.short_oi == 0
+        book.terms.cap != 0 && !book.active && book.reserved == 0 && book.long_oi == 0 && book.short_oi == 0
             && max_position_reserve > 0 && max_position_reserve <= max_total_reserved
             && max_total_reserved <= book.lp_capital,
         CustodyError::RiskLimit
@@ -59,6 +59,9 @@ pub fn initialize_profit_policy(
     ctx.accounts.policy.set_inner(ProfitPolicy {
         market: book.market, max_position_reserve, max_total_reserved,
     });
+    // Opt-in is exclusive: legacy opens would bypass the aggregate policy.
+    // Empty paused book ensures there are no existing positions to reinterpret.
+    book.terms.cap = 0;
     Ok(())
 }
 
@@ -446,7 +449,7 @@ pub struct FinishPosition<'info> {
 pub struct InitializeProfitPolicy<'info> {
     #[account(seeds = [CONFIG_SEED], bump = config.bump, has_one = admin, has_one = risk_authority)]
     pub config: Box<Account<'info, GlobalConfig>>,
-    #[account(seeds = [BOOK, book.market.as_ref()], bump, has_one = config)]
+    #[account(mut, seeds = [BOOK, book.market.as_ref()], bump, has_one = config)]
     pub book: Box<Account<'info, MarketBook>>,
     #[account(init, payer = admin, space = 8 + ProfitPolicy::INIT_SPACE, seeds = [PROFIT_POLICY, book.market.as_ref()], bump)]
     pub policy: Account<'info, ProfitPolicy>,

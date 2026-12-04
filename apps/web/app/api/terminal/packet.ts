@@ -1,5 +1,5 @@
 import { Connection, Message, PACKET_DATA_SIZE, Transaction } from "@solana/web3.js";
-import { DARDO_PROGRAM_ID, dardoInstructions } from "@adaptive-perps/sdk/instructions";
+import { DARDO_PROGRAM_ID, dardoInstructions, decodeReservedOpen, decodeProfitPolicy, profitPolicyAddress } from "@adaptive-perps/sdk/instructions";
 import { MARKET } from "../../r07/live/devnet.ts";
 import { lighthouseProgram } from "../../r07/live/lighthouse.ts";
 import { decodeLegacyPacket, validateReviewedMessage, verifyWalletWire, withReviewedBudget } from "../../r07/live/reviewed-wire.ts";
@@ -29,11 +29,12 @@ async function reviewedMessage(connection: Connection, message: Message) {
   requireRpc(trade.length >= 1 && trade.length <= 3);
   const decoded = trade.map(ix => {
     requireRpc(message.accountKeys[ix.programIdIndex]?.equals(DARDO_PROGRAM_ID));
-    const item = decode.call(coder, Buffer.from(ix.data)) as { name: string; data: Record<string, unknown> } | null;
+    const item = (decodeReservedOpen(ix.data) ?? decode.call(coder, Buffer.from(ix.data))) as { name: string; data: Record<string, unknown> } | null;
     requireRpc(item);
     return item;
   });
-  const names = decoded.map(item => item.name).join(",");
+  const isOpen = (name:string) => name==="openPosition" || name==="openReservedPosition";
+  const names = decoded.map(item => item.name==="openReservedPosition"?"openPosition":item.name).join(",");
   const newMargin = names === "initializeUserMargin,depositMargin,openPosition";
   const fundedOpen = names === "depositMargin,openPosition" || newMargin;
   requireRpc(decoded.length === 1 ? decoded[0].name !== "initializeLpPosition" :
@@ -60,14 +61,21 @@ async function reviewedMessage(connection: Connection, message: Message) {
       case "depositLp": unsigned.add(await sdk.changeLp(MARKET, owner, "deposit", int(data.amount), int(data.minShares))); break;
       case "withdrawLp": unsigned.add(await sdk.changeLp(MARKET, owner, "withdraw", int(data.shares), int(data.minAssets))); break;
       case "revokeSession": unsigned.add(await sdk.revokeSession(MARKET, owner, int(data.expectedGeneration))); break;
-      case "openPosition": {
+      case "openPosition": case "openReservedPosition": {
         const { side, leverage } = data;
         const intent = data.intent as Record<string, unknown>;
         requireRpc(side && typeof side === "object" && typeof leverage === "number" && intent);
-        unsigned.add(await sdk.open(MARKET, owner, "long" in side ? "long" : "short", int(data.margin), leverage, {
-          nonce: int(intent.nonce), sequence: int(intent.sequence), expiresAtSlot: int(intent.expiresAtSlot),
-          limitPrice: int(intent.limitPrice), maxOpenFee: int(intent.maxOpenFee),
-        }, "live")); break;
+        const direction = "long" in side ? "long" : "short";
+        const reviewed = {nonce:int(intent.nonce),sequence:int(intent.sequence),expiresAtSlot:int(intent.expiresAtSlot),
+          limitPrice:int(intent.limitPrice),maxOpenFee:int(intent.maxOpenFee)};
+        if (name==="openReservedPosition") {
+          requireRpc(process.env.DARDO_EXPLICIT_PROFIT_REVIEW==="1");
+          const policy=decodeProfitPolicy(MARKET,await connection.getAccountInfo(profitPolicyAddress(MARKET),"confirmed"));
+          const reserve=int(data.profitReserve);
+          requireRpc(policy && reserve>0n && reserve<=policy.maxPositionReserve);
+          unsigned.add(await sdk.openReserved(MARKET,owner,direction,int(data.margin),leverage,reviewed,reserve,"live"));
+        } else unsigned.add(await sdk.open(MARKET,owner,direction,int(data.margin),leverage,reviewed,"live"));
+        break;
       }
       case "closePosition": {
         const intent = data.intent as Record<string, unknown>;
@@ -79,7 +87,7 @@ async function reviewedMessage(connection: Connection, message: Message) {
       default: throw new RpcFailure(-32602, "invalid_parameters");
     }
   }
-  return { approved: withReviewedBudget(unsigned).compileMessage(), opens: decoded.some(item => item.name === "openPosition") };
+  return { approved: withReviewedBudget(unsigned).compileMessage(), opens: decoded.some(item => isOpen(item.name)) };
 }
 
 export async function validatePacket(connection: Connection, value: unknown, signed: boolean, allowOpen?: () => Promise<boolean>) {

@@ -1,5 +1,5 @@
 import { ComputeBudgetProgram, PublicKey, type Connection, type VersionedTransactionResponse } from "@solana/web3.js";
-import { DARDO_PROGRAM_ID, dardoInstructions, marketAccounts } from "@adaptive-perps/sdk/instructions";
+import { DARDO_PROGRAM_ID, dardoInstructions, marketAccounts, decodeReservedOpen } from "@adaptive-perps/sdk/instructions";
 import { MARKET } from "./devnet.ts";
 import { lighthouseProgram } from "./lighthouse.ts";
 
@@ -35,26 +35,27 @@ export async function tradeFact(connection: Connection, receipt: VersionedTransa
     const coder = sdk.program.coder.instruction;
     if (!("decode" in coder) || typeof coder.decode !== "function") return;
     const decode = coder.decode.bind(coder) as (data: Buffer) => { name: string; data: unknown } | null;
-    const decoded = dardo.map(ix => decode(Buffer.from(ix.data)));
+    const decoded = dardo.map(ix => decodeReservedOpen(ix.data) ?? decode(Buffer.from(ix.data)));
     if (!decoded.length || decoded.some(ix => !ix)) return;
     const last = decoded.at(-1)!;
     type Integer = { toString(): string };
     type Intent = { nonce: Integer; sequence: Integer; expiresAtSlot: Integer; limitPrice: Integer; maxOpenFee: Integer; minPayout: Integer };
-    const data = last.data as unknown as { side?: Record<string, unknown>; nonce: Integer; margin: Integer; leverage: number; intent: Intent };
+    const data = last.data as unknown as { side?: Record<string, unknown>; nonce: Integer; margin: Integer; leverage: number; intent: Intent; profitReserve?: Integer };
     const intent = data.intent;
     const equal = (ix: typeof dardo[number], expected: Awaited<ReturnType<typeof sdk.open>>) =>
       Buffer.from(ix.data).equals(expected.data) && ix.accountKeyIndexes.length === expected.keys.length &&
       ix.accountKeyIndexes.every((index, i) => keys[index]?.equals(expected.keys[i].pubkey));
     const fee = delta(feeVault);
     if (fee < 0n) return;
-    if (last.name === "openPosition") {
+    if (last.name === "openPosition" || last.name === "openReservedPosition") {
       const side = data.side && "long" in data.side ? "long" : data.side && "short" in data.side ? "short" : null;
       const nonce = BigInt(intent.nonce.toString()), margin = BigInt(data.margin.toString()), leverage = Number(data.leverage);
       if (!side || margin <= 0n || fee > BigInt(intent.maxOpenFee.toString()) || delta(lpVault) !== 0n) return;
-      const expected = await sdk.open(MARKET, actor, side, margin, leverage, {
-        nonce, sequence: BigInt(intent.sequence.toString()), expiresAtSlot: BigInt(intent.expiresAtSlot.toString()),
-        limitPrice: BigInt(intent.limitPrice.toString()), maxOpenFee: BigInt(intent.maxOpenFee.toString()),
-      }, "live");
+      const reviewed={nonce,sequence:BigInt(intent.sequence.toString()),expiresAtSlot:BigInt(intent.expiresAtSlot.toString()),
+        limitPrice:BigInt(intent.limitPrice.toString()),maxOpenFee:BigInt(intent.maxOpenFee.toString())};
+      const expected=last.name==="openReservedPosition" ?
+        await sdk.openReserved(MARKET,actor,side,margin,leverage,reviewed,BigInt(data.profitReserve!.toString()),"live") :
+        await sdk.open(MARKET,actor,side,margin,leverage,reviewed,"live");
       if (!equal(dardo.at(-1)!, expected)) return;
       let deposit = 0n;
       const prefix = decoded.slice(0, -1);

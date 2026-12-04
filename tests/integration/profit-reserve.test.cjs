@@ -45,11 +45,13 @@ test("explicit SOL reserve: dual authorization, >4x payoff, gap cap and isolated
   await call(admin,"initializeProfitPolicy",[bn(200n*SOL),bn(250n*SOL)],policyAccounts,[risk]);
   const entry=1000000000n,deadline=bn("18446744073709551615"),long={long:{}},short={short:{}};
   const publish=(sequence,price)=>call(oracle,"publishFixturePrice",[bn(sequence),bn(price)],{feed,authority:oracle.publicKey});
+  assert.equal(readBook().terms.cap,0);
   await publish(1,entry);
   await call(admin,"activateMarket",[],{config,book,lpVault,feed,admin:admin.publicKey});
   const openAccounts=nonce=>({trade:{...primary,config,userMargin,position:position(nonce),owner:owner.publicKey,rentPayer:owner.publicKey,systemProgram},policy});
   const finish=(nonce,actor)=>({...primary,userMargin,position:position(nonce),owner:owner.publicKey,actor:actor.publicKey});
   const intent=(nonce,sequence,mark)=>({nonce:bn(nonce),sequence:bn(sequence),expiresAtSlot:deadline,limitPrice:bn(mark),maxOpenFee:bn(SOL)});
+  await reject(owner,"openPosition",[long,bn(SOL),100,intent(0,1,entry)],openAccounts(0).trade,/InvalidAmount/);
   await reject(owner,"openReservedPosition",[long,bn(SOL),100,intent(0,1,entry),bn(201n*SOL)],openAccounts(0),/RiskLimit/);
   await reject(owner,"openReservedPosition",[short,bn(SOL),100,intent(0,1,entry),bn(101n*SOL)],openAccounts(0),/Invalid/);
   assert.equal(svm.getAccount(position(0)),null);
