@@ -188,6 +188,7 @@ export function useTerminal() {
       });
       assertMarket(mint);
       wallet.assertCurrent(session);
+      if (fresh.context < revision.current) throw new ReviewError("A newer account snapshot arrived. Review again.");
       acceptSnapshot(fresh);
       return fresh;
     } catch (error) {

@@ -120,7 +120,10 @@ for (const [width, height, wallet] of [[1440, 900, "Phantom"], [390, 844, "Solfl
 
     fixture.failOwnerRead = false;
     await expect(connection(page)).toHaveCount(0, { timeout: 12_000 });
+    fixture.failNextOwnerSnapshots = 1;
     await review(page, "Review close");
+    expect(fixture.failNextOwnerSnapshots).toBe(0);
+    expect(fixture.sent).toBe(1);
     await expect(dialog(page)).toHaveAccessibleName("Close LONG · 2×");
     await expect(dialog(page).getByText("Minimum payout", { exact: true })).toBeVisible();
     await layout(page, "review-close");

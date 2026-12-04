@@ -433,7 +433,8 @@ async function attachTerminal(page, fixture, { names = ["Phantom", "Solflare"], 
     }
     const owner = query.get("owner");
     if (owner) await fixture.beforeRpc?.({ method: "getAccountInfo", params: [owner] });
-    if (fixture.failOwnerRead && owner) {
+    if (owner && (fixture.failOwnerRead || fixture.failNextOwnerSnapshots > 0)) {
+      if (fixture.failNextOwnerSnapshots > 0) fixture.failNextOwnerSnapshots--;
       await route.fulfill({ status: 503, json: { error: "Fixture snapshot unavailable." } });
       return;
     }

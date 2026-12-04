@@ -45,6 +45,9 @@ export function LiveShell() {
   const limit = state ? availableLeverage(state, side, margin) : 0;
   const leverage = Math.min(requestedLeverage, Math.max(1, limit));
   const maxRange = state ? marginRange(state, side, leverage) : null;
+  const marketCapacity = state ? {
+    ...state, margin: { free: (1n << 64n) - 1n, locked: 0n, nonce: 0n },
+  } : null;
   const registered: PreviewMarket = {
     mint: executionMint,
     symbol: "TROLL",
@@ -66,7 +69,9 @@ export function LiveShell() {
   }
   const market = { ...(marketRows.find(row => row.mint === terminal.mint) ?? selected ?? registered),
     price: usableMark ? price(state.oracle.mark) : "—",
-    max: state && !stale && state.active && state.oracle.status === "Active" ? state.cap : 0,
+    max: state && !stale && state.active && state.oracle.status === "Active" && reserveExhausted && state.profitPolicy
+      ? Math.min(state.cap, state.profitPolicy.maxLeverage)
+      : marketCapacity ? Math.max(availableLeverage(marketCapacity, "long", 0n), availableLeverage(marketCapacity, "short", 0n)) : 0,
   };
   const markets = marketRows.map(row => row.mint === market.mint ? market : row);
   const marketLabel = `${market.symbol} / SOL`;
