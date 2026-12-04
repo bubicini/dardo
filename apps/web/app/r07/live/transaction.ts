@@ -33,7 +33,17 @@ export type Plan = {
   trade?: ReviewedTrade;
 };
 
-const TRADE_REVIEW_SLOTS = 32n;
+// The economic review and the signed execution window are separate.
+// At the observed 200–400ms slots, 128 slots allow ~26–51s of slot
+// headroom; the on-chain +3 sequence bound independently remains binding.
+const TRADE_REVIEW_SLOTS = 128n;
+export const TRADE_CONSENT_MS = 60_000;
+
+export function assertTradeConsent(ageMs: number) {
+  if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > TRADE_CONSENT_MS) {
+    throw new ReviewError("The trade review expired. Review the financial limits again.");
+  }
+}
 const REVOKE_REVIEW_SLOTS = 32n;
 const CUSTODY_REVIEW_SLOTS = 300n;
 
@@ -192,6 +202,37 @@ export async function recheckPlan(connection: Connection, plan: Plan, state: Ter
   return fresh;
 }
 
+// Only before requesting a wallet signature: refresh the clock and sequence
+// within the explicitly authorized economic review. Never regenerate price,
+// fee, payout, funding, nonce, terms, owner or instruction accounts.
+export async function refreshTradePlan(connection: Connection, reviewed: Plan, state: TerminalState): Promise<Plan> {
+  const { trade, action } = reviewed;
+  if (!trade) return reviewed;
+  if (state.oracle.sequence < trade.sequence) throw new ReviewError("The oracle sequence moved backwards. Review again.");
+  const sequence = state.oracle.sequence;
+  const deadline = state.slot + reviewWindow(action);
+  const refreshed: Plan = { ...reviewed, slot: deadline, trade: { ...trade, sequence } };
+  await recheckPlan(connection, refreshed, state);
+  const sdk = dardoInstructions({ connection });
+  const owner = new PublicKey(reviewed.owner);
+  const ix = trade.kind === "open" && action.kind === "open"
+    ? await sdk.open(MARKET, owner, action.side, action.margin, action.leverage, {
+        nonce: trade.nonce, sequence, expiresAtSlot: deadline, limitPrice: trade.limitPrice, maxOpenFee: trade.maxOpenFee,
+      }, "live")
+    : trade.kind === "close" && action.kind === "close"
+      ? await sdk.close(MARKET, owner, action.nonce, {
+          sequence, expiresAtSlot: deadline, minPayout: trade.minPayout,
+        }, "live")
+      : null;
+  const last = reviewed.instructions.at(-1);
+  if (!ix || !last || !ix.programId.equals(last.programId) || ix.keys.length !== last.keys.length ||
+      ix.keys.some((key, i) => !key.pubkey.equals(last.keys[i].pubkey) ||
+        key.isSigner !== last.keys[i].isSigner || key.isWritable !== last.keys[i].isWritable)) {
+    throw new ReviewError("The trade accounts changed. Review again.");
+  }
+  return { ...refreshed, instructions: [...reviewed.instructions.slice(0, -1), ix] };
+}
+
 export function assertWalletFunds(balance: bigint | null, debit: bigint, rent: bigint, fee: bigint) {
   if ((balance ?? 0n) < debit + rent + fee) {
     throw new ReviewError("Insufficient wallet SOL for the amount, fee or rent.");
@@ -207,14 +248,14 @@ export async function accountRents(connection: Connection, sizes: number[]) {
 }
 
 export async function prepareTransaction(connection: Connection, plan: Plan, state: TerminalState) {
-  await verifyDevnet(connection);
   const fresh = await recheckPlan(connection, plan, state);
-  const block = await connection.getLatestBlockhash({ commitment: "confirmed", minContextSlot: state.context });
-  const transaction = withReviewedBudget(new Transaction({ ...block, feePayer: new PublicKey(plan.owner) }).add(...fresh.instructions));
-  const [fee, rents] = await Promise.all([
-    verifiedDevnetFee(connection, transaction.compileMessage()),
+  const [block, rents] = await Promise.all([
+    connection.getLatestBlockhash({ commitment: "confirmed", minContextSlot: state.context }),
     accountRents(connection, fresh.rentSizes),
+    verifyDevnet(connection),
   ]);
+  const transaction = withReviewedBudget(new Transaction({ ...block, feePayer: new PublicKey(plan.owner) }).add(...fresh.instructions));
+  const fee = await verifiedDevnetFee(connection, transaction.compileMessage());
   const rent = rents.reduce((total, value) => total + value, 0n);
   assertWalletFunds(state.walletSol, fresh.debit, rent, maximumNetworkFee);
   return { transaction, lastValidBlockHeight: block.lastValidBlockHeight, fee, rent, rents,
