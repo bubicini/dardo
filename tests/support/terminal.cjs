@@ -12,13 +12,13 @@ const lighthouseProgramData = "CJ5WEjifs4d77pEA9DpewppByFjHcAkNv3YYSuSoDk7c";
 const loader = "BPFLoaderUpgradeab1e11111111111111111111111";
 const genesis = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 
-async function createTerminalFixture() {
+async function createTerminalFixture(programArtifact = "target/deploy/adaptive_perps.so", features) {
   const { DARDO_PROGRAM_ID, dardoInstructions, marketAccounts } = await import("../../packages/sdk/instructions.ts");
   const { MARKET, MINT, SOURCE_POOL, SOURCE_PROGRAM } = await import("../../apps/web/app/r07/live/devnet.ts");
   const { readTerminal } = await import("../../apps/web/app/r07/live/state.ts");
   const { encodeTerminal } = await import("../../apps/web/app/r07/live/wire.ts");
-  const local = createSvm();
-  local.addProgramFromFile(DARDO_PROGRAM_ID, "target/deploy/adaptive_perps.so");
+  const local = createSvm(features);
+  local.addProgramFromFile(DARDO_PROGRAM_ID, programArtifact);
   const guardArtifact = process.env.DARDO_LIGHTHOUSE_ELF;
   let lighthouseAccounts;
   if (guardArtifact) {

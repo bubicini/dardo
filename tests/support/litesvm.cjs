@@ -6,8 +6,7 @@ const decoder = getTransactionDecoder();
 const enableV3 = new PublicKey("5cC3foj77CWun58pC51ebHFUWavHWKarWyR5UUik7dnC");
 const disableLegacyDeploy = new PublicKey("B8JJXCy5amZyWG9r7EnUYLwzXSXTxG7GZ1qZ1qggo83g");
 
-function createSvm() {
-  const features = FeatureSet.allEnabled();
+function createSvm(features = FeatureSet.allEnabled()) {
   for (const key of [enableV3, disableLegacyDeploy]) {
     if (!features.isActive(key.toBytes())) throw new Error("LiteSVM lacks a required SBPF deployment feature");
   }
