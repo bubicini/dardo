@@ -5,7 +5,8 @@ import { configuredGovernor } from "./governor.mjs";
 import { compatibility, mainnetRead, sourceEngine } from "./source.mjs";
 import { marketServer } from "./server.mjs";
 import { seriesMillis, storeAt } from "./store.mjs";
-import { TROLL } from "./wire.mjs";
+import { TROLL, asAddress } from "./wire.mjs";
+import { catalogInventoryStep, readPairs, fromMint, reviewedInventoryRevision } from "./inventory.mjs";
 
 const env = process.env;
 const path = env.DARDO_MARKET_DB || ".dardo-data/markets.sqlite";
@@ -97,7 +98,12 @@ async function main() {
   const rpc = env.HELIUS_API_KEY && governor && file ? mainnetRead(env.HELIUS_API_KEY, governor) : null;
   const pins = rpc ? JSON.parse(readFileSync(file, "utf8")) : null;
   let server;
-  const source = rpc ? sourceEngine(rpc, store, compatibility(rpc, pins), mint => server?.change(mint)) : null;
+  const guard = rpc ? compatibility(rpc,pins) : null;
+  const inventoryEnabled = env.DARDO_NATIVE_CATALOG === "1";
+  const source = rpc ? sourceEngine(rpc, store, guard, mint => server?.change(mint),
+    {oldestLookup: inventoryEnabled || env.DARDO_ARCHIVAL_LOOKUP === "1"}) : null;
+  const hints = inventoryEnabled ? [...new Set((env.DARDO_TRENDING_MINTS??"").split(/[\s,]+/).filter(Boolean))] : [];
+  if(hints.length>1000 || !hints.every(asAddress))throw new Error("invalid-trending-mints");
   if (mode === "once" || shadow) {
     if (!source) throw new Error("developer-mainnet-unconfigured");
     await rpc("getGenesisHash", [], 1);
@@ -116,6 +122,7 @@ async function main() {
   let meteredAt = -Infinity, allowance;
   let streamStop, streamMint, nextSync = 0, nextWatch = 0, nextDiscovery = 0, nextHistory = 0, initialized = false;
   const historyRuns = new Map();
+  let nextInventory = 0, nextInventoryScan = 0, nextHints = 0, hintsCursor = 0;
   function touch(mint) {
     if (mint === TROLL) return;
     const previous = watched.get(mint);
@@ -193,6 +200,25 @@ async function main() {
           nextDiscovery = Date.now() + 60_000;
           const result = await source.discover();
           if (!result.caughtUp) nextDiscovery = Date.now() + 5000;
+        }
+        if(inventoryEnabled && now>=nextInventory && governor.status().open) {
+          nextInventory=Date.now()+30000;
+          const checked=await guard.check(), revision=reviewedInventoryRevision(checked);
+          if(hints.length && now>=nextHints) {
+            nextHints=Date.now()+60000;
+            const batch=hints.slice(hintsCursor,hintsCursor+50);
+            const rows=await readPairs(rpc,batch.map(fromMint),checked.context);
+            const end=await guard.check();
+            if(reviewedInventoryRevision(end)!==revision)throw new Error("inventory-revision-changed");
+            const next=(hintsCursor+batch.length)%hints.length;
+            store.commitInventoryPage(revision,"inventory:hint-cursor",{next},rows,checked.context);
+            hintsCursor=next;
+            store.setInventoryPriority(hints);
+          }
+          const scan=now>=nextInventoryScan;
+          if(scan)nextInventoryScan=Date.now()+120000;
+          const result=await catalogInventoryStep(rpc,store,source,guard,{scan});
+          console.log(JSON.stringify({mode,state:"inventory-catalog",...result}));
         }
         if (now >= nextHistory && governor.status().open) {
           nextHistory = Date.now() + 45_000;

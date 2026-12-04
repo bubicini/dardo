@@ -64,9 +64,12 @@ try{
     ...extraHints.split(/[\s,]+/).filter(Boolean),...sample])];
   assert(hints.length<=1000&&hints.every(asAddress),"invalid-trending-mints");
   const usd=env.DARDO_SHADOW_SOL_USD_CENTS===undefined?null:BigInt(env.DARDO_SHADOW_SOL_USD_CENTS);
+  assert(usd===null||(usd>0n&&usd<=100000000n),"invalid-usd-reference");
   // Read priority hints first even if full inventory scanning is partial.
   const priority=await readPairs(rpc,hints.map(fromMint),checked.context);
   for(const p of priority)emit("TRENDING_HINT",p);
+  store.setInventoryPriority(hints);
+  store.commitInventoryPage(checked.revisions.map(x=>x.payloadSha).join(":"),"inventory:preflight-hints",{count:hints.length},priority,checked.context);
   const state=await inventoryStep(rpc,store,guard,{pages:Number(env.DARDO_INVENTORY_PAGES??10),limit:500});
   emit("INVENTORY_PROGRESS",{pages:state.pages,scanned:state.scanned,canonical:state.canonical,measured:state.measured,
     done:state.done,rejected:state.rejected,lastSlot:state.lastSlot,persisted:store.inventoryCount(state.revision),
@@ -86,7 +89,7 @@ try{
       if(p.observationCompatible){
         migration=store.proof(p.mint);
         if(!migration&&proofAttempts>=16)proofReason="native-migration-proof-queued";
-        else try{proofAttempts++;const item=await engine.resolve(p.mint,{referenceSeed:false});migration=store.proof(p.mint);
+        else try{if(!migration)proofAttempts++;const item=await engine.resolve(p.mint,{referenceSeed:false});migration=store.proof(p.mint);
           if(!migration)proofReason="native-migration-proof-pending";
           else if(!item)proofReason="native-market-registration-pending";
         }catch(e){proofReason=safe(e);}

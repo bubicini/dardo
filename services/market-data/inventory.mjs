@@ -70,13 +70,20 @@ export async function readPairs(rpc,candidates,floor) {
   }
   return result;
 }
+export function reviewedInventoryRevision(checked) {
+  const revision=checked?.revisions?.[1];
+  assert(revision?.program===String(AMM)&&revision.idl==="e244b35ba70864c029411e81ed1bbd4dee4d2926"&&
+    revision.slot===471854493&&revision.payloadSha==="c75b6c042e6111965915ebafaba02fd4b241ff508326f6d7c83873910bba1722",
+    "inventory-unreviewed-revision");
+  return checked.revisions.map(x=>x.payloadSha).join(":");
+}
 // Persist progress only after an entire page has been read and ranked.
 // Cursor is opaque. Short/empty pages with a cursor are not completion.
 export async function inventoryStep(rpc,store,guard,{pages=3,limit=500,retain=200}={}){
   assert(Number.isInteger(pages)&&pages>=1&&pages<=20&&Number.isInteger(limit)&&limit>=1&&limit<=1000&&
     Number.isInteger(retain)&&retain>=20&&retain<=500,"inventory-bounds");
   const checked=await guard.check();
-  const revision=checked.revisions.map(x=>x.payloadSha).join(":");
+  const revision=reviewedInventoryRevision(checked);
   const id="inventory:v2:"+revision+":"+limit;
   let state=store.get(id)??{cursor:null,done:false,pages:0,scanned:0,canonical:0,measured:0,rejected:{},top:[],recentCursors:[]};
   for(let i=0;i<pages&&!state.done;i++){
@@ -107,7 +114,7 @@ export async function inventoryStep(rpc,store,guard,{pages=3,limit=500,retain=20
       else{top.delete(x.mint);reject(x.reason);}
     }
     const end=await guard.check();
-    assert(end.revisions.map(x=>x.payloadSha).join(":")===revision,"inventory-revision-changed");
+    assert(reviewedInventoryRevision(end)===revision,"inventory-revision-changed");
     state={cursor:page.paginationKey??null,done:page.paginationKey==null,pages:state.pages+1,
       scanned:state.scanned+page.accounts.length,canonical:state.canonical+candidates.length,
       measured:state.measured+measured.filter(x=>x.ok).length,rejected,
@@ -120,10 +127,7 @@ export async function inventoryStep(rpc,store,guard,{pages=3,limit=500,retain=20
 // Full account validation is independent of discovery ranking. Pin check
 // must precede this function; the existing strict decoder still governs relay.
 export async function reviewPool(rpc,candidate,checked){
-  const revision=checked.revisions[1];
-  assert(revision?.program===String(AMM)&&revision.idl==="e244b35ba70864c029411e81ed1bbd4dee4d2926"&&
-    revision.slot===471854493&&revision.payloadSha==="c75b6c042e6111965915ebafaba02fd4b241ff508326f6d7c83873910bba1722",
-    "inventory-unreviewed-revision");
+  reviewedInventoryRevision(checked);
   const e=canonicalPool(new PublicKey(candidate.mint));
   const e22=canonicalPool(e.base,TOKEN_2022);
   const keys=[e.pool,e.base,WSOL,e.baseVault,e.quoteVault,e.global,e22.baseVault].map(String);
@@ -139,4 +143,29 @@ export async function reviewPool(rpc,candidate,checked){
   return {...measured,tokenProgram:String(expected.baseProgram),mode:observation?.poolMode??null,
     observationCompatible:!!observation,observationReason,strictCompatible:!!strict,strictReason:reason,
     currentDepthCap:strict?(strict.depth>=50n*SOL?10:strict.depth>=10n*SOL?5:0):0};
+}
+
+/** Catalog registration means observation only. No execution or signing. */
+export async function catalogInventoryStep(rpc,store,source,guard,{scan=false,hints=[],limit=2,now=Date.now()}={}) {
+  const checked=await guard.check(), revision=reviewedInventoryRevision(checked);
+  if(hints.length) {
+    assert(hints.length<=1000&&hints.every(asAddress),"invalid-trending-mints");
+    store.setInventoryPriority(hints);
+  }
+  let inventory=null;
+  if(scan) inventory=await inventoryStep(rpc,store,guard,{pages:1,limit:500});
+  const rows=store.inventoryPending(revision,limit,now), outcomes=[];
+  for(const row of rows) {
+    // Retry unresolved proof/mode failures later, not on every viewer request.
+    store.inventoryAttempt(revision,row.mint,now+600000);
+    try {
+      const market=await source.resolve(row.mint,{referenceSeed:false});
+      outcomes.push({mint:row.mint,discovered:!!market});
+    } catch(error) {
+      outcomes.push({mint:row.mint,discovered:false,reason:/^[a-z0-9-]{1,90}$/.test(error.message)?error.message:"inventory-resolution-failed"});
+      if(["credit_budget","unapproved-program-revision","source-elf-mismatch"].includes(error.message))break;
+    }
+  }
+  return {revision,inventory:inventory&&{pages:inventory.pages,scanned:inventory.scanned,done:inventory.done},
+    outcomes,executionAuthorized:false};
 }

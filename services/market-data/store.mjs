@@ -7,6 +7,8 @@ const schema = `
   CREATE TABLE IF NOT EXISTS checkpoints (key TEXT PRIMARY KEY, json TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS inventory_pools (revision TEXT NOT NULL, mint TEXT NOT NULL, usable_key TEXT NOT NULL, slot INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(revision,mint));
   CREATE INDEX IF NOT EXISTS inventory_rank ON inventory_pools(revision,usable_key DESC,mint);
+  CREATE TABLE IF NOT EXISTS inventory_attempts (revision TEXT NOT NULL,mint TEXT NOT NULL,retry_at INTEGER NOT NULL,PRIMARY KEY(revision,mint));
+  CREATE TABLE IF NOT EXISTS inventory_priority (mint TEXT PRIMARY KEY, rank INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS discovery_quarantine (mint TEXT PRIMARY KEY, revision TEXT NOT NULL, reason TEXT NOT NULL, checked INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS swaps (
     mint TEXT, signature TEXT, outer_ix INTEGER, inner_ix INTEGER, slot INTEGER, ordinal INTEGER, time INTEGER,
@@ -43,9 +45,16 @@ export function storeAt(path) {
   const listInventory = db.prepare("SELECT data FROM inventory_pools WHERE revision=? ORDER BY usable_key DESC,mint LIMIT ? OFFSET ?");
   const countInventory = db.prepare("SELECT count(*) AS n FROM inventory_pools WHERE revision=? AND usable_key>=?");
   const usableKey = value => { const n=BigInt(value); assert(n>=0n&&n<=0xffffffffffffffffn,"invalid-inventory-amount"); return String(n).padStart(20,"0"); };
+  const pendingInventory = db.prepare(`SELECT p.data FROM inventory_pools p
+    LEFT JOIN markets m ON p.mint=m.mint LEFT JOIN inventory_attempts a ON p.revision=a.revision AND p.mint=a.mint
+    LEFT JOIN inventory_priority h ON p.mint=h.mint
+    WHERE p.revision=? AND m.mint IS NULL AND p.usable_key>? AND coalesce(a.retry_at,0)<=?
+    ORDER BY CASE WHEN h.rank IS NULL THEN 1 ELSE 0 END,h.rank,p.usable_key DESC,p.mint LIMIT ?`);
+  const putAttempt = db.prepare("INSERT OR REPLACE INTO inventory_attempts VALUES(?,?,?)");
+  const putPriority = db.prepare("INSERT OR REPLACE INTO inventory_priority VALUES(?,?)");
   const marketByMint = db.prepare("SELECT data FROM markets WHERE mint = ?");
   const market = mint => JSON.parse(marketByMint.get(mint)?.data ?? "null");
-  const find = db.prepare("SELECT data FROM markets WHERE instr(lower(symbol), ?) > 0 OR instr(lower(name), ?) > 0 OR mint = ? ORDER BY mint = ? DESC, mint LIMIT 128 OFFSET ?");
+  const find = db.prepare("SELECT m.data FROM markets m LEFT JOIN inventory_priority h ON m.mint=h.mint WHERE instr(lower(m.symbol), ?) > 0 OR instr(lower(m.name), ?) > 0 OR m.mint = ? ORDER BY m.mint = ? DESC, CASE WHEN h.rank IS NULL THEN 1 ELSE 0 END,h.rank,m.mint LIMIT 128 OFFSET ?");
   const saveMarket = db.prepare("INSERT OR REPLACE INTO markets VALUES(?,?,?,?,?)");
   const saveProof = db.prepare("INSERT OR IGNORE INTO migration_catalog VALUES(?,?,?)");
   const readProof = db.prepare("SELECT data FROM migration_catalog WHERE mint=?");
@@ -96,6 +105,17 @@ export function storeAt(path) {
       return listInventory.all(revision,limit,offset).map(row=>JSON.parse(row.data));
     },
     inventoryCount(revision,minUsable=0n) { return countInventory.get(revision,usableKey(minUsable)).n; },
+    inventoryPending(revision,limit=2,now=Date.now()) {
+      assert(Number.isInteger(limit)&&limit>=1&&limit<=32,"inventory-queue-bounds");
+      return pendingInventory.all(revision,usableKey(0n),now,limit).map(row=>JSON.parse(row.data));
+    },
+    inventoryAttempt(revision,mint,retryAt) { putAttempt.run(revision,mint,retryAt); },
+    setInventoryPriority(mints) {
+      assert(Array.isArray(mints)&&mints.length<=1000,"inventory-priority-bounds");
+      db.exec("BEGIN IMMEDIATE");
+      try { db.exec("DELETE FROM inventory_priority"); mints.forEach((mint,rank)=>putPriority.run(mint,rank)); db.exec("COMMIT"); }
+      catch(error) { db.exec("ROLLBACK"); throw error; }
+    },
     quarantineReason(mint, revision) { return quarantined.get(mint, revision, Date.now() - 600_000)?.reason ?? null; },
     quarantine(mint, revision, reason) { quarantine.run(mint, revision, reason, Date.now()); trimQuarantine.run(); },
     proof(mint) { return JSON.parse(readProof.get(mint)?.data ?? "null"); },
