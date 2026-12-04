@@ -112,6 +112,7 @@ export async function readTerminal(connection: Connection, owner: PublicKey | nu
     shares: integer(book.totalShares), longOi: integer(book.longOi), shortOi: integer(book.shortOi),
     active: book.active, cap: Math.min(config.maxLeverage, book.maxLeverage, sourceCap),
     pilot, secondaryPilot,
+    walletClose: process.env.DARDO_PRIVATE_RPC === "1" && process.env.DARDO_WALLET_CLOSE_CANDIDATE === "1",
     oracleMarks: oracleMarkSeries(feed,now,PRICE_MAX),
     terms: terms(book.terms),
     ...(explicitProfit && {profitPolicy}),
