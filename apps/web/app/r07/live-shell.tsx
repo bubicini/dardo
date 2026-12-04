@@ -13,6 +13,7 @@ import { Vaults } from "./components/vaults/vaults";
 import { amount, availableLeverage, formatUnits, marginRange, openQuote, poolLocked, positionQuote, price, sol } from "./live/admission";
 import { LpControls, MarginControls } from "./live/controls";
 import { useTerminal } from "./live/use-terminal";
+import { closedPositions } from "./live/activity";
 import { walletPicker } from "./live/wallet-picker";
 import "./r07.css";
 
@@ -108,7 +109,9 @@ export function LiveShell() {
     return () => clearTimeout(timer);
   }, [canDismiss, terminal.receipt, noticeHovered, noticeFocused]);
   useEffect(() => { setNoticeHovered(false); setNoticeFocused(false); }, [owner, terminal.receipt]);
-  const history = terminal.activity.map(row => (
+  const completed = closedPositions(terminal.activity);
+  const paired = new Set(completed.flatMap(row => [row.open.signature, row.close.signature]));
+  const history = terminal.activity.filter(row => !paired.has(row.signature)).map(row => (
     <li key={row.signature}>
       <div><b>{row.label}</b><time dateTime={new Date(row.confirmedAt).toISOString()}>{new Date(row.confirmedAt).toLocaleString(undefined,
         { dateStyle: "short", timeStyle: "short" })}</time></div>
@@ -153,7 +156,27 @@ export function LiveShell() {
             liveDepth: usableMark ? sol(state.oracle.depth) : "Unavailable", onRisk: () => navigate("risk") }}
           positions={{ live: { rows: positions, stale, empty: !owner ? "Connect a wallet to view positions" :
             !state ? "Positions not verified" : stale ? "No open positions at last verification" : "No open positions",
-            history: history.length ? <ul className="receipt-history">{history}</ul> : undefined,
+            history: completed.length || history.length ? <div className="position-history">
+              {completed.length > 0 && <div className="closed-history-scroll"><table className="table closed-history">
+                <thead><tr><th>Market</th><th>Side</th><th>Size</th><th>Realized PnL</th><th>ROE</th><th>Closed</th><th>Receipts</th></tr></thead>
+                <tbody>{completed.map(row => <tr key={row.close.signature}>
+                  <td><span className="history-caption">Market</span><b>TROLL</b><span className="muted"> / SOL</span></td>
+                  <td><span className="history-caption">Side</span><b data-side={row.side.toUpperCase()}>{row.side.toUpperCase()} · {row.leverage}×</b></td>
+                  <td><span className="history-caption">Size</span>{sol(row.size)}</td>
+                  <td data-pnl={row.pnl > 0n ? "positive" : row.pnl < 0n ? "negative" : "flat"}><span className="history-caption">Realized PnL</span>{row.pnl > 0n ? "+" : ""}{sol(row.pnl)}</td>
+                  <td data-pnl={row.pnl > 0n ? "positive" : row.pnl < 0n ? "negative" : "flat"}><span className="history-caption">ROE</span>{row.roiBps > 0n ? "+" : ""}{formatUnits(row.roiBps, 2)}%</td>
+                  <td><span className="history-caption">Closed</span><time dateTime={new Date(row.close.confirmedAt).toISOString()}>{new Date(row.close.confirmedAt).toLocaleString(undefined, {dateStyle: "short", timeStyle: "short"})}</time></td>
+                  <td><span className="history-caption">Receipts</span><div className="history-receipts">
+                    <a href={`https://explorer.solana.com/tx/${row.open.signature}?cluster=devnet`} aria-label="Open receipt" target="_blank" rel="noopener noreferrer">Open ↗</a>
+                    <a href={`https://explorer.solana.com/tx/${row.close.signature}?cluster=devnet`} aria-label="Close receipt" target="_blank" rel="noopener noreferrer">Close ↗</a>
+                  </div></td>
+                </tr>)}</tbody>
+              </table></div>}
+              {completed.length > 0 && <p className="history-note">PnL after protocol fees · ROE on initial margin · network fees excluded</p>}
+              {history.length > 0 && <details className="history-other" open={!completed.length || undefined}>
+                <summary>Other receipts</summary><ul className="receipt-history">{history}</ul>
+              </details>}
+            </div> : undefined,
             latestReceipt: latestActivity ? <a className="latest-receipt" href={`https://explorer.solana.com/tx/${latestActivity.signature}?cluster=devnet`}
               target="_blank" rel="noopener noreferrer">Latest receipt ↗</a> : undefined } }}
           ticket={{
