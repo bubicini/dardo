@@ -37,7 +37,8 @@ export function MarginControls({ state, disabled, review, receipt }: Controls) {
             <button disabled={disabled || !lamports || lamports > state.margin.free || !walletSol}
               onClick={() => review({ kind: "withdrawMargin", amount: lamports })}>Withdraw margin</button>
           </div>
-        </> : null}
+        </> : <button disabled={disabled || !walletSol}
+          onClick={() => review({ kind: "initializeMargin" })}>Initialize margin</button>}
         {session && <div className="stack">
           <span>Delegate <b className="mono break">{session.delegate}</b></span>
           <span>Generation {String(session.generation)} · expires at slot {String(session.expires)}</span>
