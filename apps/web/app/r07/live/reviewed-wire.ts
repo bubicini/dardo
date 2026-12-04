@@ -1,0 +1,164 @@
+import {
+  ComputeBudgetProgram, Message, PACKET_DATA_SIZE, PublicKey, Transaction, VersionedTransaction,
+  type Connection,
+} from "@solana/web3.js";
+import { ed25519 } from "@noble/curves/ed25519";
+import { guardAssertionLimit, lamportAssertionCount, lighthouseProgram } from "./lighthouse.ts";
+
+export class ReviewError extends Error {}
+export class WalletSignatureError extends Error {}
+
+export const computeLimit = 180_000;
+export const priorityPrice = 0;
+const lighthouse = lighthouseProgram.toBase58();
+const computeBudget = ComputeBudgetProgram.programId.toBase58();
+
+export function withReviewedBudget(transaction: Transaction) {
+  transaction.instructions.unshift(
+    ComputeBudgetProgram.setComputeUnitLimit({ units: computeLimit }),
+    ComputeBudgetProgram.setComputeUnitPrice({ microLamports: priorityPrice }),
+  );
+  unsignedWire(transaction);
+  return transaction;
+}
+
+export function unsignedWire(transaction: Transaction) {
+  const wire = new VersionedTransaction(transaction.compileMessage());
+  if (wire.serialize().byteLength > PACKET_DATA_SIZE) throw new ReviewError("The transaction exceeds Solana's packet limit.");
+  return wire;
+}
+
+export async function messageFee(connection: Connection, message: Message) {
+  const { value } = await connection.getFeeForMessage(message, "confirmed");
+  if (value === null || !Number.isSafeInteger(value) || value <= 0) throw new ReviewError("The network fee could not be verified.");
+  return BigInt(value);
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array) {
+  return a.length === b.length && a.every((byte, index) => byte === b[index]);
+}
+
+function keys(message: Message) {
+  return new Map(message.accountKeys.map((key, index) => [
+    key.toBase58(), { signer: message.isAccountSigner(index), writable: message.isAccountWritable(index) },
+  ]));
+}
+
+function instructions(message: Message) {
+  return message.instructions.map(ix => ({
+    program: message.accountKeys[ix.programIdIndex].toBase58(),
+    accounts: ix.accounts.map(index => message.accountKeys[index].toBase58()),
+    data: ix.data,
+  }));
+}
+
+type Instruction = ReturnType<typeof instructions>[number];
+
+function sameInstruction(a: Instruction, b: Instruction) {
+  return a.program === b.program && a.data === b.data && a.accounts.length === b.accounts.length &&
+    a.accounts.every((account, index) => account === b.accounts[index]);
+}
+
+function validateChanges(original: Message, returned: Message, devnet: boolean) {
+  const mismatch = (category: string) => new WalletSignatureError(
+    `Wallet returned a different or invalid transaction (${category}). Review again and report this category if it persists.`,
+  );
+  if (!original.accountKeys[0].equals(returned.accountKeys[0])) throw mismatch("fee payer changed");
+  if (original.recentBlockhash !== returned.recentBlockhash) throw mismatch("blockhash changed");
+  const approved = keys(original);
+  const actual = keys(returned);
+  if (original.header.numRequiredSignatures !== returned.header.numRequiredSignatures ||
+      [...approved].some(([key, privileges]) => privileges.signer && !actual.get(key)?.signer)) {
+    throw mismatch("signer set changed");
+  }
+
+  const before = instructions(original);
+  const after = instructions(returned);
+  const oldBudget = before.filter(ix => ix.program === computeBudget);
+  const newBudget = after.filter(ix => ix.program === computeBudget);
+  if (oldBudget.length !== newBudget.length || oldBudget.some((ix, index) => !sameInstruction(ix, newBudget[index]))) {
+    throw mismatch("compute budget changed");
+  }
+  const extras = after.slice(before.length);
+  if ([...approved].some(([key, old]) => {
+    const next = actual.get(key);
+    return !next || old.writable !== next.writable || old.signer !== next.signer;
+  }) || [...actual].some(([key, next]) => !approved.has(key) &&
+      (key !== lighthouse || next.writable || next.signer || !extras.some(ix => ix.program === key)))) {
+    throw mismatch("account keys or privileges changed");
+  }
+  if (before.some((ix, index) => !after[index] || !sameInstruction(ix, after[index]))) {
+    throw mismatch("reviewed instruction program, order, data, or accounts changed");
+  }
+  if (extras.length && extras.every(ix => ix.program === lighthouse)) {
+    if (!devnet) throw mismatch("Lighthouse deployment is unverified for this network");
+    if (extras.length > guardAssertionLimit || before.some(ix => ix.program === lighthouse)) {
+      throw mismatch("unsupported Lighthouse guard count");
+    }
+    const programs = new Set(before.map(ix => ix.program));
+    const seen = new Set<string>();
+    let assertions = 0;
+    for (const [index, ix] of extras.entries()) {
+      if (ix.accounts.length !== 1 || !approved.has(ix.accounts[0]) || programs.has(ix.accounts[0])) {
+        throw mismatch("unsupported Lighthouse guard accounts");
+      }
+      const { data } = returned.compiledInstructions[before.length + index];
+      const count = lamportAssertionCount(data);
+      if (!count) throw mismatch("unsupported Lighthouse assertion variant or encoding");
+      assertions += count;
+      const start = data[0] === 5 ? 2 : 3;
+      for (let offset = start; offset < data.length; offset += 10) {
+        const id = `${ix.accounts[0]}:${data.subarray(offset, offset + 10).join(",")}`;
+        if (seen.has(id)) throw mismatch("duplicate Lighthouse assertion");
+        seen.add(id);
+      }
+    }
+    if (assertions > guardAssertionLimit) throw mismatch("unsupported Lighthouse assertion count");
+    return before.length;
+  }
+  if (extras.length) throw mismatch("unexpected extra instructions");
+  throw mismatch("unexplained legacy message change");
+}
+
+function decode(wire: Uint8Array) {
+  if (!(wire instanceof Uint8Array) || !wire.length || wire.length > PACKET_DATA_SIZE) {
+    throw new WalletSignatureError("Wallet returned an invalid transaction size.");
+  }
+  let transaction: VersionedTransaction;
+  try {
+    transaction = VersionedTransaction.deserialize(wire);
+  } catch {
+    throw new WalletSignatureError("Wallet returned undecodable transaction bytes.");
+  }
+  const message = transaction.message;
+  if (message.version !== "legacy") throw new WalletSignatureError("Wallet returned an unsupported transaction version.");
+  try {
+    const { numRequiredSignatures, numReadonlySignedAccounts, numReadonlyUnsignedAccounts } = message.header;
+    if (!numRequiredSignatures || numReadonlySignedAccounts >= numRequiredSignatures ||
+        numReadonlyUnsignedAccounts > message.accountKeys.length - numRequiredSignatures ||
+        keys(message).size !== message.accountKeys.length ||
+        message.instructions.some(ix => !message.accountKeys[ix.programIdIndex] ||
+          ix.accounts.some(index => !message.accountKeys[index])) ||
+        !sameBytes(wire, transaction.serialize())) {
+      throw new Error("Malformed legacy wire");
+    }
+  } catch {
+    throw new WalletSignatureError("Wallet returned noncanonical legacy transaction bytes.");
+  }
+  return { transaction, message };
+}
+
+export function verifyWalletWire(approved: Message, returned: Uint8Array, owner: PublicKey, devnet: boolean) {
+  const wire = Uint8Array.from(returned);
+  const { transaction, message } = decode(wire);
+  const signature = transaction.signatures[0];
+  if (!signature || !signature.some(Boolean)) throw new WalletSignatureError("Wallet returned a transaction with a missing signature.");
+  const approvedBytes = approved.serialize();
+  const returnedBytes = message.serialize();
+  const firstGuard = sameBytes(approvedBytes, returnedBytes) ? undefined : validateChanges(approved, message, devnet);
+  if (message.header.numRequiredSignatures !== 1 || !owner.equals(message.accountKeys[0]) ||
+      !ed25519.verify(signature, returnedBytes, owner.toBytes(), { zip215: false })) {
+    throw new WalletSignatureError("Wallet returned a transaction with an invalid owner signature.");
+  }
+  return { transaction, message, signature, wire, firstGuard };
+}

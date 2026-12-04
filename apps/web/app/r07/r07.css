@@ -4400,3 +4400,15 @@ body:has(> .r07) {
     scroll-margin-top: 105px;
   }
 }
+
+/* Keep browser autofill within the live Vaults field shell. */
+.r07-live .lp-amount input {
+  color-scheme: dark;
+}
+.r07-live .lp-amount input:autofill,
+.r07-live .lp-amount input:-webkit-autofill {
+  -webkit-text-fill-color: var(--fg);
+  caret-color: var(--fg);
+  box-shadow: 0 0 0 100px var(--bg) inset;
+  border-radius: 6px;
+}

@@ -1,10 +1,15 @@
 const assert = require("node:assert/strict");
+const { createHash } = require("node:crypto");
+const { readFileSync } = require("node:fs");
 const { BN, utils } = require("@coral-xyz/anchor");
-const { Connection, Keypair, PublicKey, SystemProgram, Transaction } = require("@solana/web3.js");
+const { ComputeBudgetInstruction, ComputeBudgetProgram, Connection, Keypair, Message, PublicKey, SystemProgram, Transaction, TransactionInstruction } = require("@solana/web3.js");
 const { FailedTransactionMetadata, TransactionMetadata } = require("litesvm");
 const { createSvm } = require("./litesvm.cjs");
 
 const SOL = 1_000_000_000n;
+const lighthouse = "L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95";
+const lighthouseProgramData = "CJ5WEjifs4d77pEA9DpewppByFjHcAkNv3YYSuSoDk7c";
+const loader = "BPFLoaderUpgradeab1e11111111111111111111111";
 const genesis = "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 
 async function createTerminalFixture() {
@@ -14,6 +19,25 @@ async function createTerminalFixture() {
   const { encodeTerminal } = await import("../../apps/web/app/r07/live/wire.ts");
   const local = createSvm();
   local.addProgramFromFile(DARDO_PROGRAM_ID, "target/deploy/adaptive_perps.so");
+  const guardArtifact = process.env.DARDO_LIGHTHOUSE_ELF;
+  let lighthouseAccounts;
+  if (guardArtifact) {
+    const elf = readFileSync(guardArtifact);
+    assert.equal(createHash("sha256").update(elf).digest("hex"), "a89179ae024ac36aa5fc308251caa84cd0a3390ae66d8523514004a86d5148bb");
+    local.addProgramFromFile(new PublicKey(lighthouse), guardArtifact);
+    const program = Buffer.alloc(36);
+    program.writeUInt32LE(2);
+    new PublicKey(lighthouseProgramData).toBuffer().copy(program, 4);
+    const deployment = Buffer.alloc(45);
+    deployment.writeUInt32LE(3);
+    deployment.writeBigUInt64LE(331168540n, 4);
+    deployment[12] = 1;
+    new PublicKey("W1ckNjLqZ2UoijogQj9rMCacdFtn6KJm3Caxs1oPgdx").toBuffer().copy(deployment, 13);
+    lighthouseAccounts = new Map([
+      [lighthouse, { data: program, executable: true }],
+      [lighthouseProgramData, { data: Buffer.concat([deployment, elf]), executable: false }],
+    ]);
+  }
   local.warpToSlot(1n);
   const owner = Keypair.generate();
   const other = Keypair.generate();
@@ -92,7 +116,7 @@ async function createTerminalFixture() {
     config, book, lpVault, feed, admin: admin.publicKey,
   }).instruction()]);
 
-  const fixture = { sent: 0, signed: 0, maskReceipt: false, wrongGenesis: false };
+  const fixture = { sent: 0, signed: 0, maskReceipt: false, wrongGenesis: false, simulations: [], guardSimulations: [], guardSends: [], feeMessages: [], feeInjected: 0 };
   function handle({ id, method, params = [] }, publicTransport = true) {
     if (publicTransport && fixture.failOwnerRead && method === "getAccountInfo") {
       return { jsonrpc: "2.0", id, error: { code: -32000, message: "Test RPC private diagnostic" } };
@@ -114,6 +138,12 @@ async function createTerminalFixture() {
       }
       case "getMultipleAccounts":
         result = context(params[0].map(key => {
+          const guard = lighthouseAccounts?.get(key);
+          if (guard) {
+            const data = Buffer.from(guard.data);
+            if (fixture.changedLighthouse && key === lighthouseProgramData) data[data.length - 1] ^= 1;
+            return bytes({ ...guard, data, owner: new PublicKey(loader), lamports: 1 });
+          }
           const account = local.getAccount(new PublicKey(key));
           return account && bytes(account);
         }));
@@ -129,7 +159,20 @@ async function createTerminalFixture() {
         local.expireBlockhash();
         result = context({ blockhash: local.latestBlockhash(), lastValidBlockHeight: 150 });
         break;
-      case "getFeeForMessage": result = context(5000); break;
+      case "getFeeForMessage": {
+        const message = Message.from(Buffer.from(params[0], "base64"));
+        let units = 0n, price = 0n;
+        for (const ix of Transaction.populate(message).instructions.filter(ix => ix.programId.equals(ComputeBudgetProgram.programId))) {
+          const type = ComputeBudgetInstruction.decodeInstructionType(ix);
+          if (type === "SetComputeUnitLimit") units = BigInt(ComputeBudgetInstruction.decodeSetComputeUnitLimit(ix).units);
+          if (type === "SetComputeUnitPrice") price = ComputeBudgetInstruction.decodeSetComputeUnitPrice(ix).microLamports;
+        }
+        const fee = 5000 * message.header.numRequiredSignatures + Number((units * price + 999999n) / 1000000n);
+        fixture.feeMessages.push({ units: Number(units), price: Number(price), fee });
+        result = context(fee + (fixture.feeChanged ? 1 : 0));
+        break;
+      }
+      case "getBalance": result = context(local.getAccount(new PublicKey(params[0]))?.lamports ?? 0); break;
       case "getSlot": result = slot(); break;
       case "getBlockHeight": result = 100; break;
       case "getSignatureStatuses":
@@ -143,17 +186,26 @@ async function createTerminalFixture() {
         const tx = Transaction.from(Buffer.from(params[0], "base64"));
         if (!tx.signature) tx.sign(tx.feePayer.equals(owner.publicKey) ? owner : other);
         const simulated = local.simulateTransaction(tx);
-        const failed = simulated instanceof FailedTransactionMetadata;
+        const failure = simulated instanceof FailedTransactionMetadata ? simulated.err() : null;
+        const units = Number(simulated.meta().computeUnitsConsumed());
+        fixture.simulations.push({ units, signed: params[1].sigVerify, packetSize: Buffer.from(params[0], "base64").length });
+        const guardIndex = tx.instructions.findIndex(ix => ix.programId.toBase58() === lighthouse);
+        const failedIndex = failure?.index;
+        if (guardIndex !== -1) fixture.guardSimulations.push({ wire: params[0], units, guardIndex, failedIndex });
         result = context({
-          err: failed ? { InstructionError: [0, "InvalidArgument"] } : null,
+          err: failure ? { InstructionError: [failedIndex ?? 0, "InvalidArgument"] } : null,
           logs: simulated.meta().logs(),
-          unitsConsumed: 1,
+          unitsConsumed: units,
         });
         break;
       }
       case "sendTransaction":
         fixture.sent++;
-        result = submit(Transaction.from(Buffer.from(params[0], "base64")));
+        {
+          const tx = Transaction.from(Buffer.from(params[0], "base64"));
+          if (tx.instructions.some(ix => ix.programId.toBase58() === lighthouse)) fixture.guardSends.push(params[0]);
+          result = submit(tx);
+        }
         if (fixture.ambiguousSend) {
           fixture.ambiguousSend = false;
           return { jsonrpc: "2.0", id, error: { code: -32000, message: "Response lost after local submission" } };
@@ -210,6 +262,7 @@ async function attachTerminal(page, fixture, { names = ["Phantom", "Solflare"], 
   const { installStandardWallets, accountFixture } = require("./standard-wallet.cjs");
   await page.exposeBinding("signTerminalTestTransaction", async (_source, packet, address, mutate) => {
     fixture.signed++;
+    if (fixture.repriceOnSign) fixture.feeChanged = true;
     if (fixture.publishOnSign) {
       fixture.publishOnSign = false;
       await fixture.publish();
@@ -221,8 +274,38 @@ async function attachTerminal(page, fixture, { names = ["Phantom", "Solflare"], 
     const tx = Transaction.from(Buffer.from(packet));
     const signer = address === fixture.owner.publicKey.toBase58() ? fixture.owner : fixture.other;
     assert.equal(tx.feePayer.toBase58(), signer.publicKey.toBase58());
-    if (mutate) tx.recentBlockhash = Keypair.generate().publicKey.toBase58();
+    if (fixture.conditionalFee && !tx.instructions.some(ix => ix.programId.equals(ComputeBudgetProgram.programId))) {
+      fixture.feeInjected++;
+      tx.instructions.unshift(
+        ComputeBudgetProgram.setComputeUnitLimit({ units: 200_000 }),
+        ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 2000 }),
+      );
+    }
+    if (mutate === true) tx.recentBlockhash = Keypair.generate().publicKey.toBase58();
+    if (mutate === "data") {
+      const instruction = tx.instructions.at(-1);
+      instruction.data = Buffer.concat([instruction.data, Buffer.from([99])]);
+    }
+    if (typeof mutate === "string" && mutate.startsWith("guard")) {
+      const amount = Buffer.alloc(8);
+      amount.writeBigUInt64LE(mutate === "guard-fail" ? 2n ** 64n - 1n : 1n);
+      const assertion = Buffer.concat([Buffer.of(0), amount, Buffer.of(4)]);
+      const thresholds = [1, 2, 3, 4].map(value => {
+        const item = Buffer.from(assertion);
+        item[1] = value;
+        return item;
+      });
+      const data = mutate === "guard-unknown" ? Buffer.of(255) :
+        mutate === "guard-multi" ? Buffer.concat([Buffer.of(6, 5, thresholds.length), ...thresholds]) :
+          Buffer.concat([Buffer.of(5, 0), assertion]);
+      tx.add(new TransactionInstruction({
+        programId: new PublicKey(lighthouse),
+        keys: [{ pubkey: signer.publicKey, isSigner: false, isWritable: false }],
+        data,
+      }));
+    }
     tx.sign(signer);
+    assert.ok(tx.verifySignatures());
     return [...tx.serialize()];
   });
   await page.addInitScript(installStandardWallets, {

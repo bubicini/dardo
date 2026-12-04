@@ -18,7 +18,7 @@
     "typecheck": "pnpm --filter @adaptive-perps/web typecheck",
     "dev": "pnpm --filter @adaptive-perps/web dev",
     "verify": "pnpm test:math && pnpm test:replay && pnpm build:program && pnpm build:fixture && pnpm test:live && pnpm test:local && pnpm -r typecheck && pnpm build:web && pnpm test:browser && DARDO_VERIFY_UI=1 pnpm test:validator",
-    "test:math": "pnpm test:reference && cargo test --locked -p adaptive-perps && node --test tests/fixtures/golden.test.mjs tests/fixtures/terminal.test.mjs",
+    "test:math": "pnpm test:reference && cargo test --locked -p adaptive-perps && node --test tests/fixtures/golden.test.mjs tests/fixtures/terminal.test.mjs tests/fixtures/signing.test.mjs",
     "test:validator": "bash scripts/test-validator.sh",
     "test:replay": "node --test tests/fixtures/replay.test.mjs",
     "live:check": "NODE_USE_ENV_PROXY=1 node services/live/cli.mjs check",

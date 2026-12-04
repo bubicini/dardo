@@ -5,10 +5,12 @@ import { PublicKey } from "@solana/web3.js";
 import { encodeSignature } from "@adaptive-perps/sdk/instructions";
 import { sol } from "./admission";
 import { devnetConnection, verifyDevnet } from "./devnet";
+import { verifyLighthouseDeployment } from "./lighthouse";
 import { terminalProtocol } from "./protocol";
 import type { TerminalState } from "./state";
-import { assertReviewCurrent, ReviewError, simulate, type Action, type Plan } from "./transaction";
+import { assertReviewCurrent, assertWalletFunds, recheckPlan, ReviewError, simulate, type Action, type Plan } from "./transaction";
 import { clearPending, pendingFor, statusOf, storePending } from "./wallet";
+import { computeLimit, messageFee, unsignedWire } from "./reviewed-wire";
 import { decodeTerminal } from "./wire";
 import { useWalletSession } from "./use-wallet-session";
 import { signReviewedTransaction, WalletSignatureError, type WalletName, type WalletSession } from "./wallet-provider";
@@ -192,11 +194,11 @@ export function useTerminal() {
         if (prepared.fee !== review.fee || prepared.rent !== review.rent) throw new ReviewError("Network costs changed. Review again.");
         stage = "unsigned";
         setFeedback({ text: "Simulating transaction before requesting a signature…", tone: "working" });
-        await simulate(rpc, prepared.transaction);
+        await simulate(rpc, unsignedWire(prepared.transaction), false);
         assertReviewCurrent(plan.action, plan.slot, BigInt(await rpc.getSlot("confirmed")));
         wallet.assertCurrent(session);
         stage = "wallet";
-        const { signed, signature } = await signReviewedTransaction(session, prepared.transaction, "solana:devnet", () => {
+        const packet = await signReviewedTransaction(session, prepared.transaction, "solana:devnet", () => {
           setReview(null);
           if (wallet.sessionRef.current === session) {
             setFeedback({ text: `Waiting for ${session.wallet.name} · Open the extension to approve or reject.`, tone: "working" });
@@ -205,22 +207,38 @@ export function useTerminal() {
         wallet.assertCurrent(session);
         stage = "signed";
         setFeedback({ text: "Verifying and simulating the signed transaction…", tone: "working" });
-        const wire = signed.serialize();
-        const transactionId = encodeSignature(signature);
+        const transactionId = encodeSignature(packet.signature);
         const height = await rpc.getBlockHeight("confirmed");
         if (height > prepared.lastValidBlockHeight) throw new ReviewError("Blockhash expired. Review again.");
-        await simulate(rpc, signed);
-        if (plan.action.kind !== "revoke") {
-          assertReviewCurrent(plan.action, plan.slot, BigInt(await rpc.getSlot("confirmed")));
+        await simulate(rpc, packet.transaction, true, packet.firstGuard);
+        const [confirmed, fee, rent] = await Promise.all([
+          terminalProtocol.read(rpc, new PublicKey(plan.owner), fresh.context),
+          messageFee(rpc, packet.message),
+          plan.rentSize ? rpc.getMinimumBalanceForRentExemption(plan.rentSize, "confirmed") : 0,
+        ]);
+        await recheckPlan(rpc, plan, confirmed);
+        if (fee !== review.fee || !Number.isSafeInteger(rent) || BigInt(rent) !== review.rent) {
+          throw new ReviewError("Final network costs changed. Review again.");
         }
+        assertWalletFunds(confirmed.walletSol, plan.debit, review.rent, fee);
+        if (await rpc.getBlockHeight("confirmed") > prepared.lastValidBlockHeight) throw new ReviewError("Blockhash expired. Review again.");
+        let submissionContext = confirmed.context;
+        if (packet.firstGuard !== undefined) {
+          await verifyDevnet(rpc);
+          const verifiedSlot = await verifyLighthouseDeployment(rpc, confirmed.context);
+          if (verifiedSlot === null) throw new ReviewError("The Lighthouse deployment changed or could not be verified. Report this category before retrying.");
+          submissionContext = verifiedSlot;
+        }
+        assertReviewCurrent(plan.action, plan.slot, BigInt(await rpc.getSlot({ commitment: "confirmed", minContextSlot: submissionContext })));
         wallet.assertCurrent(session);
+        if (pendingFor(plan.owner)) throw new ReviewError("Wait for the previous transaction to reconcile.");
         stage = "broadcast";
         storePending(plan.owner, { signature: transactionId, lastValidBlockHeight: prepared.lastValidBlockHeight, signedWith: session.wallet.name });
         setPending(true);
         const confirming: Feedback = { text: `Confirming Devnet transaction signed with ${session.wallet.name}…`, tone: "working" };
         setFeedback(confirming);
         try {
-          const submitted = await rpc.sendRawTransaction(wire, { maxRetries: 2, preflightCommitment: "confirmed", minContextSlot: fresh.context });
+          const submitted = await rpc.sendRawTransaction(packet.wire, { maxRetries: 2, preflightCommitment: "confirmed", minContextSlot: submissionContext });
           if (submitted !== transactionId) throw new Error("Unexpected RPC signature.");
         } catch {
           if (wallet.sessionRef.current === session) {
@@ -246,9 +264,9 @@ export function useTerminal() {
     : undefined;
   const reviewDialog = review && {
     title: review.plan.title,
-    description: `Review this Solana Devnet transaction. ${review.session.wallet.name} will ask you to sign it.`,
+    description: `Review this Solana Devnet transaction. ${review.session.wallet.name} will ask you to sign it. The wallet may append up to four verified Lighthouse balance checks on reviewed accounts at the same fee.`,
     confirmLabel: feedback?.tone === "error" ? "Review again" : `Sign with ${review.session.wallet.name}`,
-    rows: [...review.plan.rows, ["Network fee", sol(review.fee)], ["Account rent", sol(review.rent)]] as [string, string][],
+    rows: [...review.plan.rows, ["Compute limit", `${computeLimit.toLocaleString("en-US")} CU`], ["Priority fee", "0 SOL"], ["Network fee", sol(review.fee)], ["Account rent", sol(review.rent)]] as [string, string][],
     feedback,
     busy,
     confirmDisabled: busy || (feedback?.tone === "error" && !retryReview),

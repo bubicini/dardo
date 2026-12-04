@@ -1,5 +1,5 @@
 import {
-  type Connection, PublicKey, Transaction, VersionedTransaction,
+  type Connection, PublicKey, Transaction, type VersionedTransaction,
   type TransactionInstruction,
 } from "@solana/web3.js";
 import { decodeDardoError, dardoInstructions } from "@adaptive-perps/sdk/instructions";
@@ -7,6 +7,8 @@ import { U64_MAX, type Side } from "@adaptive-perps/sdk/quote";
 import { MARKET, verifyDevnet } from "./devnet.ts";
 import { openQuote, poolLocked, positionQuote, price, sol } from "./admission.ts";
 import type { TerminalState } from "./state.ts";
+import { computeLimit, messageFee, ReviewError, withReviewedBudget } from "./reviewed-wire.ts";
+export { ReviewError } from "./reviewed-wire.ts";
 
 export type Action =
   | { kind: "initializeMargin" | "revoke" }
@@ -28,8 +30,6 @@ export type Plan = {
 const TRADE_REVIEW_SLOTS = 32n;
 const REVOKE_REVIEW_SLOTS = 32n;
 const CUSTODY_REVIEW_SLOTS = 300n;
-
-export class ReviewError extends Error {}
 
 function isTrade(action: Action) {
   return action.kind === "open" || action.kind === "close";
@@ -131,8 +131,7 @@ export async function planAction(connection: Connection, state: TerminalState, a
   return plan;
 }
 
-export async function prepareTransaction(connection: Connection, plan: Plan, state: TerminalState) {
-  await verifyDevnet(connection);
+export async function recheckPlan(connection: Connection, plan: Plan, state: TerminalState) {
   const fresh = await planAction(connection, state, plan.action, plan.slot);
   function contents(plan: Plan) {
     return JSON.stringify([plan.title, plan.rows, plan.instructions.map(ix => ({
@@ -142,38 +141,49 @@ export async function prepareTransaction(connection: Connection, plan: Plan, sta
   if (fresh.owner !== plan.owner || contents(fresh) !== contents(plan)) {
     throw new ReviewError("Account or quote changed. Review the transaction again.");
   }
-  const block = await connection.getLatestBlockhash({ commitment: "confirmed", minContextSlot: state.context });
-  const transaction = new Transaction({ ...block, feePayer: new PublicKey(plan.owner) }).add(...fresh.instructions);
-  const [fee, rent] = await Promise.all([
-    connection.getFeeForMessage(transaction.compileMessage(), "confirmed"),
-    fresh.rentSize ? connection.getMinimumBalanceForRentExemption(fresh.rentSize, "confirmed") : 0,
-  ]);
-  if (fee.value === null || !Number.isSafeInteger(fee.value) || fee.value <= 0 ||
-      !Number.isSafeInteger(rent) || (fresh.rentSize > 0 && rent <= 0)) {
-    throw new ReviewError("The network fee or rent could not be verified.");
-  }
-  if ((state.walletSol ?? 0n) < fresh.debit + BigInt(fee.value) + BigInt(rent)) {
-    throw new ReviewError("Insufficient wallet SOL for the amount, fee or rent.");
-  }
-  return { transaction, lastValidBlockHeight: block.lastValidBlockHeight, fee: BigInt(fee.value), rent: BigInt(rent) };
+  return fresh;
 }
 
-export async function simulate(connection: Connection, transaction: Transaction) {
-  const signatures = transaction.signature
-    ? transaction.signatures.map(({ signature }) => {
-        if (!signature) throw new ReviewError("A transaction signature is missing.");
-        return signature;
-      })
-    : undefined;
-  const wire = new VersionedTransaction(transaction.compileMessage(), signatures);
+export function assertWalletFunds(balance: bigint | null, debit: bigint, rent: bigint, fee: bigint) {
+  if ((balance ?? 0n) < debit + rent + fee) {
+    throw new ReviewError("Insufficient wallet SOL for the amount, fee or rent.");
+  }
+}
+
+export async function prepareTransaction(connection: Connection, plan: Plan, state: TerminalState) {
+  await verifyDevnet(connection);
+  const fresh = await recheckPlan(connection, plan, state);
+  const block = await connection.getLatestBlockhash({ commitment: "confirmed", minContextSlot: state.context });
+  const transaction = withReviewedBudget(new Transaction({ ...block, feePayer: new PublicKey(plan.owner) }).add(...fresh.instructions));
+  const [fee, rent] = await Promise.all([
+    messageFee(connection, transaction.compileMessage()),
+    fresh.rentSize ? connection.getMinimumBalanceForRentExemption(fresh.rentSize, "confirmed") : 0,
+  ]);
+  if (!Number.isSafeInteger(rent) || (fresh.rentSize > 0 && rent <= 0)) {
+    throw new ReviewError("The account rent could not be verified.");
+  }
+  assertWalletFunds(state.walletSol, fresh.debit, BigInt(rent), fee);
+  return { transaction, lastValidBlockHeight: block.lastValidBlockHeight, fee, rent: BigInt(rent) };
+}
+
+export async function simulate(connection: Connection, wire: VersionedTransaction, signed: boolean, firstGuard?: number) {
   const { value } = await connection.simulateTransaction(wire, {
-    commitment: "confirmed", sigVerify: signatures !== undefined, replaceRecentBlockhash: false,
+    commitment: "confirmed", sigVerify: signed, replaceRecentBlockhash: false,
   });
   if (value.err === "BlockhashNotFound") throw new ReviewError("The Devnet blockhash expired or is unavailable. Review again.");
   if (value.err) {
+    if (firstGuard !== undefined && typeof value.err === "object" && "InstructionError" in value.err) {
+      const instruction = value.err.InstructionError;
+      if (Array.isArray(instruction) && typeof instruction[0] === "number" && instruction[0] >= firstGuard) {
+        throw new ReviewError("A Lighthouse balance assertion failed in signed simulation. Review the transaction again.");
+      }
+    }
     const error = decodeDardoError(value.logs ?? []);
     if (error?.name === "WrongSequence") throw new ReviewError("The price sequence does not match. Review the trade again.");
     if (error?.name === "QuoteExpired") throw new ReviewError("The quote expired. Review it again.");
     throw new ReviewError("Devnet simulation rejected this transaction. Check the current balances and limits, then review again.");
+  }
+  if (value.unitsConsumed !== undefined && (value.unitsConsumed < 0 || value.unitsConsumed > computeLimit)) {
+    throw new ReviewError("The transaction exceeded the reviewed compute limit.");
   }
 }

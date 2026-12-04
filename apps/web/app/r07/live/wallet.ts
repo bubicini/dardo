@@ -3,12 +3,14 @@ import type { WalletName } from "./wallet-provider.ts";
 
 export type Pending = { signature: string; lastValidBlockHeight: number; signedWith?: WalletName };
 
-function pendingKey(owner: string) {
-  return `dardo:devnet:pending:${owner}`;
+type PendingScope = "devnet" | "localnet";
+
+function pendingKey(owner: string, scope: PendingScope) {
+  return `dardo:${scope}:pending:${owner}`;
 }
 
-export function pendingFor(owner: string): Pending | null {
-  const value = localStorage.getItem(pendingKey(owner));
+export function pendingFor(owner: string, scope: PendingScope = "devnet"): Pending | null {
+  const value = localStorage.getItem(pendingKey(owner, scope));
   if (!value) return null;
   const record = JSON.parse(value) as Pending;
   if (!/^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(record.signature) || !Number.isSafeInteger(record.lastValidBlockHeight)) {
@@ -18,12 +20,12 @@ export function pendingFor(owner: string): Pending | null {
   return record;
 }
 
-export function storePending(owner: string, pending: Pending) {
-  localStorage.setItem(pendingKey(owner), JSON.stringify(pending));
+export function storePending(owner: string, pending: Pending, scope: PendingScope = "devnet") {
+  localStorage.setItem(pendingKey(owner, scope), JSON.stringify(pending));
 }
 
-export function clearPending(owner: string, pending: Pending) {
-  if (pendingFor(owner)?.signature === pending.signature) localStorage.removeItem(pendingKey(owner));
+export function clearPending(owner: string, pending: Pending, scope: PendingScope = "devnet") {
+  if (pendingFor(owner, scope)?.signature === pending.signature) localStorage.removeItem(pendingKey(owner, scope));
 }
 
 export async function statusOf(connection: Connection, pending: Pending) {

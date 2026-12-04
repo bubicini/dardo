@@ -1,7 +1,10 @@
-import { PublicKey, Transaction } from "@solana/web3.js";
+import { PublicKey, type Transaction } from "@solana/web3.js";
 import { getWallets } from "@wallet-standard/app";
 import type { StandardConnectFeature, StandardDisconnectFeature, StandardEventsFeature } from "@wallet-standard/features";
 import type { SolanaSignTransactionFeature } from "@solana/wallet-standard-features";
+
+import { unsignedWire, verifyWalletWire, WalletSignatureError } from "./reviewed-wire.ts";
+export { WalletSignatureError } from "./reviewed-wire.ts";
 
 export const walletNames = ["Phantom", "Solflare"] as const;
 export type WalletName = typeof walletNames[number];
@@ -49,27 +52,27 @@ export function walletError(error: unknown, name: WalletName, fallback: string) 
     ? `${name} · ${error.message}` : `${name} · ${fallback}`;
 }
 
-export class WalletSignatureError extends Error {}
-
 export async function signReviewedTransaction(
   session: WalletSession, transaction: Transaction, chain: SigningChain, onRequest?: () => void,
 ) {
-  const reviewed = transaction.serializeMessage();
+  const approved = transaction.compileMessage();
   // Local inspector transactions stay on loopback. Some extensions do not
   // advertise localnet, so leave the optional signing chain unset for those.
   const signingChain = session.account.chains.includes(chain) ? chain : undefined;
   const request = session.wallet.features["solana:signTransaction"].signTransaction({
     account: session.account,
     chain: signingChain,
-    transaction: transaction.serialize({ requireAllSignatures: false, verifySignatures: false }),
+    transaction: unsignedWire(transaction).serialize(),
   });
   onRequest?.();
-  const outputs = await request;
-  if (outputs.length !== 1) throw new WalletSignatureError("Wallet returned an unexpected number of signed transactions.");
-  const signed = Transaction.from(outputs[0].signedTransaction);
-  const signature = signed.signature;
-  if (!reviewed.equals(signed.serializeMessage()) || !signature || !signed.verifySignatures()) {
-    throw new WalletSignatureError("Wallet returned a different or invalid transaction.");
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timeout = setTimeout(() => reject(new WalletSignatureError("The wallet signing request timed out. Close the prompt and review again.")), 120_000);
+  });
+  const outputs = await Promise.race([request, deadline]).finally(() => clearTimeout(timeout));
+  if (!Array.isArray(outputs) || outputs.length !== 1) {
+    throw new WalletSignatureError("Wallet returned an unexpected number of signed transactions.");
   }
-  return { signed, signature };
+  if (!(outputs[0]?.signedTransaction instanceof Uint8Array)) throw new WalletSignatureError("Wallet returned undecodable transaction bytes.");
+  return verifyWalletWire(approved, outputs[0].signedTransaction, new PublicKey(session.owner), chain === "solana:devnet");
 }

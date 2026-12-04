@@ -118,6 +118,7 @@ test("Agave validates configuration and executes the native SOL trading vertical
             await page.getByRole("button", { name: "Connect wallet" }).click();
             await page.getByRole("dialog").getByRole("button", { name: walletName, exact: true }).click();
             await page.getByRole("button", { name: "Revoke session" }).click({ timeout: 12_000 });
+            await page.getByRole("button", { name: `Sign with ${walletName}` }).click({ timeout: 12_000 });
             await page.getByText("Revoked", { exact: true }).waitFor({ timeout: 12_000 });
           } catch (error) {
             throw new Error(`Revocation UI did not confirm: ${await page.locator("[role=status]").allTextContents()} / ${errors.join(" | ")}`, { cause: error });

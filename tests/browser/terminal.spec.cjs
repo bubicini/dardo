@@ -25,15 +25,30 @@ async function review(page, name) {
 
 async function sign(page, dialog) {
   await dialog.getByRole("button", { name: /^Sign with / }).click();
-  await expect(page.getByRole("link", { name: "View confirmed transaction ↗" }).first()).toBeVisible();
-  await expect(page.getByRole("status")).toContainText("Confirmed on Devnet.");
+  await expect(page.getByRole("link", { name: "View confirmed transaction ↗" }).first()).toBeVisible({ timeout: 12_000 });
+  await expect(page.getByRole("status")).toContainText("Confirmed on Devnet.", { timeout: 12_000 });
 }
 
 for (const walletName of ["Phantom", "Solflare"]) {
 test(`R07 ${walletName} signs both sides, native SOL, LP shares and a revoked session in LiteSVM`, async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(150_000);
   const fixture = await createTerminalFixture();
   await attachTerminal(page, fixture);
+  fixture.conditionalFee = true;
+  async function exercise(label, verifyReview) {
+    let approval = await review(page, label);
+    if (verifyReview) await verifyReview(approval);
+    const sent = fixture.sent;
+    await page.evaluate(() => { window.terminalTest.mutate = "data"; });
+    await approval.getByRole("button", { name: `Sign with ${walletName}` }).click();
+    await expect(page.getByRole("status")).toContainText("reviewed instruction program, order, data, or accounts changed");
+    expect(fixture.sent).toBe(sent);
+    await page.evaluate(() => { window.terminalTest.mutate = false; });
+
+    approval = await review(page, label);
+    await sign(page, approval);
+    expect(fixture.sent).toBe(sent + 1);
+  }
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
@@ -44,13 +59,13 @@ test(`R07 ${walletName} signs both sides, native SOL, LP shares and a revoked se
 
   const marginTools = page.locator(".ticket").getByText("Margin & session", { exact: true });
   await marginTools.click();
-  await sign(page, await review(page, "Initialize margin"));
+  await exercise("Initialize margin");
   await expect(page.getByRole("button", { name: "Deposit margin" })).toBeVisible();
   const initialized = await fixture.state();
   expect(initialized.margin.free).toBe(0n);
 
   await page.getByLabel("Margin amount in SOL").fill("2");
-  await sign(page, await review(page, "Deposit margin"));
+  await exercise("Deposit margin");
   const funded = await fixture.state();
   expect(funded.margin.free).toBe(2_000_000_000n);
   expect(initialized.walletSol - funded.walletSol).toBe(2_000_005_000n);
@@ -59,9 +74,7 @@ test(`R07 ${walletName} signs both sides, native SOL, LP shares and a revoked se
 
   await market.getByRole("button", { name: "Vaults" }).click();
   await page.getByLabel("Deposit amount in SOL").fill("1");
-  const liquidity = await review(page, "Deposit liquidity");
-  await expect(liquidity.getByText("1000000000", { exact: true })).toBeVisible();
-  await sign(page, liquidity);
+  await exercise("Deposit liquidity", grant => expect(grant.getByText("1000000000", { exact: true })).toBeVisible());
   expect((await fixture.state()).lpShares).toBe(1_000_000_000n);
 
   await market.getByRole("button", { name: "Trade" }).click();
@@ -76,9 +89,7 @@ test(`R07 ${walletName} signs both sides, native SOL, LP shares and a revoked se
     await page.getByRole("button", { name: side, exact: true }).click();
     await margin.fill("0.5");
     await expect(page.locator("#limitText")).toHaveText("10× max");
-    const trade = await review(page, `Review ${side.toLowerCase()}`);
-    await expect(trade.getByText("0.0003 SOL", { exact: true }).first()).toBeVisible();
-    await sign(page, trade);
+    await exercise(`Review ${side.toLowerCase()}`, quote => expect(quote.getByText("0.0003 SOL", { exact: true }).first()).toBeVisible());
     let state = await fixture.state();
     expect(state.trades).toHaveLength(1);
     expect(state.trades[0].side).toBe(side.toLowerCase());
@@ -90,7 +101,7 @@ test(`R07 ${walletName} signs both sides, native SOL, LP shares and a revoked se
     await page.getByLabel("Shares to withdraw").fill("1000000000");
     await expect(page.getByRole("button", { name: "Withdraw liquidity" })).toBeDisabled();
     await market.getByRole("button", { name: "Trade" }).click();
-    await sign(page, await review(page, "Review close"));
+    await exercise("Review close");
     state = await fixture.state();
     expect(state.reserved).toBe(0n);
     expect(state.margin.locked).toBe(0n);
@@ -98,11 +109,11 @@ test(`R07 ${walletName} signs both sides, native SOL, LP shares and a revoked se
   }
   expect((await fixture.state()).margin.free).toBe(1_998_800_000n);
   await page.getByLabel("Margin amount in SOL").fill("1.9988");
-  await sign(page, await review(page, "Withdraw margin"));
+  await exercise("Withdraw margin");
   expect((await fixture.state()).margin.free).toBe(0n);
 
   await market.getByRole("button", { name: "Vaults" }).click();
-  await sign(page, await review(page, "Withdraw liquidity"));
+  await exercise("Withdraw liquidity");
   const flat = await fixture.state();
   expect(flat.lpShares).toBe(0n);
   // The 0.0012 SOL in open and close fees accrued to the protocol fee vault.
@@ -111,13 +122,53 @@ test(`R07 ${walletName} signs both sides, native SOL, LP shares and a revoked se
 
   await fixture.authorizeSession();
   await market.getByRole("button", { name: "Trade" }).click();
-  await sign(page, await review(page, "Revoke session"));
+  await exercise("Revoke session");
   expect((await fixture.state()).session.active).toBe(false);
   expect((await fixture.state()).session.generation).toBe(2n);
   await choose(page, `Disconnect ${walletName}`);
   expect(await page.evaluate(() => [...new Set(window.terminalTest.signs)])).toEqual([walletName]);
   await expect(page.getByText("Connect a wallet to view positions")).toBeVisible();
   expect(errors).toEqual([]);
+  expect(fixture.feeInjected).toBe(0);
+  expect(fixture.feeMessages.every(({ units, price, fee }) => units === 180_000 && price === 0 && fee === 5000)).toBe(true);
+  const signedRuns = fixture.simulations.filter(sample => sample.signed);
+  expect(signedRuns).toHaveLength(10);
+  expect(signedRuns.every(sample => sample.units > 0 && sample.units < 180_000 && sample.packetSize <= 1232)).toBe(true);
+  console.log(`${walletName} signed CU and packet bytes: ${signedRuns.map(sample => `${sample.units}/${sample.packetSize}`).join(", ")}`);
+});
+
+test(`${walletName} executes pinned Lighthouse guards and blocks failed assertions and changed deployments`, async ({ page }) => {
+  test.skip(!process.env.DARDO_LIGHTHOUSE_ELF, "Requires the pinned Lighthouse ELF");
+  test.setTimeout(60_000);
+  const fixture = await createTerminalFixture();
+  await attachTerminal(page, fixture);
+  await page.goto("/#vaults");
+  await choose(page, walletName);
+  await expect(headerWallet(page)).toHaveText(walletName);
+  await page.getByLabel("Deposit amount in SOL").fill("1");
+  const setGuard = guard => page.evaluate(value => { window.terminalTest.mutate = value; }, guard);
+  await setGuard("guard-fail");
+  await (await review(page, "Deposit liquidity")).getByRole("button", { name: `Sign with ${walletName}` }).click();
+  await expect(page.getByRole("status")).toContainText("Lighthouse balance assertion failed");
+  expect(fixture.sent).toBe(0);
+  expect(fixture.guardSimulations[0].failedIndex).toBe(fixture.guardSimulations[0].guardIndex);
+
+  await setGuard("guard");
+  fixture.changedLighthouse = true;
+  await (await review(page, "Deposit liquidity")).getByRole("button", { name: `Sign with ${walletName}` }).click();
+  await expect(page.getByRole("status")).toContainText("Lighthouse deployment changed");
+  expect(fixture.sent).toBe(0);
+
+  fixture.changedLighthouse = false;
+  await sign(page, await review(page, "Deposit liquidity"));
+  expect((await fixture.state()).lpShares).toBe(1_000_000_000n);
+  await setGuard("guard-multi");
+  await page.getByLabel("Shares to withdraw").fill("1000000000");
+  await sign(page, await review(page, "Withdraw liquidity"));
+  expect((await fixture.state()).lpShares).toBe(0n);
+  expect(fixture.guardSends).toEqual(fixture.guardSimulations.slice(-2).map(sample => sample.wire));
+  expect(fixture.guardSimulations.every(sample => sample.units < 180_000)).toBe(true);
+  console.log(`${walletName} pinned Lighthouse CU: ${fixture.guardSimulations.map(sample => sample.units).join(", ")}`);
 });
 
 test(`${walletName} fails closed on wrong cluster, declined signature, account change, stale quote and pending duplicates`, async ({ page }) => {
@@ -157,6 +208,32 @@ test(`${walletName} fails closed on wrong cluster, declined signature, account c
   expect(fixture.sent).toBe(0);
   await page.evaluate(() => { window.terminalTest.mutate = false; });
 
+  await page.evaluate(() => { window.terminalTest.mutate = "guard-unknown"; });
+  await (await review(page, "Initialize margin")).getByRole("button", { name: /^Sign with / }).click();
+  await expect(page.getByRole("status")).toContainText("unsupported Lighthouse assertion variant");
+  expect(fixture.sent).toBe(0);
+  await page.evaluate(() => { window.terminalTest.mutate = false; });
+
+  fixture.repriceOnSign = true;
+  await (await review(page, "Initialize margin")).getByRole("button", { name: /^Sign with / }).click();
+  await expect(page.getByRole("status")).toContainText("Final network costs changed");
+  expect(fixture.sent).toBe(0);
+  fixture.repriceOnSign = false;
+  fixture.feeChanged = false;
+
+  const late = await review(page, "Initialize margin");
+  await page.clock.install();
+  await page.evaluate(() => { window.terminalTest.holdSign = true; });
+  await late.getByRole("button", { name: /^Sign with / }).click();
+  await expect.poll(() => page.evaluate(() => typeof window.terminalTest.release)).toBe("function");
+  await page.clock.fastForward(120_100);
+  await expect(page.getByRole("status")).toContainText("signing request timed out");
+  await page.evaluate(() => {
+    window.terminalTest.holdSign = false;
+    window.terminalTest.release();
+  });
+  expect(fixture.sent).toBe(0);
+
   fixture.maskReceipt = true;
   fixture.ambiguousSend = true;
   const dialog = await review(page, "Initialize margin");
@@ -166,7 +243,7 @@ test(`${walletName} fails closed on wrong cluster, declined signature, account c
   expect(fixture.sent).toBe(1);
   await expect(page.getByRole("button", { name: "Initialize margin" })).toBeDisabled();
   fixture.maskReceipt = false;
-  await expect(page.getByRole("status")).toContainText("Confirmed on Devnet.");
+  await expect(page.getByRole("status")).toContainText("Confirmed on Devnet.", { timeout: 12_000 });
   await page.getByLabel("Margin amount in SOL").fill("20");
   await sign(page, await review(page, "Deposit margin"));
 

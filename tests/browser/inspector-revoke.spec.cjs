@@ -9,6 +9,7 @@ for (const name of ["Phantom", "Solflare"]) test(`localhost inspector broadcasts
   await fixture.initializeMargin();
   await fixture.authorizeSession();
   await attachTerminal(page, fixture, { local: true });
+  fixture.conditionalFee = true;
 
   const rpc = createServer(async (request, response) => {
     response.setHeader("Access-Control-Allow-Origin", "*");
@@ -21,7 +22,10 @@ for (const name of ["Phantom", "Solflare"]) test(`localhost inspector broadcasts
     try {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
-      const result = fixture.handle(JSON.parse(Buffer.concat(chunks).toString()));
+      const command = JSON.parse(Buffer.concat(chunks).toString());
+      const result = command.method === "getGenesisHash"
+        ? { jsonrpc: "2.0", id: command.id, result: "local-fixture-genesis" }
+        : fixture.handle(command);
       response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(result));
     } catch (error) {
       response.writeHead(500).end(String(error));
@@ -43,10 +47,19 @@ for (const name of ["Phantom", "Solflare"]) test(`localhost inspector broadcasts
     await page.getByRole("button", { name: "Connect wallet" }).click();
     await page.getByRole("dialog").getByRole("button", { name, exact: true }).click();
     await page.getByRole("button", { name: "Revoke session" }).click();
+    await page.evaluate(() => { window.terminalTest.mutate = "data"; });
+    await page.getByRole("button", { name: `Sign with ${name}` }).click();
+    await expect(page.getByRole("status")).toContainText("reviewed instruction");
+    expect(fixture.sent).toBe(0);
+    await page.evaluate(() => { window.terminalTest.mutate = false; });
+    await page.getByRole("button", { name: "Revoke session" }).click();
+    await page.getByRole("button", { name: `Sign with ${name}` }).click();
     await expect(page.getByText("Revoked", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Revoke session" })).toHaveCount(0);
     expect((await fixture.state()).session.generation).toBe(2n);
     expect(fixture.sent).toBe(1);
+    expect(fixture.feeInjected).toBe(0);
+    expect(fixture.simulations.some(run => run.signed && run.units < 180_000)).toBe(true);
   } finally {
     if (next.exitCode === null && next.signalCode === null) {
       const exited = once(next, "exit");
