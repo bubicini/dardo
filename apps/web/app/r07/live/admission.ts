@@ -32,7 +32,8 @@ export function amount(input: string, units: "sol" | "shares") {
   return parsed <= U64_MAX ? parsed : 0n;
 }
 
-// Exact candidate on-chain adaptive risk parity for live single-source 5/10x.
+// Exact adaptive tier projection. Higher tiers remain unavailable unless the
+// verified terminal snapshot exposes a higher source cap.
 // No price, governance budget or source authorization is inferred from TVL.
 const tiers = [
   { cap: 10, depth: 50n * SOL, age: 21600n, vol: 300n, utilization: 4000n },
@@ -40,7 +41,13 @@ const tiers = [
 ];
 function adaptiveRange(state: TerminalState, side: Side, leverage: number) {
   const p=state.profitPolicy, {oracle,capital,reserved,longOi,shortOi,cap}=state;
-  const tier=leverage<=5?tiers[1]:leverage<=10?tiers[0]:null;
+  const tier=[
+    {cap:5,age:3600n,vol:500n,utilization:3000n},
+    {cap:10,age:21600n,vol:300n,utilization:4000n},
+    {cap:25,age:86400n,vol:150n,utilization:5000n},
+    {cap:50,age:604800n,vol:75n,utilization:5500n},
+    {cap:100,age:2592000n,vol:25n,utilization:6000n},
+  ].find(t=>leverage<=t.cap);
   if (!p || !tier || leverage>cap || leverage>p.maxLeverage || oracle.depth<p.minDepth ||
       oracle.age<max(p.minAge,tier.age) || oracle.volatility>min(p.maxVolatility,tier.vol)) return null;
   const l=BigInt(leverage), imbalance=side==="long"?longOi-shortOi:shortOi-longOi;

@@ -20,7 +20,7 @@ export function assessOracle(feed: DardoAccounts["priceFeed"], now: bigint) {
   const mark = observationPrice(feed.latest);
   const age = now - integer(feed.sourceCreatedAt);
   const observed = integer(feed.latest.timestamp);
-  const result = { mark, sequence, depth: integer(feed.depth), age, observed, volatility: 0n };
+  const result = { mark, sequence, depth: integer(feed.depth), age, observed, volatility: 0n, spotFast: 65535n, fastSlow: 65535n };
   if (!sequence) return { ...result, status: "Warmup" as const };
   if ([observed, integer(feed.receivedAt)].some(time => time > now || now - time > 15n)) {
     return { ...result, status: "Stale" as const };
@@ -55,5 +55,5 @@ export function assessOracle(feed: DardoAccounts["priceFeed"], now: bigint) {
   const fastSlow = deviation(fast / 30n, slow / 300n);
   const status = spotFast > 300n || fastSlow > 400n ? "Halted" :
     spotFast > 100n || fastSlow > 200n || feed.status === 2 ? "Reduce only" : "Active";
-  return { ...result, volatility, status };
+  return { ...result, volatility, status, spotFast, fastSlow };
 }

@@ -1,7 +1,7 @@
 use anchor_lang::prelude::*;
 
 use super::custody::{add, map_math, move_from_vault, require_backing, sub, CustodyError};
-use super::oracle::{read_mark, UsableMark};
+use super::oracle::{read_mark, UsableMark, devnet_pilot_market, devnet_pilot_limits};
 use super::session::{SessionGrant, ReservedSession, SessionError, SESSION, RESERVED_SESSION};
 use crate::{
     math::{
@@ -46,11 +46,13 @@ pub fn initialize_profit_policy(
     limits: ProfitLimits,
 ) -> Result<()> {
     let book = &mut ctx.accounts.book;
+    let pilot=devnet_pilot_market(book.market) && book.max_leverage<=10 && limits.max_leverage==100;
     require!(
         book.terms.cap != 0 && !book.active && book.reserved == 0 && book.long_oi == 0 && book.short_oi == 0
             && valid_profit_limits(&limits)
             && limits.max_total_reserved <= book.lp_capital
-            && limits.max_leverage <= book.max_leverage.min(ctx.accounts.config.max_leverage),
+            && limits.max_leverage <= ctx.accounts.config.max_leverage
+            && (limits.max_leverage <= book.max_leverage || (pilot && devnet_pilot_limits(&limits))),
         CustodyError::RiskLimit
     );
     ctx.accounts.policy.set_inner(ProfitPolicy {
@@ -59,6 +61,7 @@ pub fn initialize_profit_policy(
     // Opt-in is exclusive: legacy opens would bypass the aggregate policy.
     // Empty paused book ensures there are no existing positions to reinterpret.
     book.terms.cap = 0;
+    if pilot { book.max_leverage=100; }
     Ok(())
 }
 
@@ -82,6 +85,7 @@ pub fn update_profit_policy(ctx: Context<UpdateProfitPolicy>, expected: ProfitLi
         && limits.max_leverage <= book.max_leverage.min(ctx.accounts.config.max_leverage), CustodyError::RiskLimit);
     require!(tightening(&expected,&limits) ||
         (!book.active && book.reserved==0 && book.long_oi==0 && book.short_oi==0), CustodyError::RiskLimit);
+    require!(!(devnet_pilot_market(book.market) && book.max_leverage==100) || devnet_pilot_limits(&limits),CustodyError::RiskLimit);
     policy.limits=limits;
     Ok(())
 }

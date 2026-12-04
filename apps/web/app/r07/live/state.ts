@@ -56,6 +56,7 @@ export async function readTerminal(connection: Connection, owner: PublicKey | nu
   if (listed && before) requireIdentity(listed.context.slot >= before.context.slot);
   const floor = listed?.context.slot ?? minContextSlot;
   const explicitProfit = process.env.DARDO_EXPLICIT_PROFIT_REVIEW === "1";
+  const pilotEnabled = explicitProfit && process.env.DARDO_DEVNET_100X_PILOT === "1" && mint.equals(MINT);
   const [{ context, value }, vaultRent] = await Promise.all([
     connection.getMultipleAccountsInfoAndContext([
       marketKey, configKey, accounts.book, sourceKey, accounts.feed, accounts.lpVault, accounts.marginVault,
@@ -74,7 +75,7 @@ export async function readTerminal(connection: Connection, owner: PublicKey | nu
   const feed = decode("priceFeed", feedInfo);
   requireIdentity(market.bump === marketBump && config.bump === configBump &&
     market.version === 1 && market.config.equals(configKey) && market.baseMint.equals(mint) &&
-    book.market.equals(marketKey) && book.config.equals(configKey) && book.maxLeverage >= 5 && book.maxLeverage <= 10 &&
+    book.market.equals(marketKey) && book.config.equals(configKey) && book.maxLeverage >= 5 && (book.maxLeverage <= 10 || (pilotEnabled && book.maxLeverage === 100 && book.terms.cap === 0)) &&
     source.market.equals(marketKey) && source.pool.equals(pool) &&
     source.sourceProgram.equals(SOURCE_PROGRAM) && !source.publisher.equals(PublicKey.default) &&
     "mainnet" in source.network && source.version === 1 && feed.market.equals(marketKey) &&
@@ -85,6 +86,9 @@ export async function readTerminal(connection: Connection, owner: PublicKey | nu
   const now = clock.data.readBigInt64LE(32);
   requireIdentity(slot <= BigInt(context.slot) && BigInt(context.slot) - slot <= 32n);
   const oracle = assessOracle(feed, now);
+  const pilot = pilotEnabled && book.maxLeverage === 100 && book.terms.cap === 0;
+  const sourceCap = pilot && oracle.status === "Active" && oracle.volatility <= 25n &&
+    (oracle.spotFast ?? 65535n) <= 10n && (oracle.fastSlow ?? 65535n) <= 20n ? 100 : 10;
 
   const capital = integer(book.lpCapital);
   const reserved = integer(book.reserved);
@@ -102,7 +106,8 @@ export async function readTerminal(connection: Connection, owner: PublicKey | nu
     mint: mint.toBase58(), market: marketKey.toBase58(), slot, clockTime: now, context: context.slot, oracle, oraclePublisher: source.publisher.toBase58(),
     owner: owner?.toBase58() ?? null, capital, reserved,
     shares: integer(book.totalShares), longOi: integer(book.longOi), shortOi: integer(book.shortOi),
-    active: book.active, cap: Math.min(config.maxLeverage, book.maxLeverage, 10),
+    active: book.active, cap: Math.min(config.maxLeverage, book.maxLeverage, sourceCap),
+    pilot,
     terms: terms(book.terms),
     ...(explicitProfit && {profitPolicy: decodeProfitPolicy(marketKey,value.at(-1))}),
   };

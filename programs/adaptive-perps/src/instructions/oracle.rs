@@ -95,6 +95,32 @@ pub fn update_price(ctx: Context<UpdatePrice>, update: PriceUpdate) -> Result<()
     Ok(())
 }
 
+// A distinct, opt-in NON-PRODUCTION build. Solana programs cannot check
+// cluster genesis on chain; the deployment runbook must enforce Devnet.
+// No alternate fake publisher or second feed. The default build is unchanged.
+pub fn devnet_pilot_market(market: Pubkey) -> bool {
+    if !cfg!(feature = "devnet-troll-pilot") { return false; }
+    let mint=pubkey!("5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2");
+    let expected=Pubkey::find_program_address(&[crate::state::MARKET_SEED,mint.as_ref(),
+        crate::state::SOL_QUOTE.as_ref(),&crate::state::MARKET_VERSION.to_le_bytes()],&crate::ID).0;
+    market==expected
+}
+pub fn devnet_pilot_limits(l: &ProfitLimits) -> bool {
+    // Absolute test-capital limits are upper bounds, not liquidity claims.
+    // Existing actual LP utilization and collateral checks remain mandatory.
+    l.max_position_notional<=100_000_000_000 && l.max_gross_oi<=100_000_000_000 &&
+    l.max_skew<=100_000_000_000 && l.max_total_reserved<=10_000_000_000 &&
+    l.min_depth>=10_000_000_000 && l.min_age>=2_592_000 &&
+    l.max_volatility_bps<=25 && l.utilization_bps<=4000
+}
+fn pilot_coherent(mark:u128,a:&Assessment)->bool {
+    fn within(a:u128,b:u128,bps:u128)->bool {
+        b>0 && a.abs_diff(b).checked_mul(10_000).zip(b.checked_mul(bps))
+            .is_some_and(|(delta,limit)|delta<=limit)
+    }
+    a.volatility_bps<=25 && within(mark,a.fast,10) && within(a.fast,a.slow,20)
+}
+
 // Irreversible mode switch in this candidate, only on an empty paused
 // reserved-policy market. All settlement paths subsequently require the
 // canonical dual feed; a legacy single-source feed cannot be substituted.
@@ -103,6 +129,7 @@ pub fn initialize_dual_source(ctx: Context<InitializeDualSource>, pool:Pubkey, s
     let a=ctx.accounts;
     let book=&mut a.book;
     let primary=&a.primary;
+    require!(!devnet_pilot_market(book.market),CustodyError::RiskLimit);
     require!(book.terms.cap==0 && !book.active && book.reserved==0 && book.long_oi==0 && book.short_oi==0
         && book.max_leverage<=10 && matches!(max_leverage,25|50|100) && max_leverage<=a.config.max_leverage,
         CustodyError::RiskLimit);
@@ -224,20 +251,22 @@ pub fn read_mark(
     let live = Pubkey::find_program_address(&[PRICE_FEED, market.as_ref()], &crate::ID).0;
     let dual=Pubkey::find_program_address(&[DUAL_FEED,market.as_ref()],&crate::ID).0;
     if feed.key()==live || feed.key()==dual {
-        let (price_feed,second,cap)=if feed.key()==dual {
-            require!(book_cap>10 && bytes.starts_with(DualPriceFeed::DISCRIMINATOR),OracleError::InvalidFeed);
+        let pilot=devnet_pilot_market(market) && book_cap==100;
+        let (price_feed,second,mut cap)=if feed.key()==dual {
+            require!(!pilot && book_cap>10 && bytes.starts_with(DualPriceFeed::DISCRIMINATOR),OracleError::InvalidFeed);
             let dual=bytemuck::try_from_bytes::<DualPriceFeed>(&bytes[DualPriceFeed::DISCRIMINATOR.len()..])
                 .map_err(|_|OracleError::InvalidFeed)?;
             require!(dual.secondary_publisher!=Pubkey::default() && dual.secondary_publisher!=dual.inner.publisher,OracleError::InvalidFeed);
             (&dual.inner,Some(dual.secondary_publisher),book_cap)
         } else {
-            require!(book_cap<=10 && bytes.starts_with(PriceFeed::DISCRIMINATOR),OracleError::InvalidFeed);
+            require!((book_cap<=10 || pilot) && bytes.starts_with(PriceFeed::DISCRIMINATOR),OracleError::InvalidFeed);
             let price=bytemuck::try_from_bytes::<PriceFeed>(&bytes[PriceFeed::DISCRIMINATOR.len()..])
                 .map_err(|_|OracleError::InvalidFeed)?;
             (price,None,10)
         };
         require_keys_eq!(price_feed.market,market,OracleError::InvalidFeed);
         let assessment=price_feed.effective(clock.unix_timestamp);
+        if pilot && pilot_coherent(price_feed.latest.mark(),&assessment) { cap=100; }
         match assessment.status {
             OracleStatus::Warmup => return err!(OracleError::Warmup),
             OracleStatus::Halted => return err!(OracleError::Halted),

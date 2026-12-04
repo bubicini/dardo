@@ -11,6 +11,8 @@ name = "adaptive_perps"
 [features]
 default = []
 gate2-fixtures = []
+# Non-production, single-source TROLL experiment. Never deploy to Mainnet.
+devnet-troll-pilot = []
 cpi = ["no-entrypoint"]
 no-entrypoint = []
 no-idl = []
