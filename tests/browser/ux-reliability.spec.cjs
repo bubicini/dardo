@@ -49,6 +49,12 @@ for (const [width, height, wallet] of [[1440, 900, "Phantom"], [390, 844, "Solfl
     await choose(page, wallet);
     const amountInput = page.getByLabel("Margin in SOL", { exact: true });
     await expect(amountInput).toHaveValue("");
+    const funding = page.locator("details.account-tools");
+    await expect(funding.locator("summary")).toHaveText("Manage margin");
+    await expect(funding).not.toHaveAttribute("open", "");
+    await funding.locator("summary").click();
+    await expect(funding.getByText("Wallet SOL")).toBeVisible();
+    await funding.locator("summary").click();
     await expect(amountInput).toHaveAttribute("placeholder", "0.00");
     await expect(amountInput.locator("..")).toHaveCSS("border-top-width", "1px");
     await expect(amountInput.locator("..")).toHaveCSS("border-top-style", "solid");
@@ -77,11 +83,16 @@ for (const [width, height, wallet] of [[1440, 900, "Phantom"], [390, 844, "Solfl
     await expect(toast(page).getByText("Position opened", { exact: true })).toBeVisible();
     const latest = page.getByRole("link", { name: "Latest receipt ↗", exact: true });
     const href = await toast(page).getByRole("link").getAttribute("href");
+    await expect(toast(page).locator(".notice-countdown")).toHaveCSS("height", "2px");
     await expect(latest).toHaveAttribute("href", href);
     if (width === 1440) {
       // Exercise the actual notification timer, not a mocked success state.
       await toast(page).hover();
+      const bar = toast(page).locator(".notice-countdown > span");
+      await expect.poll(() => bar.evaluate(el => el.getAnimations()[0]?.playState)).toBe("paused");
+      const held = await bar.evaluate(el => el.getAnimations()[0].currentTime);
       await page.waitForTimeout(10_500);
+      expect(await bar.evaluate(el => el.getAnimations()[0].currentTime)).toBe(held);
       await expect(toast(page)).toBeVisible();
       await page.mouse.move(2, 2);
       await expect(toast(page)).toHaveCount(0, { timeout: 12_000 });

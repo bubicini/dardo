@@ -18,7 +18,7 @@ export function MarginControls({ state, disabled, review, receipt }: Controls) {
   const session = state?.session;
   return (
     <details className="account-tools">
-      <summary>Account tools <span className="muted tiny">Optional</span></summary>
+      <summary>Manage margin</summary>
       <div className="stack">
         <div className="row between"><span>Wallet SOL</span><b>{walletSol == null ? "—" : sol(walletSol)}</b></div>
         <div className="row between"><span>Locked margin</span><b>{state?.margin ? sol(state.margin.locked) : "—"}</b></div>
@@ -34,7 +34,6 @@ export function MarginControls({ state, disabled, review, receipt }: Controls) {
           </div>
         </> : <button disabled={disabled || !walletSol}
           onClick={() => review({ kind: "initializeMargin" })}>Initialize margin</button>}
-        <p className="footnote">Session authorization is unavailable here. Trading uses your wallet signature.</p>
         {session && <div className="stack">
           <span>Delegate <b className="mono break">{session.delegate}</b></span>
           <span>Generation {String(session.generation)} · expires at slot {String(session.expires)}</span>

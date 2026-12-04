@@ -4521,7 +4521,7 @@ body:has(> .r07) {
 .r07-live .ticket .trade-amount-input input:focus-visible { outline: none; }
 .r07-live .ticket .trade-amount > .row:last-child { margin-top: 7px; }
 .r07-live .ticket .account-tools > summary { color: var(--muted); }
-.r07-live .ticket .account-tools > summary .tiny { margin-left: auto; }
+.r07-live .ticket .capacity-note { margin: 6px 0 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
 .r07-live #dialog.compact-review[data-trade-side] {
   width: min(392px, calc(100vw - 24px)); padding: 21px;
   background: #101112; border: 1px solid #303234; border-radius: 14px;
@@ -4605,3 +4605,7 @@ body:has(> .r07) {
   .r07-live .native-chart { padding: 8px; }
   .r07-live .native-chart-surface { height: 260px; }
 }
+
+/* The same animation drives the actual dismiss event and the visual timer. */
+.r07-live .notice-countdown { position:absolute; inset-inline:10px; bottom:0; height:2px; border-radius:2px; overflow:hidden; background:#00ff8d14; pointer-events:none; }
+.r07-live .notice-countdown > span { display:block; width:100%; height:100%; background:#00FF8D; opacity:.65; transform-origin:left center; }

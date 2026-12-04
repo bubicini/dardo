@@ -16,6 +16,7 @@ export function Ticket({
   walletActions,
   session,
   maxEnabled = true,
+  capacityReserved = false,
 }: {
   side: Side;
   margin: string;
@@ -31,6 +32,7 @@ export function Ticket({
   walletActions?: ReactNode;
   session?: string;
   maxEnabled?: boolean;
+  capacityReserved?: boolean;
 }) {
   return (
     <aside className="panel ticket">
@@ -102,7 +104,7 @@ export function Ticket({
       />
       <div className="row between tiny muted lev-ends">
         <span>1×</span>
-        <span id="limitText">{limit ? `${limit}× max` : "Leverage unavailable"}</span>
+        <span id="limitText">{limit ? `${limit}× max` : capacityReserved ? "New entries limited" : "Leverage unavailable"}</span>
       </div>
       <div className="quote" id="quote">
         <div className="row between">
@@ -136,6 +138,7 @@ export function Ticket({
       >
         {quote.action}
       </button>
+      {capacityReserved && <p className="capacity-note">Profit reserves allocated. Existing positions can still be closed when the oracle is available.</p>}
       <details id="quoteDetails">
         <summary>
           <span>Fees &amp; details</span>

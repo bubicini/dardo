@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PRICE_MAX, quote as protocolQuote, type Side } from "@adaptive-perps/sdk/quote";
 import { useNavigation } from "./use-navigation";
 import { Header, Footer } from "./components/layout/chrome";
@@ -39,12 +39,12 @@ export function LiveShell() {
   const margin = amount(input, "sol");
   const disabled = stale || terminal.busy || terminal.pending || wallet.switching || !state || !owner;
   const usableMark = state?.oracle.status === "Active" || state?.oracle.status === "Reduce only";
+  const reserveExhausted = Boolean(state && state.profitPolicy &&
+    (state.reserved >= state.profitPolicy.maxTotalReserved ||
+     state.reserved * 10_000n >= state.capital * state.profitPolicy.utilization));
   const limit = state ? availableLeverage(state, side, margin) : 0;
   const leverage = Math.min(requestedLeverage, Math.max(1, limit));
   const maxRange = state ? marginRange(state, side, leverage) : null;
-  const marketCapacity = state ? {
-    ...state, margin: { free: (1n << 64n) - 1n, locked: 0n, nonce: 0n },
-  } : null;
   const registered: PreviewMarket = {
     mint: executionMint,
     symbol: "TROLL",
@@ -66,7 +66,7 @@ export function LiveShell() {
   }
   const market = { ...(marketRows.find(row => row.mint === terminal.mint) ?? selected ?? registered),
     price: usableMark ? price(state.oracle.mark) : "—",
-    max: marketCapacity ? Math.max(availableLeverage(marketCapacity, "long", 0n), availableLeverage(marketCapacity, "short", 0n)) : 0,
+    max: state && !stale && state.active && state.oracle.status === "Active" ? state.cap : 0,
   };
   const markets = marketRows.map(row => row.mint === market.mint ? market : row);
   const marketLabel = `${market.symbol} / SOL`;
@@ -111,6 +111,10 @@ export function LiveShell() {
       };
     } catch (error) { quote.action = stale ? "Reconnecting…" : error instanceof Error ? error.message : "Quote unavailable"; }
   }
+  if (state && !stale && state.active && state.oracle.status === "Active" && reserveExhausted) {
+    quote.disabled = true;
+    quote.action = "Capacity reserved";
+  }
   const pilotOpen = state?.pilot === true && !stale && state.active && state.oracle.status === "Active";
   const sourceOpen = pilotOpen || catalog.openingAllowed === true ||
     (terminal.mint === executionMint && catalog.openingAllowed === null);
@@ -147,15 +151,28 @@ export function LiveShell() {
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [noticeHovered, setNoticeHovered] = useState(false);
   const [noticeFocused, setNoticeFocused] = useState(false);
+  const noticeBar = useRef<HTMLSpanElement>(null);
   const latestActivity = terminal.activity[0];
   const currentActivity = terminal.activity.find(row => row.signature === terminal.receipt);
   const successTitle = currentActivity?.label === "Open position" ? "Position opened" :
     currentActivity?.label === "Close position" ? "Position closed" : "Transaction confirmed";
+  const noticeVisible = Boolean(canDismiss && terminal.receipt && dismissed !== terminal.receipt && !terminal.reviewDialog);
+  const noticeAnimation = useRef<Animation | null>(null);
   useEffect(() => {
-    if (!canDismiss || !terminal.receipt || noticeHovered || noticeFocused) return;
-    const timer = setTimeout(() => setDismissed(terminal.receipt), 10_000);
-    return () => clearTimeout(timer);
-  }, [canDismiss, terminal.receipt, noticeHovered, noticeFocused]);
+    if (!noticeVisible || !noticeBar.current) return;
+    const signature = terminal.receipt;
+    const animation = noticeBar.current.animate(
+      [{ transform: "scaleX(1)" }, { transform: "scaleX(0)" }],
+      { duration: 10_000, easing: "linear", fill: "forwards" });
+    noticeAnimation.current = animation;
+    animation.onfinish = () => setDismissed(signature);
+    return () => { animation.onfinish = null; animation.cancel(); noticeAnimation.current = null; };
+  }, [noticeVisible, terminal.receipt]);
+  useEffect(() => {
+    const animation = noticeAnimation.current;
+    if (!animation) return;
+    if (noticeHovered || noticeFocused) animation.pause(); else animation.play();
+  }, [noticeVisible, terminal.receipt, noticeHovered, noticeFocused]);
   useEffect(() => { setNoticeHovered(false); setNoticeFocused(false); }, [owner, terminal.receipt]);
   const completed = closedPositions(terminal.activity);
   const paired = new Set(completed.flatMap(row => [row.open.signature, row.close.signature]));
@@ -184,6 +201,7 @@ export function LiveShell() {
               {receipt}
             </div>
             <button type="button" className="notice-close" aria-label="Dismiss notification" onClick={() => setDismissed(terminal.receipt)}>×</button>
+            <span className="notice-countdown" aria-hidden="true"><span ref={noticeBar} /></span>
           </> : <>
             <span>{status}</span>
             {terminal.retryReview && <button type="button" onClick={terminal.retryReview}>Review again</button>}
@@ -231,6 +249,7 @@ export function LiveShell() {
           ticket={{
             side, margin: input, available: state && owner ? sol(state.margin?.free ?? 0n) : "—",
             leverage, limit, quote, onSide: setSide, onMargin: setInput, onLeverage: setLeverage,
+            capacityReserved: reserveExhausted && !stale && state?.active && state.oracle.status === "Active",
             maxEnabled: !stale && Boolean(maxRange),
             onMax: () => { if (maxRange) setInput(formatUnits(maxRange.upper, 9)); },
             onReview: () => { if (!watchOnly && sourceOpen) void terminal.startReview({ kind: "open", side, margin, leverage }); },

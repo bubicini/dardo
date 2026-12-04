@@ -15,6 +15,7 @@ import { accountRents, assertReviewCurrent, assertTradeConsent, assertWalletFund
 import { clearPending, confirmedReceipt, pendingFor, statusOf, storePending } from "./wallet";
 import { computeLimit, unsignedWire, verifiedDevnetFee } from "./reviewed-wire";
 import { decodeTerminal } from "./wire";
+import { retryOwnerSnapshot } from "./owner-read-retry";
 import { useWalletSession } from "./use-wallet-session";
 import { signReviewedTransaction, WalletSignatureError, type WalletName, type WalletSession } from "./wallet-provider";
 
@@ -177,7 +178,14 @@ export function useTerminal() {
   async function readOwner(session: WalletSession, floor: number) {
     const previous = lastVerified.current;
     try {
-      const fresh = await readState(session.owner, floor, mint);
+      const fresh = await retryOwnerSnapshot({
+        read: () => readState(session.owner, Math.max(floor, revision.current), mint),
+        validate: () => { assertMarket(mint); wallet.assertCurrent(session); },
+        retryable: error => error instanceof SnapshotUnavailable
+          ? [429, 502, 503, 504].includes(error.status)
+          : error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError"),
+        onRetry: () => setFeedback({ text: "Reconnecting to Devnet · Retrying account read…", tone: "working" }),
+      });
       assertMarket(mint);
       wallet.assertCurrent(session);
       acceptSnapshot(fresh);
@@ -347,7 +355,8 @@ export function useTerminal() {
       setReview({ selection: reviewedSelection, plan, fee, rent, rents, maxFee, maxDebit, session, diagnostic, context: fresh.context, reviewedAt: performance.now() });
     } catch (error) {
       if (wallet.sessionRef.current === session) {
-        setFeedback({ text: reviewFailure(error, session.wallet.name, stage), tone: "error" });
+        setFeedback({ text: reviewFailure(error, session.wallet.name, stage), tone: "error",
+          retry: stage === "account" && action.kind === "close" && !pendingFor(address) ? action : undefined });
       }
     } finally {
       locked.current = false;
