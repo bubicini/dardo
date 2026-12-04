@@ -98,7 +98,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
           {intervals.map(value => <button key={value} type="button" aria-pressed={timeframe === value}
             className={timeframe === value ? "active" : undefined} onClick={() => setTimeframe(value)}>{value}</button>)}
         </div>
-        <span className="tiny muted" role="region" aria-label="Market data connection" aria-live="polite">{state}</span>
+        <span className="tiny muted" role="region" aria-label="Market data connection" aria-live="polite">{markFallback ? `Oracle ${markStatus ?? "unverified"} · trade history unavailable` : state}</span>
       </div>
       <div className="row between native-chart-summary">
         <b>{snapshot?.spot ? `Spot ${price(BigInt(snapshot.spot.price))} SOL` : markFallback && marks?.length ? `Oracle mark ${price(BigInt(marks[marks.length-1].price))} SOL` : "Spot unavailable"}</b>
