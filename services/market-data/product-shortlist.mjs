@@ -44,7 +44,10 @@ try{
   const from=through-3600;
   mkdirSync(".dardo-data",{recursive:true});
   const dir=mkdtempSync(".dardo-data/product-shortlist-");
-  store=storeAt(":memory:");
+  // Isolated, revision-scoped discovery cache. Do not reset unresolved migration cursors on every review.
+  const revisionKey=before.revisions.map(r=>r.payloadSha).join("-");
+  assert(/^[a-f0-9]{64}-[a-f0-9]{64}$/.test(revisionKey),"invalid-cache-revision");
+  store=storeAt(join(".dardo-data","product-shortlist-"+revisionKey+".sqlite"));
   const engine=sourceEngine(rpc,store,guard,()=>{},{oldestLookup:true});
   const rows=[],blocked=[];
   for(const mint of mints){
@@ -66,21 +69,22 @@ try{
       const observation=await observe(reader,expected,before.context,{standardOnly:true});
       const signatures=await rpc("getSignaturesForAddress",[proof.pool,{commitment:"finalized",limit:20,minContextSlot:before.context}],2);
       assert(Array.isArray(signatures)&&signatures.length<=20,"invalid-activity-page");
-      const events=[];let checked=0,excluded=0;
+      const events=[];let checked=0,excluded=0;const exclusions={};
       for(const s of signatures){
         if(s.err||s.slot>before.context||s.slot<before.revisions[1].slot||!Number.isSafeInteger(s.blockTime)||s.blockTime<from||s.blockTime>through)continue;
         assert(/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(s.signature),"invalid-receipt-signature");
         checked++;
         const tx=await rpc("getTransaction",[s.signature,{commitment:"finalized",encoding:"json",maxSupportedTransactionVersion:1}],2);
-        if(!tx||tx.slot!==s.slot||tx.meta?.err!==null){excluded++;continue;}
+        if(!tx||tx.slot!==s.slot||tx.meta?.err!==null){excluded++;exclusions["missing-or-invalid-receipt"]=(exclusions["missing-or-invalid-receipt"]??0)+1;continue;}
+        writeFileSync(join(dir,s.signature+".json"),JSON.stringify(tx));
         try{events.push(...decodeSwaps(tx,s.signature,item,0,before.revisions[1]));}
-        catch{excluded++;}
+        catch(e){excluded++;const reason=safe(e);exclusions[reason]=(exclusions[reason]??0)+1;}
       }
       const age=observation.timestamp-BigInt(proof.time);
       const row={...activitySample(mint,events,{from,through,checked,excluded}),symbol:item.symbol,name:item.name,pool:proof.pool,
         migration:proof.signature,createdAt:proof.time,depth:String(observation.depth),mark:String(observation.mark),sourceSlot:String(observation.sourceSlot),
         age:String(age),proposedCap:age>=21600n&&observation.depth>=1000000000n?10:age>=3600n&&observation.depth>=1000000000n?5:0,
-        hintSource:"previous-observation-or-operator",sourceCompatible:true};
+        hintSource:"previous-observation-or-operator",sourceCompatible:true,exclusions};
       rows.push(row);emit("ACTIVITY_CANDIDATE",row);
     }catch(e){const row={mint,reason:safe(e)};blocked.push(row);emit("ACTIVITY_BLOCKED",row);}
   }
