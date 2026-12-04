@@ -180,7 +180,7 @@ test("trade consent expiry and the immutable signed deadline fail closed", async
   await openVaults(page, fixture);
   await page.getByRole("navigation").getByRole("button", { name: "Trade" }).click();
   await page.getByLabel("Margin in SOL", { exact: true }).fill("0.1");
-  await page.getByRole("button", { name: "Review long" }).click();
+  await page.getByRole("button", { name: "Open Long" }).click();
   await expect(dialog(page)).toContainText("128 slots");
   // Advance only the monotonic consent clock, not the bank clock, to
   // reproduce a user leaving the economic review open for >60 seconds.
