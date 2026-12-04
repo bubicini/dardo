@@ -96,11 +96,17 @@ export function LiveShell() {
   const status = wallet.error || terminal.feedback?.text || (terminal.pending ? "Checking the previous transaction…" : "");
   const canDismiss = !wallet.error && !terminal.pending && !terminal.busy && terminal.feedback?.tone === "success";
   const [dismissed, setDismissed] = useState<string | null>(null);
+  const [noticePaused, setNoticePaused] = useState(false);
+  const latestActivity = terminal.activity[0];
+  const currentActivity = terminal.activity.find(row => row.signature === terminal.receipt);
+  const successTitle = currentActivity?.label === "Open position" ? "Position opened" :
+    currentActivity?.label === "Close position" ? "Position closed" : "Transaction confirmed";
   useEffect(() => {
-    if (!canDismiss || !terminal.receipt) return;
-    const timer = setTimeout(() => setDismissed(terminal.receipt), 8000);
+    if (!canDismiss || !terminal.receipt || noticePaused) return;
+    const timer = setTimeout(() => setDismissed(terminal.receipt), 10_000);
     return () => clearTimeout(timer);
-  }, [canDismiss, terminal.receipt]);
+  }, [canDismiss, terminal.receipt, noticePaused]);
+  useEffect(() => { setNoticePaused(false); }, [owner, terminal.receipt]);
   const history = terminal.activity.map(row => (
     <li key={row.signature}>
       <div><b>{row.label}</b><time dateTime={new Date(row.confirmedAt).toISOString()}>{new Date(row.confirmedAt).toLocaleString(undefined,
@@ -114,11 +120,22 @@ export function LiveShell() {
       <Header view={view} navigate={navigate} onWallet={() => setPicking(true)}
         wallet={{ owner, name: wallet.session?.wallet.name, busy: wallet.switching }} />
       {status && !terminal.reviewDialog && (!canDismiss || dismissed !== terminal.receipt) && (
-        <div className="transaction-notice" data-tone={wallet.error ? "error" : terminal.feedback?.tone} role="status">
-          <span>{status}</span>
-          {canDismiss && <button type="button" className="notice-close" aria-label="Dismiss notification" onClick={() => setDismissed(terminal.receipt)}>×</button>}
-          {canDismiss && receipt}
-          {terminal.retryReview && <button type="button" onClick={terminal.retryReview}>Review again</button>}
+        <div className="transaction-notice" data-tone={wallet.error ? "error" : terminal.feedback?.tone} role="status"
+          onMouseEnter={() => setNoticePaused(true)} onMouseLeave={() => setNoticePaused(false)}
+          onFocusCapture={() => setNoticePaused(true)}
+          onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setNoticePaused(false); }}>
+          {canDismiss ? <>
+            <span className="toast-symbol" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none"><path d="m5 10 3.2 3.2L15 6.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg></span>
+            <div className="toast-content">
+              <b>{successTitle}</b>
+              <span className="toast-subtitle">{status}</span>
+              {receipt}
+            </div>
+            <button type="button" className="notice-close" aria-label="Dismiss notification" onClick={() => setDismissed(terminal.receipt)}>×</button>
+          </> : <>
+            <span>{status}</span>
+            {terminal.retryReview && <button type="button" onClick={terminal.retryReview}>Review again</button>}
+          </>}
         </div>
       )}
       <main>
@@ -135,9 +152,11 @@ export function LiveShell() {
             liveDepth: usableMark ? sol(state.oracle.depth) : "Unavailable", onRisk: () => navigate("risk") }}
           positions={{ live: { rows: positions, stale, empty: !owner ? "Connect a wallet to view positions" :
             !state ? "Positions not verified" : stale ? "No open positions at last verification" : "No open positions",
-            history: history.length ? <ul className="receipt-history">{history}</ul> : undefined } }}
+            history: history.length ? <ul className="receipt-history">{history}</ul> : undefined,
+            latestReceipt: latestActivity ? <a className="latest-receipt" href={`https://explorer.solana.com/tx/${latestActivity.signature}?cluster=devnet`}
+              target="_blank" rel="noopener noreferrer">Latest receipt ↗</a> : undefined } }}
           ticket={{
-            side, margin: input, available: state?.margin ? sol(state.margin.free) : "—",
+            side, margin: input, available: state && owner ? sol(state.margin?.free ?? 0n) : "—",
             leverage, limit, quote, onSide: setSide, onMargin: setInput, onLeverage: setLeverage,
             maxEnabled: !stale && Boolean(maxRange),
             onMax: () => { if (maxRange) setInput(formatUnits(maxRange.upper, 9)); },
