@@ -47,13 +47,18 @@ for (const [width, height, wallet] of [[1440, 900, "Phantom"], [390, 844, "Solfl
     await attachTerminal(page, fixture);
     await page.goto("/#trade");
     await choose(page, wallet);
-    await page.getByLabel("Margin in SOL", { exact: true }).fill("0.5");
+    const amountInput = page.getByLabel("Margin in SOL", { exact: true });
+    await expect(amountInput).toHaveValue("");
+    await expect(amountInput).toHaveAttribute("placeholder", "0.00");
+    await expect(amountInput.locator("..")).toHaveCSS("border-top-width", "1px");
+    await expect(amountInput.locator("..")).toHaveCSS("border-top-style", "solid");
+    await amountInput.fill("0.5");
     const leverage = page.getByRole("slider", { name: "Leverage" });
     await leverage.press("Home");
     await leverage.press("ArrowRight");
     await review(page, "Review long");
     await expect(dialog(page)).toHaveAccessibleName("Open LONG · 2×");
-    for (const label of ["Margin", "Position size", "Maximum entry · SOL", "Maximum open fee", "Margin deposit from wallet", "Maximum network fee", "Maximum total debit"]) {
+    for (const label of ["Margin", "Position size", "Maximum entry · SOL", "Maximum open fee", "Auto funding from wallet", "Maximum network fee", "Maximum total debit"]) {
       await expect(dialog(page).getByText(label, { exact: true })).toBeVisible();
     }
     await expect(dialog(page).getByText("Position account rent")).toBeHidden();
@@ -69,7 +74,13 @@ for (const [width, height, wallet] of [[1440, 900, "Phantom"], [390, 844, "Solfl
     expect(fixture.signed).toBe(1);
     expect(fixture.sentWire).toBe(fixture.walletWire);
     await expect(page.getByRole("cell", { name: "LONG", exact: true })).toBeVisible();
+    await expect(toast(page).getByText("Position opened", { exact: true })).toBeVisible();
+    const latest = page.getByRole("link", { name: "Latest receipt ↗", exact: true });
+    const href = await toast(page).getByRole("link").getAttribute("href");
+    await expect(latest).toHaveAttribute("href", href);
     await toast(page).getByRole("button", { name: "Dismiss notification" }).click();
+    await expect(toast(page)).toHaveCount(0);
+    await expect(latest).toHaveAttribute("href", href);
 
     fixture.failOwnerRead = true;
     await wake(page);
