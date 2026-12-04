@@ -22,7 +22,7 @@ import { signReviewedTransaction, WalletSignatureError, type WalletName, type Wa
 
 const budgetDiagnostic = () => new URLSearchParams(window.location.search).get("wallet-budget-diagnostic") === "1";
 const snapshotLifetime = 35_000;
-const reviewTotals = new Set(["Margin", "Position size", "Minimum payout", "Maximum entry · SOL", "Minimum entry · SOL",
+const reviewTotals = new Set(["Margin", "Position size", "Minimum payout", "Payout destination", "Maximum entry · SOL", "Minimum entry · SOL",
   "Maximum open fee", "Reserved profit cap", "Margin deposit from wallet", "Amount", "Minimum assets", "Maximum network fee", "Maximum total debit"]);
 class SnapshotUnavailable extends Error {
   constructor(readonly status: number) { super("Verified Devnet data is unavailable."); }
