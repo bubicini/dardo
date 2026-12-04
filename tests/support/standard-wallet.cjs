@@ -37,6 +37,7 @@ function installStandardWallets({ owner, other = owner, names, binding, local = 
         } },
         "standard:disconnect": { version: "1.0.0", async disconnect() {
           mock.disconnects.push(name);
+          if (mock.holdDisconnect) await new Promise(resolve => { mock.releaseDisconnect = resolve; });
           change(null);
         } },
         "standard:events": { version: "1.0.0", on(event, listener) {

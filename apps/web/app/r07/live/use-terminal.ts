@@ -3,6 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { encodeSignature } from "@adaptive-perps/sdk/instructions";
 import { sol } from "./admission";
+import { readActivity, rememberActivity, type Activity } from "./activity";
+import { reportFailure, type ClientReason, type ClientStage } from "./diagnostic-events";
 import { terminalConnection, verifyDevnet } from "./devnet";
 import { verifyLighthouseDeployment } from "./lighthouse";
 import { terminalProtocol } from "./protocol";
@@ -11,21 +13,34 @@ import { accountRents, assertReviewCurrent, assertTradeConsent, assertWalletFund
 import { clearPending, confirmedNetworkFee, pendingFor, statusOf, storePending } from "./wallet";
 import { computeLimit, unsignedWire, verifiedDevnetFee } from "./reviewed-wire";
 import { decodeTerminal } from "./wire";
-import { rpcMetrics } from "./rpc-metrics";
 import { useWalletSession } from "./use-wallet-session";
 import { signReviewedTransaction, WalletSignatureError, type WalletName, type WalletSession } from "./wallet-provider";
 
 const rpc = terminalConnection();
 const budgetDiagnostic = () => new URLSearchParams(window.location.search).get("wallet-budget-diagnostic") === "1";
-const measure = rpcMetrics(() => new URLSearchParams(window.location.search).get("rpc-metrics") === "1", "terminal-phases");
-async function phase<T>(name: string, operation: () => Promise<T>) {
+const snapshotLifetime = 35_000;
+const reviewTotals = new Set(["Margin", "Position size", "Minimum payout", "Maximum entry · SOL", "Minimum entry · SOL",
+  "Maximum open fee", "Margin deposit from wallet", "Amount", "Minimum assets", "Maximum network fee", "Maximum total debit"]);
+class SnapshotUnavailable extends Error {
+  constructor(readonly status: number) { super("Verified Devnet data is unavailable."); }
+}
+
+function failureReason(error: unknown): ClientReason {
+  if (error instanceof ReviewError || error instanceof WalletSignatureError) return "verification";
+  const code = error instanceof SnapshotUnavailable ? error.status : (error as { code?: number } | null)?.code;
+  if (code === 4001) return "wallet-rejected";
+  if (code === 429) return "rate-limited";
+  if (code === 503 || code === 502) return "rpc-unavailable";
+  if (code === 504 || (error instanceof DOMException && error.name === "TimeoutError")) return "timeout";
+  return error instanceof TypeError ? "transport" : "unknown";
+}
+
+async function phase<T>(name: ClientStage, operation: () => Promise<T>) {
   const started = performance.now();
   try {
-    const result = await operation();
-    measure(name, started);
-    return result;
+    return await operation();
   } catch (error) {
-    measure(name, started, error instanceof ReviewError || error instanceof WalletSignatureError ? "verification" : "unavailable");
+    reportFailure(name, failureReason(error), performance.now() - started);
     throw error;
   }
 }
@@ -37,7 +52,7 @@ async function readState(owner: string | null, minContextSlot: number, signal?: 
   const response = await fetch(`/api/terminal?${params}`, {
     cache: "no-store", signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
   });
-  if (!response.ok) throw new Error("Verified Devnet data is unavailable.");
+  if (!response.ok) throw new SnapshotUnavailable(response.status);
   const result = decodeTerminal(await response.text());
   if (result.owner !== owner || result.context < minContextSlot) throw new Error("The wallet snapshot changed.");
   return result;
@@ -84,35 +99,84 @@ function reviewFailure(error: unknown, name: WalletName, stage: keyof typeof sta
 export function useTerminal() {
   const [state, setState] = useState<TerminalState | null>(null);
   const [reading, setReading] = useState(true);
-  const [readError, setReadError] = useState("");
+  const [stale, setStale] = useState(false);
+  const [verifiedAt, setVerifiedAt] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [receipt, setReceipt] = useState<string | null>(null);
+  const [activity, setActivity] = useState<Activity[]>([]);
   const [review, setReview] = useState<Review | null>(null);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(false);
   const locked = useRef(false);
   const revision = useRef(0);
+  const lastVerified = useRef<number | null>(null);
+  const unavailable = useRef(false);
   const wakePoll = useRef<() => void>(() => {});
-  const submittedAt = useRef<{ owner: string; signed: number; confirmation: number; confirmed?: boolean } | null>(null);
 
   const wallet = useWalletSession("solana:devnet", () => {
     revision.current = 0;
     setState(null);
     setReview(null);
     setReceipt(null);
+    setActivity([]);
     setPending(false);
     setFeedback(null);
-    setReadError("");
+    lastVerified.current = null;
+    unavailable.current = false;
+    setVerifiedAt(null);
+    setStale(false);
     setReading(true);
   }, () => verifyDevnet(rpc));
   const owner = wallet.session?.owner ?? null;
+
+  function loseConnection() {
+    unavailable.current = true;
+    setStale(true);
+  }
+
+  function acceptSnapshot(fresh: TerminalState) {
+    if (fresh.context < revision.current) return;
+    revision.current = fresh.context;
+    const now = Date.now();
+    lastVerified.current = now;
+    unavailable.current = false;
+    setState(fresh);
+    setVerifiedAt(now);
+    setStale(false);
+  }
+
+  function canReview() {
+    return !unavailable.current && lastVerified.current !== null && Date.now() - lastVerified.current < snapshotLifetime;
+  }
+
+  async function readOwner(session: WalletSession, floor: number) {
+    const previous = lastVerified.current;
+    try {
+      const fresh = await readState(session.owner, floor);
+      wallet.assertCurrent(session);
+      acceptSnapshot(fresh);
+      return fresh;
+    } catch (error) {
+      if (wallet.sessionRef.current === session && lastVerified.current === previous) loseConnection();
+      throw error;
+    }
+  }
+
+  useEffect(() => {
+    if (verifiedAt === null) return;
+    const timer = setTimeout(() => {
+      if (lastVerified.current === verifiedAt) loseConnection();
+    }, Math.max(0, snapshotLifetime - (Date.now() - verifiedAt)));
+    return () => clearTimeout(timer);
+  }, [verifiedAt]);
 
   useEffect(() => {
     const controller = new AbortController();
     const generation = wallet.epoch.current;
     const current = () => !controller.signal.aborted && generation === wallet.epoch.current;
     let timer: ReturnType<typeof setTimeout>;
-    let running = false, queued = false, pendingPolls = 0;
+    let running = false, queued = false, pendingPolls = 0, failures = 0, lastRead = -Infinity;
+    if (owner) setActivity(readActivity(owner));
     function wake() {
       if (!current()) return;
       clearTimeout(timer);
@@ -122,6 +186,7 @@ export function useTerminal() {
     async function poll() {
       running = true;
       let waiting = false;
+      const previous = lastVerified.current;
       try {
         const record = owner ? pendingFor(owner) : null;
         if (owner && record) {
@@ -133,11 +198,6 @@ export function useTerminal() {
             const outcome = await statusOf(rpc, record);
             if (!current()) return;
             if (outcome.kind !== "pending") {
-              const timing = submittedAt.current?.owner === owner ? submittedAt.current : null;
-              if (timing && outcome.kind === "confirmed" && !timing.confirmed) {
-                measure("confirmation", timing.confirmation);
-                timing.confirmed = true;
-              }
               setFeedback({ text: "Reconciling the transaction with confirmed account balances…", tone: "working" });
               const [fresh, paidFee] = await phase("reconciliation", () => Promise.all([
                 readState(owner, Math.max(revision.current, outcome.slot ?? 0), controller.signal),
@@ -146,16 +206,11 @@ export function useTerminal() {
               if (!current()) return;
               waiting = false;
               pendingPolls = 0;
-              if (timing) {
-                measure("signed-to-final", timing.signed, outcome.kind === "confirmed" ? undefined : outcome.kind);
-                submittedAt.current = null;
-              }
-              revision.current = fresh.context;
-              setState(fresh);
-              setReadError("");
+              acceptSnapshot(fresh);
               clearPending(owner, record);
               setPending(false);
               setReceipt(outcome.kind === "confirmed" ? record.signature : null);
+              if (outcome.kind === "confirmed") setActivity(rememberActivity(owner, record.signature, record.action));
               const status = outcome.kind === "confirmed" ? "Confirmed on Devnet." :
                 outcome.kind === "failed" ? "Devnet rejected the transaction. Account state refreshed." :
                   "Blockhash expired. Account state refreshed. Review a new transaction to retry.";
@@ -163,27 +218,27 @@ export function useTerminal() {
               const paid = paidFee === null ? "" : ` Network fee paid ${sol(paidFee)}.`;
               setFeedback({ text: status + signer + paid,
                 tone: outcome.kind === "confirmed" ? "success" : "error" });
+              return;
             }
           } catch {
             if (!current()) return;
+            loseConnection();
             setFeedback({ text: "Could not reconcile the pending signature. Keep this page open to check its status.", tone: "error" });
           }
-          return;
+          if (Date.now() - lastRead < 15_000) return;
         }
         // A new wallet epoch still needs its first snapshot while an older review unwinds.
         if ((locked.current && revision.current !== 0) || document.visibilityState === "hidden") return;
-        setPending(false);
-        const fresh = await phase("snapshot", () => readState(owner, revision.current, controller.signal));
+        if (!waiting) setPending(false);
+        lastRead = Date.now();
+        const fresh = await readState(owner, revision.current, controller.signal);
         if (!current()) return;
-        if (fresh.context >= revision.current) {
-          revision.current = fresh.context;
-          setState(fresh);
-          setReadError("");
-        }
+        failures = 0;
+        acceptSnapshot(fresh);
       } catch {
         if (!current()) return;
-        setState(null);
-        setReadError("Verified Devnet data is unavailable.");
+        failures++;
+        if (lastVerified.current === previous) loseConnection();
       } finally {
         running = false;
         if (current()) {
@@ -192,25 +247,31 @@ export function useTerminal() {
             queued = false;
             wake();
           } else {
-            timer = setTimeout(wake, waiting ? (pendingPolls <= 6 ? 1500 : 4000) : 15_000);
+            timer = setTimeout(wake, waiting ? (pendingPolls <= 6 ? 1500 : 4000) :
+              failures ? Math.min(15_000, 3000 * 2 ** Math.min(failures - 1, 3)) : 15_000);
           }
         }
       }
     }
     wakePoll.current = wake;
     function onVisible() { if (document.visibilityState === "visible") wake(); }
+    function onOffline() { if (current()) loseConnection(); }
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", wake);
+    window.addEventListener("offline", onOffline);
     wake();
     return () => {
       controller.abort();
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", wake);
+      window.removeEventListener("offline", onOffline);
     };
   }, [owner, wallet.version]);
 
   async function startReview(action: Action) {
     const session = wallet.sessionRef.current;
-    if (!session || locked.current) return;
+    if (!session || locked.current || !canReview()) return;
     const address = session.owner;
     const diagnostic = budgetDiagnostic();
     locked.current = true;
@@ -221,10 +282,10 @@ export function useTerminal() {
     let stage: keyof typeof stageErrors = "account";
     try {
       if (pendingFor(address)) throw new ReviewError("Wait for the previous transaction to reconcile.");
-      const fresh = await phase("owner-review-read", () => readState(address, revision.current));
+      const fresh = await phase("owner-read", () => readOwner(session, revision.current));
       stage = "review";
       const plan = await terminalProtocol.review(rpc, fresh, action);
-      const { fee, rent, rents, maxFee, maxDebit } = await phase("review-preparation", () => terminalProtocol.prepare(rpc, plan, fresh));
+      const { fee, rent, rents, maxFee, maxDebit } = await phase("prepare", () => terminalProtocol.prepare(rpc, plan, fresh));
       wallet.assertCurrent(session);
       setFeedback(null);
       revision.current = Math.max(revision.current, fresh.context);
@@ -242,20 +303,8 @@ export function useTerminal() {
   async function confirm(review: Review) {
     let plan = review.plan;
     const { session } = review;
-    const started = performance.now();
-    const trace = (stage: string, state?: TerminalState, slot?: bigint) => {
-      if (!new URLSearchParams(window.location.search).has("rpc-metrics") ||
-          new URLSearchParams(window.location.search).get("rpc-metrics") !== "1") return;
-      // No keys, RPC URLs, signed packets or raw provider errors.
-      console.info("terminal-execution", {
-        stage, elapsedMs: Math.round(performance.now() - started), action: plan.action.kind,
-        deadline: String(plan.slot), reviewedSequence: plan.trade && String(plan.trade.sequence),
-        clockSlot: state && String(state.slot), context: state?.context,
-        currentSequence: state && String(state.oracle.sequence), checkedSlot: slot?.toString(),
-      });
-    };
     const diagnostic = review.diagnostic || budgetDiagnostic();
-    if (locked.current) return;
+    if (locked.current || !canReview()) return;
     locked.current = true;
     setBusy(true);
     setFeedback({ text: "Rechecking review · Acquiring the transaction lock…", tone: "working" });
@@ -268,17 +317,14 @@ export function useTerminal() {
         if (pendingFor(plan.owner)) throw new ReviewError("Wait for the previous transaction to reconcile.");
         if (plan.trade) assertTradeConsent(performance.now() - review.reviewedAt);
         stage = "account";
-        trace("owner-read-start");
         setFeedback({ text: "Rechecking review · Reading the current owner account…", tone: "working" });
-        const fresh = await phase("owner-confirm-read", () => readState(plan.owner, Math.max(review.context, revision.current)));
+        const fresh = await phase("owner-read", () => readOwner(session, Math.max(review.context, revision.current)));
         stage = "review";
-        trace("owner-read-complete", fresh);
         if (plan.trade) {
           assertTradeConsent(performance.now() - review.reviewedAt);
-          plan = await phase("fresh-trade-intent", () => refreshTradePlan(rpc, plan, fresh));
-          trace("intent-refreshed", fresh);
+          plan = await phase("prepare", () => refreshTradePlan(rpc, plan, fresh));
         }
-        const prepared = await phase("confirm-preparation", () => terminalProtocol.prepare(rpc, plan, fresh));
+        const prepared = await phase("prepare", () => terminalProtocol.prepare(rpc, plan, fresh));
         if (prepared.fee !== review.fee || prepared.rent !== review.rent ||
             prepared.rents.some((rent, index) => rent !== review.rents[index]) ||
             prepared.maxFee !== review.maxFee || prepared.maxDebit !== review.maxDebit) {
@@ -288,65 +334,61 @@ export function useTerminal() {
         setFeedback({ text: "Simulating transaction before requesting a signature…", tone: "working" });
         await phase("unsigned-simulation", () => simulate(rpc, unsignedWire(prepared.transaction), false));
         const preSignSlot = BigInt(await rpc.getSlot({ commitment: "confirmed", minContextSlot: fresh.context }));
-        trace("before-wallet", undefined, preSignSlot);
         assertReviewCurrent(plan.action, plan.slot, preSignSlot);
         if (plan.trade) assertTradeConsent(performance.now() - review.reviewedAt);
         wallet.assertCurrent(session);
         stage = "wallet";
-        const walletStarted = performance.now();
-        let signedAt = walletStarted;
-        const packet = await signReviewedTransaction(session, prepared.transaction, "solana:devnet", () => {
+        const packet = await phase("wallet", () => signReviewedTransaction(session, prepared.transaction, "solana:devnet", () => {
           setReview(null);
           if (wallet.sessionRef.current === session) {
             setFeedback({ text: `Waiting for ${session.wallet.name} · Open the extension to approve or reject.`, tone: "working" });
           }
-        }, diagnostic ? rpc : undefined, () => {
-          signedAt = performance.now();
-          measure("wallet-interaction", walletStarted);
-        });
-        measure("signed-wire-validation", signedAt);
-        trace("wallet-returned");
+        }, diagnostic ? rpc : undefined));
         wallet.assertCurrent(session);
         stage = "signed";
         setFeedback({ text: "Verifying and simulating the signed transaction…", tone: "working" });
         const transactionId = encodeSignature(packet.signature);
         const [height] = await Promise.all([
-          rpc.getBlockHeight("confirmed"),
+          phase("signed-height", () => rpc.getBlockHeight("confirmed")),
           phase("signed-simulation", () => simulate(rpc, packet.transaction, true, packet.firstGuard)),
         ]);
         if (height > prepared.lastValidBlockHeight) throw new ReviewError("Blockhash expired. Review again.");
-        trace("signed-simulation-complete");
-        const [confirmed, fee, rents] = await phase("post-sign-recheck", () => Promise.all([
-          readState(plan.owner, Math.max(fresh.context, revision.current)),
-          verifiedDevnetFee(rpc, packet.message),
-          accountRents(rpc, plan.rentSizes),
-        ]));
-        trace("post-sign-state", confirmed);
-        await recheckPlan(rpc, plan, confirmed);
-        if (rents.some((rent, index) => rent !== review.rents[index])) {
-          throw new ReviewError("Account rent changed. Review again.");
-        }
-        if (fee > review.maxFee || plan.debit + review.rent + fee > review.maxDebit) {
-          throw new ReviewError("The signed transaction exceeds the reviewed maximum debit. Review again.");
-        }
-        assertWalletFunds(confirmed.walletSol, plan.debit, review.rent, fee);
-        if (await rpc.getBlockHeight("confirmed") > prepared.lastValidBlockHeight) throw new ReviewError("Blockhash expired. Review again.");
+        const [confirmed, fee, rents] = await Promise.all([
+          phase("signed-owner", () => readOwner(session, Math.max(fresh.context, revision.current))),
+          phase("signed-fee", () => verifiedDevnetFee(rpc, packet.message)),
+          phase("signed-rent", () => accountRents(rpc, plan.rentSizes)),
+        ]);
+        await phase("signed-terms", async () => {
+          await recheckPlan(rpc, plan, confirmed);
+          if (rents.some((rent, index) => rent !== review.rents[index])) {
+            throw new ReviewError("Account rent changed. Review again.");
+          }
+          if (fee > review.maxFee || plan.debit + review.rent + fee > review.maxDebit) {
+            throw new ReviewError("The signed transaction exceeds the reviewed maximum debit. Review again.");
+          }
+          assertWalletFunds(confirmed.walletSol, plan.debit, review.rent, fee);
+        });
+        await phase("signed-height", async () => {
+          if (await rpc.getBlockHeight("confirmed") > prepared.lastValidBlockHeight) throw new ReviewError("Blockhash expired. Review again.");
+        });
         let submissionContext = confirmed.context;
         if (packet.firstGuard !== undefined) {
-          await verifyDevnet(rpc);
-          const verifiedSlot = await verifyLighthouseDeployment(rpc, confirmed.context);
-          if (verifiedSlot === null) throw new ReviewError("The Lighthouse deployment changed or could not be verified. Report this category before retrying.");
-          submissionContext = verifiedSlot;
+          submissionContext = await phase("lighthouse", async () => {
+            await verifyDevnet(rpc);
+            const verifiedSlot = await verifyLighthouseDeployment(rpc, confirmed.context);
+            if (verifiedSlot === null) throw new ReviewError("The Lighthouse deployment changed or could not be verified. Report this category before retrying.");
+            return verifiedSlot;
+          });
         }
-        const submissionSlot = BigInt(await rpc.getSlot({ commitment: "confirmed", minContextSlot: submissionContext }));
-        trace("before-broadcast", confirmed, submissionSlot);
-        assertReviewCurrent(plan.action, plan.slot, submissionSlot);
+        await phase("final-slot", async () => {
+          const submissionSlot = BigInt(await rpc.getSlot({ commitment: "confirmed", minContextSlot: submissionContext }));
+          assertReviewCurrent(plan.action, plan.slot, submissionSlot);
+        });
         wallet.assertCurrent(session);
         if (pendingFor(plan.owner)) throw new ReviewError("Wait for the previous transaction to reconcile.");
         stage = "broadcast";
-        submittedAt.current = { owner: plan.owner, signed: signedAt, confirmation: performance.now() };
         storePending(plan.owner, { signature: transactionId, lastValidBlockHeight: prepared.lastValidBlockHeight,
-          signedWith: session.wallet.name, feeLamports: Number(fee) });
+          signedWith: session.wallet.name, feeLamports: Number(fee), action: plan.action.kind });
         setPending(true);
         const confirming: Feedback = { text: `Confirming Devnet transaction signed with ${session.wallet.name}…`, tone: "working" };
         setFeedback(confirming);
@@ -361,12 +403,10 @@ export function useTerminal() {
             } : previous);
           }
         } finally {
-          if (submittedAt.current?.owner === plan.owner) submittedAt.current.confirmation = performance.now();
           wakePoll.current();
         }
       });
     } catch (error) {
-      trace("rejected-" + stage);
       if (wallet.sessionRef.current === session) {
         const retry = diagnostic || (error instanceof ReviewError && error.message.startsWith("Wait for the previous")) ? undefined : plan.action;
         setFeedback({ text: reviewFailure(error, session.wallet.name, stage), tone: "error", retry });
@@ -377,31 +417,36 @@ export function useTerminal() {
     }
   }
 
-  const retryReview = feedback?.retry && !pending && !busy
+  const retryReview = feedback?.retry && !stale && !pending && !busy
     ? () => { if (feedback.retry) void startReview(feedback.retry); }
     : undefined;
+  const rows: [string, string][] = review ? [
+    ...review.plan.rows.filter(([label]) => !review.plan.trade || !["Oracle sequence", "Expires at slot"].includes(label)),
+    ...(review.plan.trade ? [["Review validity", "60 seconds"], ["Execution window", "128 slots · max 3 oracle updates"]] as [string, string][] : []),
+    ["Compute limit", `${computeLimit.toLocaleString("en-US")} CU`],
+    ["Estimated network fee", sol(review.fee)],
+    ["Maximum network fee", sol(review.maxFee)],
+    ...(review.rents.length === 2 ? [["Margin account rent", sol(review.rents[0])], ["Position account rent", sol(review.rents[1])]] as [string, string][] :
+      review.rent > 0n ? [["Account rent", sol(review.rent)]] as [string, string][] : []),
+    ["Maximum total debit", sol(review.maxDebit)],
+  ] : [];
   const reviewDialog = review && {
     title: review.plan.title,
     description: review.diagnostic
       ? "Compute Budget diagnostic only. The wallet will ask for one signature. Dardo will discard the signed transaction without submitting it."
-      : `Review this Solana Devnet transaction. ${review.session.wallet.name} will ask you to sign it. Your wallet may adjust the priority fee within the maximum shown.${review.plan.trade ? " Confirm within 60 seconds. Before requesting your signature, Dardo refreshes only the oracle sequence and execution deadline, keeping the approved price or payout, fees, funding and account limits. Once signed, these terms are immutable; execution permits at most three further oracle publications and 128 slots." : ""} It may append up to four verified Lighthouse balance checks on reviewed accounts.`,
+      : review.plan.trade ? "Confirm within 60 seconds. Quote timing refreshes before signing. Your limits stay fixed." : "Review the amounts before signing on Devnet.",
     confirmLabel: feedback?.tone === "error" ? "Review again" : `Sign with ${review.session.wallet.name}`,
-    rows: [
-      ...review.plan.rows.filter(([label]) => !review.plan.trade || !["Oracle sequence", "Expires at slot"].includes(label)),
-      ...(review.plan.trade ? [["Review validity", "60 seconds"], ["Execution window", "128 slots · max 3 oracle updates"]] : []),
-      ["Compute limit", `${computeLimit.toLocaleString("en-US")} CU`],
-      ["Estimated network fee", sol(review.fee)],
-      ["Maximum network fee", sol(review.maxFee)],
-      ...(review.rents.length === 2 ? [["Margin account rent", sol(review.rents[0])], ["Position account rent", sol(review.rents[1])]] :
-        review.rent > 0n ? [["Account rent", sol(review.rent)]] : []),
-      ["Maximum total debit", sol(review.maxDebit)],
-    ] as [string, string][],
-    feedback,
+    rows: review.diagnostic ? rows : rows.filter(([label]) => reviewTotals.has(label)),
+    details: review.diagnostic ? undefined : rows.filter(([label]) => !reviewTotals.has(label)),
+    detailNote: "Your wallet may adjust network fees within the stated maximum and add verified Lighthouse balance checks.",
+    compact: !review.diagnostic,
+    isTrade: Boolean(review.plan.trade),
+    feedback: stale && !feedback ? { text: "Waiting for verified Devnet data.", tone: "error" as const } : feedback,
     busy,
-    confirmDisabled: busy || (feedback?.tone === "error" && !retryReview),
+    confirmDisabled: stale || busy || (feedback?.tone === "error" && !retryReview),
     onConfirm: feedback?.tone === "error" ? retryReview ?? (() => {}) : () => void confirm(review),
   };
 
-  return { owner, state, busy, pending, reading, readError, feedback, receipt, wallet, startReview, reviewDialog, retryReview,
+  return { owner, state, busy, pending, reading, stale, verifiedAt, feedback, receipt, activity, wallet, startReview, reviewDialog, retryReview,
     closeReview: () => { if (!locked.current) setReview(null); } };
 }

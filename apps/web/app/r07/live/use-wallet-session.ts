@@ -7,6 +7,15 @@ import {
   type Provider, type SigningChain, type WalletName, type WalletSession,
 } from "./wallet-provider";
 
+async function walletDeadline<T>(request: Promise<T>, ms: number, message: string) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([request, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), ms);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+
 export function useWalletSession(chain: SigningChain, invalidate: () => void, verify?: () => Promise<void>) {
   const [version, setVersion] = useState(0);
   const [session, setSession] = useState<WalletSession | null>(null);
@@ -72,7 +81,8 @@ export function useWalletSession(chain: SigningChain, invalidate: () => void, ve
     connection.current = null;
     replace(null);
     try {
-      if (previous) await previous.wallet.features["standard:disconnect"]?.disconnect();
+      const disconnect = previous?.wallet.features["standard:disconnect"]?.disconnect();
+      if (disconnect) await walletDeadline(disconnect, 8000, "Disconnect timed out. You can choose a wallet again.");
     } catch (error) {
       if (transition.current === token) {
         setError(walletError(error, previous!.wallet.name, "Could not disconnect."));
@@ -85,7 +95,8 @@ export function useWalletSession(chain: SigningChain, invalidate: () => void, ve
       if (!next || transition.current !== token) return;
       await verify?.();
       if (transition.current !== token) return;
-      const result = await next.features["standard:connect"].connect({ silent: false });
+      const result = await walletDeadline(next.features["standard:connect"].connect({ silent: false }), 45_000,
+        "Connection timed out. Close the wallet prompt and try again.");
       if (transition.current !== token) return;
       if (!getProviders().includes(next)) throw new Error("The wallet is unavailable.");
       const account = selectedAccount(next, chain);

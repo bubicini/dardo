@@ -4,6 +4,9 @@ export type DialogContent = {
   title: string;
   description: string;
   rows?: readonly (readonly [string, string])[];
+  details?: readonly (readonly [string, string])[];
+  detailNote?: string;
+  compact?: boolean;
   onConfirm?: () => void;
   confirmLabel?: string;
   actions?: readonly { label: string; disabled?: boolean; icon?: string; note?: string; run: () => void }[];
@@ -32,7 +35,7 @@ export function PreviewDialog({
   return (
     <dialog
       id="dialog"
-      className={content?.actions ? "wallet-chooser" : undefined}
+      className={content?.actions ? "wallet-chooser" : content?.compact ? "compact-review" : undefined}
       ref={ref}
       aria-labelledby="dialogTitle"
       aria-describedby="dialogText"
@@ -44,6 +47,7 @@ export function PreviewDialog({
         {content?.description}
       </p>
       <div
+        key={content?.title}
         id="dialogSummary"
         className="dialog-summary"
         hidden={!content?.rows}
@@ -55,6 +59,11 @@ export function PreviewDialog({
           </div>
         ))}
       </div>
+      {content?.details && <details key={`details:${content.title}`} className="review-advanced">
+        <summary>Review details</summary>
+        {content.details.map(([label, value]) => <div className="row between" key={label}><span>{label}</span><b>{value}</b></div>)}
+        {content.detailNote && <p>{content.detailNote}</p>}
+      </details>}
       {content?.actions ? (
         <form key="wallets" method="dialog" className="wallet-options">
           <button className="wallet-close" autoFocus aria-label="Close wallet chooser">×</button>

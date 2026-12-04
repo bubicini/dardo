@@ -39,7 +39,10 @@ for (const walletName of ["Phantom", "Solflare"]) {
       return sdk.program.coder.instruction.decode(tx.instructions.filter(ix => ix.programId.equals(sdk.program.programId)).at(-1).data);
     }
     async function approveWithDelay(dialog) {
+      await expect(dialog.getByText("60 seconds", { exact: true })).toBeHidden();
+      await dialog.locator("summary").click();
       await expect(dialog.getByText("60 seconds", { exact: true })).toBeVisible();
+      await dialog.locator("summary").click();
       const before = await fixture.state();
       const signed = fixture.signed, sent = fixture.sent;
       await delayReview();

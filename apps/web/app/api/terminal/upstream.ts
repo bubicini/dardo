@@ -1,6 +1,6 @@
 import { Connection } from "@solana/web3.js";
 import { DEVNET_GENESIS } from "../../r07/live/devnet.ts";
-import { rpcMetrics } from "../../r07/live/rpc-metrics.ts";
+import { terminalDiagnostics } from "./diagnostics.ts";
 
 export class RpcFailure extends Error {
   readonly code: number;
@@ -107,7 +107,8 @@ export function budgetCounter(now = Date.now) {
 }
 
 export function heliusTransport(endpoint: URL, request: typeof fetch = fetch, budget = budgetCounter()) {
-  const measure = rpcMetrics(() => process.env.DARDO_RPC_METRICS === "1", "terminal-rpc");
+  const measure = (operation: string, started: number, reason: string) =>
+    terminalDiagnostics.record(operation, reason, performance.now() - started);
   let sequence = 0, verifiedAt = -Infinity;
   let genesisFlight: Promise<void> | undefined;
 
@@ -154,13 +155,13 @@ export function heliusTransport(endpoint: URL, request: typeof fetch = fetch, bu
           if (typeof code !== "number" || !Number.isSafeInteger(code)) throw new RpcFailure(-32603, "invalid_response");
           throw new RpcFailure(code, transient.get(code) ?? "upstream_rpc");
         }
-        measure(call.method, fetchStarted);
+        measure(call.method, fetchStarted, "ok");
         return { result: reply.result };
       } catch (error) {
         failure = error instanceof RpcFailure ? error : attemptSignal.aborted ?
           new RpcFailure(504, "timeout") : !receivedResponse && error instanceof TypeError ?
             new RpcFailure(503, "transport") : new RpcFailure(-32603, "invalid_response");
-        measure(call.method, fetchStarted, failure.category);
+        measure(call.method, fetchStarted, failure.code === -32002 ? "upstream_preflight" : failure.category);
       }
       const delay = Math.max(retryAfter, 100 * 2 ** attempt + Math.floor(Math.random() * 80));
       if ((!transient.has(failure.code) && failure.category !== "transport") || attempt + 1 >= attempts ||

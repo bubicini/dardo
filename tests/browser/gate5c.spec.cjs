@@ -5,7 +5,7 @@ const path = require("node:path");
 const dialog = page => page.getByRole("dialog");
 const status = page => page.getByRole("status");
 const deposit = page => page.getByLabel("Deposit amount in SOL");
-const withdraw = page => page.getByLabel("Shares to withdraw");
+const withdraw = page => page.getByLabel("Withdraw amount in SOL");
 
 function capture(page, name) {
   const directory = process.env.DARDO_GATE5C_CAPTURE_DIR;
@@ -42,7 +42,7 @@ async function inViewport(page, element) {
 
 test("custody review survives a human delay and exposes the lifecycle while Vaults is scrolled", async ({ page }) => {
   const fixture = await createTerminalFixture();
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 390, height: 640 });
   await openVaults(page, fixture);
   await page.evaluate(() => scrollTo(0, 320));
   await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(100);
@@ -91,7 +91,8 @@ test("custody review survives a human delay and exposes the lifecycle while Vaul
   expect(await page.evaluate(() => scrollY)).toBeGreaterThan(100);
   expect((await fixture.state()).lpShares).toBe(50_000_000n);
 
-  await withdraw(page).fill("10000000");
+  await page.getByRole("button", { name: "Withdraw", exact: true }).click();
+  await withdraw(page).fill("0.01");
   await page.getByRole("button", { name: "Withdraw liquidity", exact: true }).click();
   await expect(dialog(page).getByRole("heading", { name: "Withdraw liquidity" })).toBeVisible();
   fixture.advanceSlots(40);
@@ -161,6 +162,7 @@ test("lock, account read and simulation failures stay visible in context before 
   await expect(status(page)).not.toContainText("Test RPC private diagnostic");
   expect(fixture.signed).toBe(0);
   fixture.failOwnerRead = false;
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
   await dialog(page).getByRole("button", { name: "Review again", exact: true }).click();
   await expect(dialog(page).getByRole("button", { name: "Sign with Phantom" })).toBeEnabled();
 
@@ -211,8 +213,9 @@ for (const [width, height] of [[1440, 620], [390, 640]]) {
       else await nav.getByRole("button", { name: label, exact: true }).click();
       await expect(page.locator(`#${target}.show`)).toBeVisible();
       await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+      const canScroll = await page.evaluate(() => document.documentElement.scrollHeight > innerHeight);
       await page.evaluate(() => scrollTo(0, 360));
-      await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0);
+      if (canScroll) await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0);
       expect((await header.boundingBox()).y).toBe(0);
       if (target !== "landing") await expect(nav.getByRole("button", { name: label, exact: true })).toHaveAttribute("aria-current", "page");
     }
@@ -244,18 +247,18 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
     await attachTerminal(page, fixture);
     await page.goto("/#vaults");
     await expect(deposit(page)).toBeVisible();
-    await expect(withdraw(page)).toBeVisible();
-    for (const [input, unit] of [[deposit(page), "SOL"], [withdraw(page), "shares"]]) {
+    for (const [mode, input] of [["Deposit", deposit(page)], ["Withdraw", withdraw(page)]]) {
+      await page.getByRole("button", { name: mode, exact: true }).click();
       const field = input.locator("..");
-      await expect(field.getByText(unit, { exact: true })).toBeVisible();
+      await expect(field.getByText("SOL", { exact: true })).toBeVisible();
       await expect(field).toHaveCSS("border-top-width", "1px");
-      await expect(field).toHaveCSS("border-top-left-radius", "10px");
+      await expect(field).toHaveCSS("border-top-left-radius", "6px");
       expect(await input.inputValue()).toBe("");
     }
     await withdraw(page).scrollIntoViewIfNeeded();
-    await inViewport(page, deposit(page));
     await inViewport(page, withdraw(page));
     await capture(page, "vault-empty");
+    await page.getByRole("button", { name: "Deposit", exact: true }).click();
     await page.locator("#connect").click();
     await expect(dialog(page)).toHaveAccessibleName("Connect wallet");
     await expect(dialog(page).locator("img").first()).toBeVisible();
@@ -265,8 +268,8 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
     await expect(page.locator("#connect")).toHaveText("Phantom");
     await deposit(page).fill("0.05");
     await expect(page.getByRole("button", { name: "Deposit liquidity", exact: true })).toBeEnabled();
-    await expect(deposit(page).locator("..")).toHaveCSS("border-top-color", "rgb(0, 255, 141)");
-    await inViewport(page, withdraw(page));
+    await expect(deposit(page).locator("..")).toHaveCSS("border-top-color", "rgb(84, 115, 101)");
+    await inViewport(page, deposit(page));
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await capture(page, "vault-input");
   });

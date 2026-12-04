@@ -1,7 +1,7 @@
 import type { Connection } from "@solana/web3.js";
 import type { WalletName } from "./wallet-provider.ts";
 
-export type Pending = { signature: string; lastValidBlockHeight: number; signedWith?: WalletName; feeLamports?: number };
+export type Pending = { signature: string; lastValidBlockHeight: number; signedWith?: WalletName; feeLamports?: number; action?: string };
 
 type PendingScope = "devnet" | "localnet";
 

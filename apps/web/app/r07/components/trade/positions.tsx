@@ -7,19 +7,21 @@ export function Positions({ live }: {
     rows: { id: string; market: string; side: string; size: string; entry: string; pnl: string;
       disabled: boolean; reason?: string; close: () => void }[];
     empty: string;
-    activity?: ReactNode;
+    history?: ReactNode;
+    stale?: boolean;
   };
 }) {
   const [tab, setTab] = useState<(typeof tabs)[number]>("positions");
   const rows = tab === "positions" ? live?.rows ?? [] : [];
   return (
-    <section className="panel">
+    <section className={live ? "panel live-positions" : "panel"}>
       <div className="section-head row between">
         <div className="tabs" id="positionTabs">
-          {tabs.map((id) => (
+          {(live ? tabs.slice(0, 2) : tabs).map((id) => (
             <button
               key={id}
               className={id === tab ? "active" : undefined}
+              aria-pressed={id === tab}
               data-pos={id}
               onClick={() => setTab(id)}
             >
@@ -33,9 +35,10 @@ export function Positions({ live }: {
             </button>
           ))}
         </div>
+        {tab === "positions" && live?.stale && rows.length > 0 && <span className="position-snapshot-label">Last verified</span>}
       </div>
-      <div className="scroll">
-        <table className="table">
+      {(tab === "positions" || !live) && <div className="scroll">
+        <table className="table" role="table">
           <thead>
             <tr>
               <th>Market</th>
@@ -49,19 +52,22 @@ export function Positions({ live }: {
           {rows.length > 0 && (
             <tbody>
               {rows.map(row => (
-                <tr key={row.id}>
-                  <td>{row.market}</td><td>{row.side}</td><td>{row.size}</td>
-                  <td>{row.entry}</td><td>{row.pnl}</td>
-                  <td><button disabled={row.disabled} title={row.reason} onClick={row.close}>Review close</button></td>
+                <tr key={row.id} role="row">
+                  <td role="cell"><span className="position-caption" aria-hidden="true">Market</span>{row.market}</td>
+                  <td role="cell" data-side={row.side}><span className="position-caption" aria-hidden="true">Side</span>{row.side}</td>
+                  <td role="cell"><span className="position-caption" aria-hidden="true">Size</span>{row.size}</td>
+                  <td role="cell"><span className="position-caption" aria-hidden="true">Entry</span>{row.entry}</td>
+                  <td role="cell"><span className="position-caption" aria-hidden="true">Unrealized PnL</span>{row.pnl}</td>
+                  <td role="cell"><button disabled={row.disabled} title={row.reason} onClick={row.close}>Review close</button></td>
                 </tr>
               ))}
             </tbody>
           )}
         </table>
-      </div>
-      {rows.length === 0 && <div className="empty" id="positionEmpty">
+      </div>}
+      {tab === "history" && live?.history ? live.history : rows.length === 0 && <div className="empty" id="positionEmpty">
         {live ? (tab === "positions" ? <b>{live.empty}</b> :
-          tab === "activity" && live.activity ? live.activity : <b>Transaction history unavailable</b>) : <>
+          <b>No confirmed transactions saved on this device</b>) : <>
         <b>{tab === "positions" ? "No open positions" : `No ${tab} yet`}</b>
         {tab === "positions"
           ? "Your confirmed positions will appear here."

@@ -285,6 +285,7 @@ async function createTerminalFixture(programArtifact = "target/deploy/adaptive_p
 
 async function attachTerminal(page, fixture, { names = ["Phantom", "Solflare"], local = false } = {}) {
   const { installStandardWallets, accountFixture } = require("./standard-wallet.cjs");
+  fixture.diagnostics = [];
   await page.exposeBinding("signTerminalTestTransaction", async (_source, packet, address, mutate) => {
     fixture.signed++;
     if (fixture.fundOnSign) {
@@ -357,6 +358,7 @@ async function attachTerminal(page, fixture, { names = ["Phantom", "Solflare"], 
     assert.ok(tx.verifySignatures());
     const wire = tx.serialize();
     fixture.walletWire = wire.toString("base64");
+    if (fixture.failAfterSign) fixture.failOwnerRead = true;
     return [...wire];
   });
   await page.addInitScript(installStandardWallets, {
@@ -374,6 +376,11 @@ async function attachTerminal(page, fixture, { names = ["Phantom", "Solflare"], 
     connection: () => fixture.connection,
   });
   await page.route("**/api/terminal*", async route => {
+    if (new URL(route.request().url()).searchParams.has("diagnostics")) {
+      if (route.request().method() === "POST") fixture.diagnostics.push(route.request().postDataJSON());
+      await route.fulfill({ status: 204 });
+      return;
+    }
     if (route.request().method() === "POST") {
       const request = route.request().postDataJSON();
       try {

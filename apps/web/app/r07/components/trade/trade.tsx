@@ -37,12 +37,12 @@ export function Trade({
                     {market.price}
                   </b>
                 </div>
-                <div className="stat">
+                {market.change !== "—" && <div className="stat">
                   <div className="label">24h change</div>
                   <b className={changeClass(market)} id="change">
                     {market.change}
                   </b>
-                </div>
+                </div>}
                 <div className="stat">
                   <div className="label">Open interest</div>
                   <b>{openInterest}</b>
@@ -52,7 +52,7 @@ export function Trade({
                   <b id="maxLev">{market.max ? `${market.max}×` : "—"}</b>
                 </div>
               </div>
-              <span className="market-health">
+              <span className="market-health" data-health={health === "Active" ? "active" : /^stale|warmup|reduce only|reading/i.test(health) ? "warning" : "error"}>
                 <i className="dot" /> {health}
               </span>
             </div>

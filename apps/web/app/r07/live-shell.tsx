@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { PRICE_MAX, type Side } from "@adaptive-perps/sdk/quote";
 import { useNavigation } from "./use-navigation";
 import { Header, Footer } from "./components/layout/chrome";
@@ -12,7 +12,6 @@ import { Trade } from "./components/trade/trade";
 import { Vaults } from "./components/vaults/vaults";
 import { amount, availableLeverage, formatUnits, marginRange, openQuote, poolLocked, positionQuote, price, sol } from "./live/admission";
 import { LpControls, MarginControls } from "./live/controls";
-import { SOURCE_POOL } from "./live/devnet";
 import { useTerminal } from "./live/use-terminal";
 import { walletPicker } from "./live/wallet-picker";
 import "./r07.css";
@@ -21,13 +20,14 @@ export function LiveShell() {
   const { view, navigate } = useNavigation();
   const terminal = useTerminal();
   const [picking, setPicking] = useState(false);
-  const { state, owner } = terminal;
+  const { owner, stale } = terminal;
+  const state = terminal.state?.owner === owner ? terminal.state : null;
   const { wallet } = terminal;
   const [side, setSide] = useState<Side>("long");
   const [input, setInput] = useState("");
   const [requestedLeverage, setLeverage] = useState(1);
   const margin = amount(input, "sol");
-  const disabled = terminal.busy || terminal.pending || wallet.switching || !state || !owner;
+  const disabled = stale || terminal.busy || terminal.pending || wallet.switching || !state || !owner;
   const usableMark = state?.oracle.status === "Active" || state?.oracle.status === "Reduce only";
   const limit = state ? availableLeverage(state, side, margin) : 0;
   const leverage = Math.min(requestedLeverage, Math.max(1, limit));
@@ -45,7 +45,7 @@ export function LiveShell() {
     watch: false,
   };
   const noData = terminal.reading ? "Reading Devnet…" : "Devnet data unavailable";
-  const health = state ? (state.active ? state.oracle.status : "Market paused") : noData;
+  const health = stale && state ? "Stale snapshot" : state ? (state.active ? state.oracle.status : "Market paused") : noData;
   const lpLocked = state ? poolLocked(state) : true;
   const shareValue = state && state.lpShares !== null && state.shares > 0n ? state.lpShares * state.capital / state.shares : null;
   const ratio = state?.capital ? state.reserved * 1000n / state.capital : 0n;
@@ -67,7 +67,7 @@ export function LiveShell() {
       if (owner === state.oraclePublisher) throw new Error("Oracle publisher cannot trade");
       const values = openQuote(state, side, margin, leverage);
       quote = {
-        disabled: disabled || !state.walletSol, action: !state.walletSol ? "Insufficient wallet SOL" :
+        disabled: disabled || !state.walletSol, action: stale ? "Reconnecting…" : !state.walletSol ? "Insufficient wallet SOL" :
           terminal.pending ? "Transaction pending" : `Review ${side}`,
         notional: sol(values.notional), loss: sol(margin + values.openFee), profit: sol(values.reserve),
         liquidation: values.liquidation > 0n && values.liquidation <= PRICE_MAX ? price(values.liquidation) : "Unreachable",
@@ -75,9 +75,7 @@ export function LiveShell() {
         fee: `${formatUnits(values.openFee, 9)} / ${sol(values.closeFee)}`,
         totalFee: sol(values.openFee + values.closeFee),
       };
-    } catch (error) {
-      quote.action = error instanceof Error ? error.message : "Quote unavailable";
-    }
+    } catch (error) { quote.action = stale ? "Reconnecting…" : error instanceof Error ? error.message : "Quote unavailable"; }
   }
   const positions = (state?.trades ?? []).map(position => {
     let pnl = "—";
@@ -86,7 +84,7 @@ export function LiveShell() {
       id: String(position.nonce), market: "TROLL / SOL", side: position.side.toUpperCase(),
       size: sol(position.notional), entry: price(position.entry), pnl,
       disabled: disabled || !usableMark || !state?.walletSol || owner === state.oraclePublisher,
-      reason: !usableMark ? health : undefined,
+      reason: stale ? "Waiting for verified Devnet data" : !usableMark ? health : undefined,
       close: () => void terminal.startReview({ kind: "close", nonce: position.nonce }),
     };
   });
@@ -94,33 +92,54 @@ export function LiveShell() {
     <a href={`https://explorer.solana.com/tx/${terminal.receipt}?cluster=devnet`}
       target="_blank" rel="noopener">View confirmed transaction ↗</a>
   );
-  const controls = { state, disabled, review: terminal.startReview };
-  const status = wallet.error || terminal.feedback?.text ||
-    (terminal.pending ? "Checking the previous transaction…" : terminal.readError);
+  const controls = { state, disabled, review: terminal.startReview, receipt: terminal.receipt };
+  const status = wallet.error || terminal.feedback?.text || (terminal.pending ? "Checking the previous transaction…" : "");
+  const canDismiss = !wallet.error && !terminal.pending && !terminal.busy && terminal.feedback?.tone === "success";
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  useEffect(() => {
+    if (!canDismiss || !terminal.receipt) return;
+    const timer = setTimeout(() => setDismissed(terminal.receipt), 8000);
+    return () => clearTimeout(timer);
+  }, [canDismiss, terminal.receipt]);
+  const history = terminal.activity.map(row => (
+    <li key={row.signature}>
+      <div><b>{row.label}</b><time dateTime={new Date(row.confirmedAt).toISOString()}>{new Date(row.confirmedAt).toLocaleString(undefined,
+        { dateStyle: "short", timeStyle: "short" })}</time></div>
+      <a href={`https://explorer.solana.com/tx/${row.signature}?cluster=devnet`} target="_blank" rel="noopener">Receipt ↗</a>
+    </li>
+  ));
 
   return (
     <div className="r07 r07-live">
       <Header view={view} navigate={navigate} onWallet={() => setPicking(true)}
         wallet={{ owner, name: wallet.session?.wallet.name, busy: wallet.switching }} />
-      {status && !terminal.reviewDialog && (
+      {status && !terminal.reviewDialog && (!canDismiss || dismissed !== terminal.receipt) && (
         <div className="transaction-notice" data-tone={wallet.error ? "error" : terminal.feedback?.tone} role="status">
           <span>{status}</span>
-          {receipt}
+          {canDismiss && <button type="button" className="notice-close" aria-label="Dismiss notification" onClick={() => setDismissed(terminal.receipt)}>×</button>}
+          {canDismiss && receipt}
           {terminal.retryReview && <button type="button" onClick={terminal.retryReview}>Review again</button>}
         </div>
       )}
       <main>
+        {stale && <div className="connection-notice" role="region" aria-label="Devnet connection" aria-live="polite">
+          <b>{state ? "Stale data · Reconnecting" : "Devnet unavailable · Reconnecting"}</b>
+          {state && terminal.verifiedAt !== null && <time dateTime={new Date(terminal.verifiedAt).toISOString()}>
+            Last verified {new Date(terminal.verifiedAt).toLocaleTimeString()}
+          </time>}
+        </div>}
         <Trade active={view === "trade"} openInterest={state ? sol(state.longOi + state.shortOi) : "—"}
           health={health}
           picker={{ active: view === "trade", market, markets: state ? [market] : [], onSelect: () => {} }}
           chart={{ active: view === "trade", market, candles: [], depthRows: [],
             liveDepth: usableMark ? sol(state.oracle.depth) : "Unavailable", onRisk: () => navigate("risk") }}
-          positions={{ live: { rows: positions, empty: !owner ? "Connect a wallet to view positions" :
-            !state ? noData : "No open positions", activity: receipt } }}
+          positions={{ live: { rows: positions, stale, empty: !owner ? "Connect a wallet to view positions" :
+            !state ? "Positions not verified" : stale ? "No open positions at last verification" : "No open positions",
+            history: history.length ? <ul className="receipt-history">{history}</ul> : undefined } }}
           ticket={{
             side, margin: input, available: state?.margin ? sol(state.margin.free) : "—",
             leverage, limit, quote, onSide: setSide, onMargin: setInput, onLeverage: setLeverage,
-            maxEnabled: Boolean(maxRange),
+            maxEnabled: !stale && Boolean(maxRange),
             onMax: () => { if (maxRange) setInput(formatUnits(maxRange.upper, 9)); },
             onReview: () => void terminal.startReview({ kind: "open", side, margin, leverage }),
             session: state?.session?.active && state.session.expires > state.slot ? "Active grant · wallet signing" : "Wallet signing",
@@ -130,22 +149,13 @@ export function LiveShell() {
         <Markets active={view === "markets"} navigate={navigate} markets={state ? [market] : []}
           onTrade={() => navigate("trade")} />
         <Vaults active={view === "vaults"} navigate={navigate} example={vault}
-          status={!state ? "Unavailable" : lpLocked ? "Locked" : "Open"}
+          status={stale ? "Reconnecting" : !state ? "Unavailable" : lpLocked ? "Locked" : "Open"}
           controls={<LpControls key={owner} {...controls} />} />
-        <Protocol active={view === "risk"} navigate={navigate} diagnostics={state ? (
-          <div className="stack">
-            <p>PumpSwap Mainnet source → Devnet relay · {state.oracle.status}</p>
-            <p className="break">{SOURCE_POOL.toBase58()}</p>
-            <p>Confirmed slot {String(state.slot)} · sequence {String(state.oracle.sequence)}.
-              Observation age {state.oracle.observed > 0n ? `${state.clockTime - state.oracle.observed}s` : "unavailable"}.</p>
-            <p>Pool depth {usableMark ? sol(state.oracle.depth) : "unavailable"} · volatility {usableMark ? `${state.oracle.volatility} bps` : "unavailable"}.</p>
-            <p>Long OI {sol(state.longOi)} · Short OI {sol(state.shortOi)} · Reserved {sol(state.reserved)}.</p>
-          </div>
-        ) : <p>{noData}</p>} />
+        <Protocol active={view === "risk"} navigate={navigate} />
       </main>
       <Footer navigate={navigate} />
       <PreviewDialog content={picking ? walletPicker(wallet, () => setPicking(false)) :
-        terminal.reviewDialog && { ...terminal.reviewDialog, onSwitchWallet: () => {
+        terminal.reviewDialog && { ...terminal.reviewDialog, onSwitchWallet: terminal.reviewDialog.isTrade ? undefined : () => {
           terminal.closeReview();
           setPicking(true);
         } }} onClose={() => { setPicking(false); terminal.closeReview(); }} />

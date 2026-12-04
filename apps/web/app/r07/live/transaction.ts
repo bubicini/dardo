@@ -110,8 +110,9 @@ export async function planAction(connection: Connection, state: TerminalState, a
       const position = state.trades.find(item => item.nonce === action.nonce);
       if (!position) throw new ReviewError("This position is no longer open.");
       const values = positionQuote(state, position);
-      plan.title = `Close ${position.side.toUpperCase()} · #${position.nonce}`;
-      plan.rows.push(["Quoted mark · SOL", price(mark)], ["Estimated close fee", sol(values.closeFee)], ["Minimum payout", sol(values.payout)]);
+      plan.title = `Close ${position.side.toUpperCase()} · ${position.leverage}×`;
+      plan.rows.push(["Position size", sol(position.notional)], ["Margin", sol(position.margin)], ["Minimum payout", sol(values.payout)],
+        ["Position", `#${position.nonce}`], ["Quoted mark · SOL", price(mark)], ["Estimated close fee", sol(values.closeFee)]);
       const intent = { sequence, expiresAtSlot: deadline, minPayout: values.payout };
       plan.trade = { kind: "close", sequence, minPayout: intent.minPayout };
       plan.instructions.push(await sdk.close(MARKET, owner, position.nonce, intent, "live"));

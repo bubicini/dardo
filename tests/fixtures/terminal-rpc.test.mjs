@@ -6,6 +6,7 @@ import { MARKET, DEVNET_GENESIS } from "../../apps/web/app/r07/live/devnet.ts";
 import { withReviewedBudget } from "../../apps/web/app/r07/live/reviewed-wire.ts";
 import { createGateway } from "../../apps/web/app/api/terminal/gateway.ts";
 import { validatePacket } from "../../apps/web/app/api/terminal/packet.ts";
+import { diagnostics } from "../../apps/web/app/api/terminal/diagnostics.ts";
 import { boundedJson, budgetCounter, heliusTransport, isPrivateRequest, privateRpcConfig } from "../../apps/web/app/api/terminal/upstream.ts";
 
 test("RPC configuration requires an explicit private deployment and uses only the designated Developer key", () => {
@@ -30,6 +31,34 @@ test("RPC configuration requires an explicit private deployment and uses only th
   assert.equal(isPrivateRequest(request({ origin: "https://evil.invalid" }), origin), false);
   assert.equal(isPrivateRequest(request({ host: "anonymous.example" }), origin), false);
   assert.equal(isPrivateRequest(request({ "sec-fetch-site": "cross-site" }), origin), false);
+});
+
+test("private diagnostics bound events, redact untrusted input, rate limit hints and require an independent read token", () => {
+  let now = 1000, enabled = false;
+  const diag = diagnostics(() => now, () => enabled);
+  const token = "test_local_diagnostic_token_with_32_chars";
+  const hint = { stage: "signed-owner", reason: "rpc-unavailable", elapsedMs: 21 };
+  assert.equal(diag.allowPost(), false);
+  assert.equal(diag.allowRead(token, `Bearer ${token}`), false);
+  enabled = true;
+  assert.equal(diag.allowRead(token, `Bearer ${"X".repeat(token.length)}`), false);
+  assert.equal(diag.allowRead(token, `Bearer ${token}`), true);
+  assert.equal(diag.allowRead(token, `Bearer ${token}`), false);
+  assert.equal(diag.accept({ ...hint, wire: "signed-packet" }), false);
+  assert.equal(diag.accept({ ...hint, reason: "https://credential.example" }), false);
+  assert.equal(diag.accept({ ...hint, elapsedMs: 60001 }), false);
+  for (let index = 0; index < 24; index++) assert.equal(diag.allowPost(), true);
+  assert.equal(diag.allowPost(), false);
+  for (let index = 0; index < 200; index++) diag.record("getSlot", "upstream-secret-text", 12);
+  diag.record("untrusted-operation", "ok", 11);
+  assert.equal(diag.accept(hint), true);
+  const events = diag.read();
+  assert.equal(events.length, 160);
+  assert.deepEqual(new Set(events.slice(0, -1).map(event => event.reason)), new Set(["unknown"]));
+  assert.deepEqual(events.at(-1), { source: "client-unverified", ...hint, at: now });
+  now += 900_000;
+  assert.deepEqual(diag.read(), []);
+  assert.equal(diag.allowPost(), true);
 });
 
 test("streaming payload bounds reject malformed JSON and bodies without a trusted length", async () => {

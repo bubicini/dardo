@@ -19,7 +19,7 @@ async function review(page, name) {
   await page.getByRole("button", { name, exact: true }).click();
   const dialog = page.getByRole("dialog").filter({ has: page.getByRole("button", { name: /^Sign with / }) });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByText("Estimated network fee")).toBeVisible();
+  await expect(dialog.getByText("Maximum network fee", { exact: true })).toBeVisible();
   return dialog;
 }
 
@@ -94,7 +94,10 @@ test(`R07 ${walletName} signs both sides, native SOL, LP shares and a revoked se
 
   await market.getByRole("button", { name: "Vaults" }).click();
   await page.getByLabel("Deposit amount in SOL").fill("1");
-  await exercise("Deposit liquidity", grant => expect(grant.getByText("1000000000", { exact: true })).toBeVisible());
+  await exercise("Deposit liquidity", async grant => {
+    await grant.locator("summary").click();
+    await expect(grant.getByText("1000000000", { exact: true })).toBeVisible();
+  });
   expect((await fixture.state()).lpShares).toBe(1_000_000_000n);
 
   await market.getByRole("button", { name: "Trade" }).click();
@@ -118,7 +121,8 @@ test(`R07 ${walletName} signs both sides, native SOL, LP shares and a revoked se
     await expect(page.getByRole("cell", { name: side.toUpperCase(), exact: true })).toBeVisible();
 
     await market.getByRole("button", { name: "Vaults" }).click();
-    await page.getByLabel("Shares to withdraw").fill("1000000000");
+    await page.getByRole("button", { name: "Withdraw", exact: true }).click();
+    await page.getByLabel("Withdraw amount in SOL").fill("1");
     await expect(page.getByRole("button", { name: "Withdraw liquidity" })).toBeDisabled();
     await market.getByRole("button", { name: "Trade" }).click();
     await exercise("Review close", undefined, true);
@@ -133,6 +137,8 @@ test(`R07 ${walletName} signs both sides, native SOL, LP shares and a revoked se
   expect((await fixture.state()).margin.free).toBe(0n);
 
   await market.getByRole("button", { name: "Vaults" }).click();
+  await page.getByRole("button", { name: "Withdraw", exact: true }).click();
+  await page.getByLabel("Withdraw amount in SOL").fill("1");
   await exercise("Withdraw liquidity");
   const flat = await fixture.state();
   expect(flat.lpShares).toBe(0n);
@@ -187,6 +193,7 @@ test(`${walletName} opens from new, partially funded and fully funded accounts i
     await expect(approval.getByText("Margin deposit from wallet")).toHaveCount(shortfall > 0n ? 1 : 0);
     if (shortfall > 0n) await expect(approval.getByText(sol(shortfall), { exact: true }).first()).toBeVisible();
     if (newMargin) {
+      await approval.locator("summary").click();
       await expect(approval.getByText("Margin account rent", { exact: true })).toBeVisible();
       await expect(approval.getByText("Position account rent", { exact: true })).toBeVisible();
     }
@@ -322,7 +329,9 @@ test(`${walletName} enforces the authorized priority fee and reconciles the amou
   const confirm = dialog => dialog.getByRole("button", { name: `Sign with ${walletName}` }).click();
 
   const consent = await review(page, "Deposit liquidity");
-  await expect(consent).toContainText("Your wallet may adjust the priority fee within the maximum shown.");
+  await expect(consent.getByText("Estimated network fee", { exact: true })).toBeHidden();
+  await consent.locator("summary").click();
+  await expect(consent).toContainText("Your wallet may adjust network fees within the stated maximum");
   for (const [label, amount] of [["Estimated network fee", 5_000n], ["Maximum network fee", 23_000n],
     ["Account rent", rent], ["Maximum total debit", maxDebit]]) {
     const sol = (Number(amount) / 1_000_000_000).toFixed(9).replace(/0+$/, "");
@@ -369,7 +378,8 @@ test(`${walletName} enforces the authorized priority fee and reconciles the amou
 
   await setMutation(false);
   fixture.wrongReceiptFee = true;
-  await page.getByLabel("Shares to withdraw").fill("50000000");
+  await page.getByRole("button", { name: "Withdraw", exact: true }).click();
+  await page.getByLabel("Withdraw amount in SOL").fill("0.05");
   await sign(page, await review(page, "Withdraw liquidity"));
   await expect(page.getByRole("status")).not.toContainText("Network fee paid");
   const withdrawn = await fixture.state();
@@ -405,7 +415,8 @@ test(`${walletName} executes pinned Lighthouse guards and blocks failed assertio
   await expect(page.getByRole("status")).toContainText("Network fee paid 0.000023 SOL.");
   expect((await fixture.state()).lpShares).toBe(1_000_000_000n);
   await setGuard("guard-multi");
-  await page.getByLabel("Shares to withdraw").fill("1000000000");
+  await page.getByRole("button", { name: "Withdraw", exact: true }).click();
+  await page.getByLabel("Withdraw amount in SOL").fill("1");
   await sign(page, await review(page, "Withdraw liquidity"));
   expect((await fixture.state()).lpShares).toBe(0n);
   expect(fixture.guardSends).toEqual(fixture.guardSimulations.slice(-2).map(sample => sample.wire));

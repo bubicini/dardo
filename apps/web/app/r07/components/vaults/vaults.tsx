@@ -19,21 +19,24 @@ export function Vaults({
   return (
     <section
       id="vaults"
-      className={`view wide editorial-page${active ? " show" : ""}`}
+      className={`view wide editorial-page${controls ? " live-vaults" : ""}${active ? " show" : ""}`}
     >
-      <div className="page-hero">
+      {controls ? <div className="vault-heading">
+        <h1>Vaults</h1>
+        <p>Manage liquidity for TROLL / SOL.</p>
+      </div> : <div className="page-hero">
         <DotMatrix active={active} />
         <div className="eyebrow">LIQUIDITY</div>
         <h1>
           Liquidity with <span className="green">boundaries.</span>
         </h1>
         <p>Separate SOL liquidity for every market.</p>
-      </div>
+      </div>}
       <div className="vault-layout">
         <section className="vault-ledger">
           <div className="section-line row between">
             <div>
-              <span className="index">{controls ? "DEVNET VAULT" : "EXAMPLE VAULT"}</span>
+              {!controls && <span className="index">EXAMPLE VAULT</span>}
               <h2>{example.market}</h2>
             </div>
             <span className="lock-label">{controls ? `● ${status}` : "● LP locked"}</span>
@@ -41,7 +44,7 @@ export function Vaults({
           <div className="vault-total">
             <span className="label">Accounted LP capital</span>
             <b>
-              {example.capital} <small>SOL</small>
+              {example.capital} <small>{example.capital === "—" ? "" : "SOL"}</small>
             </b>
           </div>
           <div className="allocation">
@@ -62,10 +65,10 @@ export function Vaults({
               <span>Reserved utilization</span>
               <b>{example.utilization}</b>
             </div>
-            <div>
+            {!controls && <div>
               <span>LP deposits / withdrawals</span>
               <b className="amber">{status}</b>
-            </div>
+            </div>}
             <div>
               <span>Withdrawable LP capital</span>
               <b>{example.withdrawable}</b>
@@ -80,7 +83,11 @@ export function Vaults({
             Unreserved capital is not withdrawable capital.
           </p>
         </section>
-        <section className="vault-explainer">
+        {controls ? <aside className="vault-explainer vault-risk-note">
+          <h2>Liquidity risk</h2>
+          <p>LP capital backs trader profits in this market. Deposits and withdrawals are available when all positions are closed.</p>
+          <button data-go="risk" onClick={() => navigate("risk")} className="text-button">Review risk →</button>
+        </aside> : <section className="vault-explainer">
           <div className="eyebrow">THE CAPITAL MODEL</div>
           <h2>
             One market.
@@ -126,9 +133,9 @@ export function Vaults({
           >
             Understand reservations →
           </button>
-        </section>
+        </section>}
       </div>
-      <div className="feature-band secondary">
+      {!controls && <div className="feature-band secondary">
         <div>
           <span className="index">ACCOUNTING</span>
           <b>Shares, not promises.</b>
@@ -144,7 +151,7 @@ export function Vaults({
           <b>Flat-state liquidity.</b>
           <p>LP share changes require no open exposure.</p>
         </div>
-      </div>
+      </div>}
     </section>
   );
 }

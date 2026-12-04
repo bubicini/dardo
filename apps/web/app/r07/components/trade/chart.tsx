@@ -30,6 +30,18 @@ export function Chart({
     market.price,
     active,
   );
+  if (liveDepth !== undefined && !candles.length) return (
+    <div className="live-market-data">
+      <div className="row between">
+        <span id="chartOHLC">Historical candles unavailable</span>
+        <button id="depthToggle" aria-pressed={depth} aria-controls="liveDepth" onClick={() => setDepth(!depth)}>Depth</button>
+      </div>
+      {depth && <div id="liveDepth" className="row between">
+        <span>Estimated depth at 1% impact</span><b>{liveDepth}</b>
+        <button id="riskLink" onClick={onRisk}>Risk ↗</button>
+      </div>}
+    </div>
+  );
   return (
     <>
       <div className="chartbar">

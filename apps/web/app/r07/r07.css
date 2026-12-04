@@ -4412,3 +4412,93 @@ body:has(> .r07) {
   box-shadow: 0 0 0 100px var(--bg) inset;
   border-radius: 6px;
 }
+
+
+/* Compact live execution surfaces. Keep a visible, subdued keyboard focus. */
+.r07-live .ticket { padding: 14px 16px; }
+.r07-live .ticket-head { margin-bottom: 10px; }
+.r07-live .ticket .seg button { padding: 7px 10px; font-size: 13px; }
+.r07-live .ticket .field { margin: 10px 0 12px; padding: 8px 10px; }
+.r07-live .ticket .field input { font-size: 17px; font-weight: 500; letter-spacing: 0; line-height: 1.5; padding: 2px 0; }
+.r07-live .ticket .field:focus-within { border-color: #547365; }
+.r07-live .ticket .field input:focus-visible { outline: 1px solid #547365; outline-offset: 1px; border-radius: 2px; }
+.r07-live .ticket .quote { margin: 10px 0; padding: 9px 0; gap: 7px; font-size: 12px; }
+.r07-live .ticket .risk-pair { gap: 10px; padding-top: 8px; }
+.r07-live .ticket .risk-pair b { font-size: 13px; font-weight: 600; letter-spacing: 0; overflow-wrap: anywhere; }
+.r07-live .ticket .risk-pair .label { font-size: 10px; }
+.r07-live .ticket .lev-head b { font-size: 14px; }
+.r07-live .ticket .primary { min-height: 38px; padding: 9px 10px; font-size: 13px; }
+.r07-live .ticket details { margin-top: 9px; }
+.r07-live .stat.mark b { font-size: 16px; letter-spacing: 0; font-weight: 550; overflow-wrap: anywhere; }
+.r07-live .market-health[data-health="warning"], .r07-live .market-health[data-health="warning"] .dot { color: var(--amber); }
+.r07-live .market-health[data-health="error"], .r07-live .market-health[data-health="error"] .dot { color: var(--red); }
+.r07-live .ticket .primary:disabled { background: var(--surface); border-color: var(--line); color: var(--muted); opacity: 1; }
+.r07-live #dialog.compact-review { padding: 18px 20px; }
+.r07-live .compact-review .dialog-summary { margin: 12px 0; padding: 10px 0; gap: 6px; font-size: 12px; }
+.r07-live .compact-review .dialog-summary .row:last-child b { font-size: 12px; font-weight: 550; }
+.r07-live .compact-review .review-advanced { margin: 0 0 12px; font-size: 12px; }
+.r07-live .compact-review .review-advanced summary { cursor: pointer; color: var(--muted); }
+.r07-live .compact-review .review-advanced .row { margin-top: 6px; }
+.r07-live .compact-review .review-advanced b { overflow-wrap: anywhere; }
+.r07-live .transaction-notice .notice-close { position: absolute; top: 5px; right: 6px; padding: 1px 6px; font-size: 16px; line-height: 1.2; color: var(--muted); background: transparent; border: 0; }
+.r07-live .transaction-notice:has(.notice-close) { padding-right: 31px; }
+.r07-live .lp-compact .lp-mode { display: flex; gap: 14px; border-bottom: 1px solid var(--line); }
+.r07-live .lp-compact .lp-mode button { background: transparent; border: 0; border-radius: 0; padding: 5px 0; color: var(--muted); }
+.r07-live .lp-compact .lp-mode button[aria-pressed="true"] { color: var(--fg); border-bottom: 1px solid var(--green); }
+.r07-live .lp-compact .lp-presets { justify-content: flex-end; gap: 12px; }
+.r07-live .lp-compact .lp-presets button { border: 0; background: transparent; padding: 2px 0; color: var(--muted); font-size: 11px; }
+.r07-live .lp-compact .lp-presets button[aria-pressed="true"] { color: var(--green); }
+.r07-live .lp-compact .lp-amount { min-height: 36px; border-radius: 6px; }
+.r07-live .lp-compact .lp-amount input { font: 500 15px/1.5 var(--font); padding: 4px 0; }
+.r07-live .lp-compact .lp-amount:focus-within { border-color: #547365; }
+.r07-live .lp-compact .lp-amount input:focus-visible { outline: 1px solid #547365; outline-offset: 1px; border-radius: 2px; }
+
+.r07-live #dialog.compact-review { width: min(424px, calc(100vw - 24px)); border-radius: 12px; }
+.r07-live .compact-review h2 { margin: 0 0 6px; font-size: 22px; line-height: 1.2; }
+.r07-live .compact-review #dialogText { margin: 0; font-size: 13px; line-height: 1.45; }
+.r07-live .compact-review .dialog-summary { border: 0; border-radius: 8px; background: var(--surface); margin: 12px 0; padding: 10px 12px; }
+.r07-live .compact-review .dialog-summary .row { gap: 8px; }
+.r07-live .compact-review .dialog-summary b { text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.r07-live .compact-review .dialog-summary .row:last-child { padding-top: 7px; border-top: 1px solid var(--line); }
+.r07-live .compact-review form > .row { justify-content: flex-end; gap: 8px; }
+.r07-live .compact-review form button { min-height: 40px; }
+.r07-live .compact-review .review-advanced { border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.r07-live .compact-review .review-advanced p { color: var(--muted); font-size: 11px; margin: 8px 0 0; }
+.r07-live .connection-notice { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; margin: 8px auto; padding: 9px 12px;
+  width: min(100% - 24px, 1512px); border: 1px solid var(--line); border-radius: 8px; color: var(--amber); font-size: 12px; background: var(--surface); }
+.r07-live .connection-notice time { color: var(--muted); }
+.r07-live .receipt-history { list-style: none; margin: 0; padding: 0 14px; }
+.r07-live .receipt-history li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.r07-live .receipt-history time { display: block; color: var(--muted); font-size: 11px; }
+.r07-live .receipt-history a { font-size: 12px; color: var(--green); }
+.r07-live .position-snapshot-label { color: var(--amber); font-size: 11px; white-space: nowrap; }
+.r07-live .position-caption { display: none; }
+.r07-live .live-market-data { padding: 10px 14px; color: var(--muted); font-size: 12px; }
+.r07-live .live-market-data > .row + .row { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; flex-wrap: wrap; }
+.r07-live .live-market-data button { padding: 5px 10px; font-size: 12px; }
+.r07-live .live-market-data button[aria-pressed="true"] { color: var(--green); }
+.r07-live .vault-heading { margin: 12px 0 18px; }
+.r07-live .vault-heading h1 { margin: 0; font-size: clamp(25px, 3vw, 38px); }
+.r07-live .vault-heading p { color: var(--muted); margin: 4px 0 0; font-size: 13px; }
+.r07-live .live-vaults .vault-layout { margin-top: 0; align-items: start; }
+.r07-live .live-vaults .vault-total { padding: 10px 0; }
+.r07-live .live-vaults .vault-total b { font-size: clamp(24px, 3vw, 36px); }
+.r07-live .live-vaults .vault-risk-note h2 { font-size: 20px; }
+.r07-live .live-vaults .vault-risk-note p { font-size: 13px; }
+.r07-live .lp-compact .lp-mode button, .r07-live .lp-compact .lp-presets button { min-height: 40px; padding-inline: 8px; }
+.r07-live .lp-compact .primary { width: 100%; }
+@media (max-width: 520px) {
+  .r07-live #dialog.compact-review { padding: 15px; }
+  .r07-live .compact-review form .primary { flex: 1; }
+  .r07-live .live-vaults .vault-layout { gap: 12px; }
+  .r07-live .live-positions .table { display: block; width: 100%; min-width: 0; }
+  .r07-live .live-positions thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .r07-live .live-positions tbody { display: block; }
+  .r07-live .live-positions tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 10px 12px; border-top: 1px solid var(--line); }
+  .r07-live .live-positions td { padding: 0; border: 0; overflow-wrap: anywhere; white-space: normal; text-align: left; }
+  .r07-live .position-caption { display: block; color: var(--muted); font-size: 10px; }
+  .r07-live .live-positions td[data-side="LONG"] { color: var(--green); }
+  .r07-live .live-positions td[data-side="SHORT"] { color: var(--red); }
+  .r07-live .live-positions td:last-child { align-self: end; }
+  .r07-live .live-positions td button { min-height: 38px; width: 100%; white-space: normal; }
+}
