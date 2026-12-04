@@ -60,3 +60,16 @@ test("gateway rejects disabled, altered, wrong-policy and suspended reserved ope
     {nonce:0n,sequence:1n,expiresAtSlot:129n,limitPrice:state.oracle.mark,maxOpenFee:SOL},100n*SOL,"live");
   await assert.rejects(validatePacket(connection,wire(wrong),true),/instruction|account keys|invalid_parameters/);
 });
+
+test("pilot reserves are sized to exposure instead of draining the whole book",()=>{
+ const policy={...p,maxPositionReserve:800000000n,maxTotalReserved:800000000n,maxPositionNotional:10n*SOL,maxGrossOi:20n*SOL,maxSkew:10n*SOL,minDepth:10n*SOL,minAge:2592000n,maxVolatility:25n,maxLeverage:100};
+ let s={...state,pilot:true,cap:100,capital:2n*SOL,profitPolicy:policy,oracle:{...state.oracle,depth:65n*SOL,age:3000000n}};
+ for(let i=0;i<4;i++){
+   const q=openQuote(s,"long",SOL/100n,100);
+   assert.equal(q.notional,SOL);assert.equal(q.reserve,SOL/5n);
+   s={...s,reserved:s.reserved+q.reserve,longOi:s.longOi+q.notional};
+ }
+ assert.equal(s.reserved,800000000n);assert.equal(marginRange(s,"long",100),null);
+ assert.equal(openQuote({...s,reserved:600000000n,longOi:3n*SOL},"long",SOL/100n,100,200000000n).reserve,200000000n);
+ assert.throws(()=>openQuote({...s,reserved:700000000n},"long",SOL/100n,100,200000000n),/reserve/i);
+});

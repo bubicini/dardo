@@ -223,7 +223,7 @@ export function LiveShell() {
         <Trade active={view === "trade"} openInterest={state ? sol(state.longOi + state.shortOi) : "—"}
           health={watchOnly ? "Watch only" : health} watchOnly={watchOnly}
           picker={{ active: view === "trade", market, markets, onSelect: selectMarket, onResolve: catalog.resolve, lookup: catalog.lookup }}
-          nativeChart={<NativeChart key={market.mint} mint={market.mint ?? executionMint} active={view === "trade"} overlays={overlays} />}
+          nativeChart={<NativeChart key={market.mint} mint={market.mint ?? executionMint} active={view === "trade"} overlays={overlays} marks={state?.oracleMarks} markStatus={stale ? "Stale" : state?.oracle.status} />}
           chart={{ active: view === "trade", market, candles: [], depthRows: [],
             liveDepth: usableMark ? sol(state.oracle.depth) : "Unavailable", onRisk: () => navigate("risk") }}
           positions={{ live: { rows: positions, stale, empty: !owner ? "Connect a wallet to view positions" :

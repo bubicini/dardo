@@ -7,6 +7,7 @@ import type { Side, Terms } from "@adaptive-perps/sdk/quote";
 import { marketIdentity } from "@adaptive-perps/sdk/market";
 import { MINT, SOURCE_PROGRAM, verifyDevnet } from "./devnet.ts";
 import { assessOracle, integer } from "./oracle.ts";
+import { oracleMarkSeries } from "./oracle-mark-series.ts";
 
 const [configKey, configBump] = PublicKey.findProgramAddressSync([Buffer.from("config")], DARDO_PROGRAM_ID);
 const sysvarOwner = new PublicKey("Sysvar1111111111111111111111111111111111111");
@@ -108,6 +109,7 @@ export async function readTerminal(connection: Connection, owner: PublicKey | nu
     shares: integer(book.totalShares), longOi: integer(book.longOi), shortOi: integer(book.shortOi),
     active: book.active, cap: Math.min(config.maxLeverage, book.maxLeverage, sourceCap),
     pilot,
+    oracleMarks: oracleMarkSeries(feed,now),
     terms: terms(book.terms),
     ...(explicitProfit && {profitPolicy: decodeProfitPolicy(marketKey,value.at(-1))}),
   };

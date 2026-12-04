@@ -6,6 +6,8 @@ import {
   type ISeriesApi, type Time, type UTCTimestamp,
 } from "lightweight-charts";
 import { intervals, useNativeSeries, type Candle, type Interval } from "../../live/market-data";
+import { OracleMarkChart } from "./oracle-mark-chart";
+import type { MarkPoint } from "../../live/oracle-mark-series";
 import { price, sol } from "../../live/admission";
 
 type Overlay = { label: string; price: string; color: string };
@@ -18,7 +20,7 @@ const volume = (row: Candle) => ({ time: row.time as UTCTimestamp, value: Number
   color: BigInt(row.close) >= BigInt(row.open) ? "#008a54" : "#983b47" });
 const format = (value: number) => value.toFixed(18).replace(/0+$/, "").replace(/\.$/, "");
 
-export function NativeChart({ mint, active, overlays }: { mint: string; active: boolean; overlays: Overlay[] }) {
+export function NativeChart({ mint, active, overlays, marks, markStatus }: { mint: string; active: boolean; overlays: Overlay[]; marks?: MarkPoint[]; markStatus?: string }) {
   const [timeframe, setTimeframe] = useState<Interval>("5m");
   const { snapshot, connection } = useNativeSeries(mint, timeframe, active);
   const mount = useRef<HTMLDivElement>(null);
@@ -27,6 +29,7 @@ export function NativeChart({ mint, active, overlays }: { mint: string; active: 
   const rendered = useRef<{ timeframe: Interval; rows: Candle[] } | null>(null);
   const hasData = Boolean(active && snapshot?.candles.length);
   const overlayKey = JSON.stringify(overlays);
+  const markFallback = active && !hasData && Boolean(marks?.length);
   useEffect(() => {
     if (!hasData || !mount.current) return;
     const chart = createChart(mount.current, {
@@ -98,10 +101,11 @@ export function NativeChart({ mint, active, overlays }: { mint: string; active: 
         <span className="tiny muted" role="region" aria-label="Market data connection" aria-live="polite">{state}</span>
       </div>
       <div className="row between native-chart-summary">
-        <b>{snapshot?.spot ? `Spot ${price(BigInt(snapshot.spot.price))} SOL` : "Spot unavailable"}</b>
-        <span className="muted">UTC · Volume in SOL</span>
+        <b>{snapshot?.spot ? `Spot ${price(BigInt(snapshot.spot.price))} SOL` : markFallback && marks?.length ? `Oracle mark ${price(BigInt(marks[marks.length-1].price))} SOL` : "Spot unavailable"}</b>
+        <span className="muted">{markFallback ? "UTC · sampled oracle marks" : "UTC · Volume in SOL"}</span>
       </div>
       {hasData ? <><output className="native-ohlc" ref={hover}/><div ref={mount} className="native-chart-surface" data-interval={timeframe} /></> :
+        markFallback ? <OracleMarkChart mint={mint} marks={marks!} status={markStatus} overlays={overlays} /> :
         <p className="native-chart-empty muted">Historical candles unavailable</p>}
       {snapshot?.coverage?.through && <p className="native-coverage muted">
         {snapshot.coverage.since ? timeFormat.format(snapshot.coverage.since * 1000) + " → " : ""}

@@ -67,7 +67,11 @@ function explicitReserve(state: TerminalState, side: Side, margin: bigint, lever
   // Longs receive the maximum available authorized absolute reserve, with
   // no hidden margin/notional multiplier. Shorts cannot exceed natural upside.
   const ceiling=side==="short"?min(range.room,n):range.room;
-  const reserve=requested??ceiling;
+  // Devnet pilot only: do not allocate the entire pool to a small order.
+  // Default target is 20% of nominal, with a 10x-margin target for lower
+  // leverage longs. All limits and the reviewed explicit amount still bind.
+  const target=state.pilot ? max(ceilDiv(n,5n),margin*10n) : ceiling;
+  const reserve=requested??min(ceiling,target);
   if (reserve<=0n || reserve>ceiling) throw new Error("Profit reserve no longer available");
   return reserve;
 }
