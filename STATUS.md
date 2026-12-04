@@ -98,3 +98,10 @@ PR #1 exact head 319d7d0/base b4df55a passed CI 47059012685 (all steps including
 - **FAIL físico del owner** Solflare rechazó dos retornos con `compute budget changed`. La cifra de 23.000 lamports fue una estimación de la extensión. Faltan el presupuesto firmado y la reconciliación independiente de los intentos.
 - **PASS local** Typecheck y build de producción. `pnpm test:math` pasó 12 pruebas Python, 9 Rust y 124 Node. Pasaron las 25 regresiones Playwright, los 2 casos focalizados de diagnóstico y las 18 comparaciones R07. El diagnóstico descarta incluso los retornos válidos antes de simular la firma, crear un recibo o enviar.
 - **PENDIENTE** Una reproducción física de Solflare en modo diagnóstico. Cualquier nueva política de costes requiere evidencia y aprobación del supervisor. Gate 5C-S y Gate 5 siguen abiertos. [Checkpoint Gate 5C-S.1](docs/checkpoints/gate-5c-s1.md)
+
+## Gate 5C-S.2 — 3 dic. 2026, Ciudad de México
+
+- **CONFIRMADO por el owner** En el diagnóstico único de Solflare, la wallet conservó 180.000 CU y reemplazó el precio de 0 por 100.000 microlamports/CU. La cotización RPC del mensaje devuelto fue de 23.000 lamports. Dardo no envió la transacción y la captura no contiene Lighthouse. La reconciliación independiente de los intentos anteriores sigue pendiente.
+- **Implementado** Política compartida de Devnet con precio inicial cero, máximo de prioridad de 18.000 lamports y máximo total de red de 23.000. El consentimiento muestra el débito máximo con renta aplicable. La ruta Localnet del inspector sigue estricta. El diagnóstico descarta incluso el ajuste autorizado.
+- **PASS local** Implementación `48e7b6be18af5c0b2127e6d9786bd5c88a145663`. Pasaron typecheck, build de producción, 12 pruebas Python, 9 Rust y 140 Node en `pnpm test:math`, 6 casos Playwright focalizados, los 29 de la suite completa y las 18 comparaciones de R07.
+- **PENDIENTE físico** Repetir un depósito LP normal de 0.05 SOL en Solflare y comprobar el recibo y el movimiento de shares antes de repetir con Phantom o de retirar. Gate 5C-S y Gate 5 siguen abiertos. [Checkpoint y retest](docs/checkpoints/gate-5c-s2.md)
