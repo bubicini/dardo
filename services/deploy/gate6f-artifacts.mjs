@@ -2,7 +2,11 @@
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {sha256} from "./gate5e-rehearsal.mjs";
-export const HASHES={previous:"af960652306452d1ef2cababa8a34a23b7a7ffaaf7b44c65688988945189418b",
+const walletFirst=process.env.DARDO_WALLET_FIRST_PREFLIGHT==="1";
+export const HASHES=walletFirst?{
+ previous:"c7eeb44700fc4fc00d54e37a9bba7ef1f7a56ae06cb1c902a34a1e5f880c344b",
+ candidate:"7e02d9811a9ff6dc8a1b563359cdcb0269b6c60ded60b711397036c893774234"
+}:{previous:"af960652306452d1ef2cababa8a34a23b7a7ffaaf7b44c65688988945189418b",
  candidate:process.env.DARDO_PILOT_ELF_SHA};
 export function artifact(path,version){
  const data=readFileSync(path);
