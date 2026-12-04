@@ -245,7 +245,10 @@ function decodeBoost(target, market, receiptSlot, revision) {
   const buy = target.events[0].data.subarray(16);
   assert(event.length === 200 && buy.length === 504, "unsupported-boost-event-layout");
   const nameLength = buy.readUInt32LE(393);
-  assert(nameLength === 18 && buy.toString("utf8", 397, 415) === "boost_buy_and_burn", "unsupported-boost-buy-event");
+  // Finalized receipt 3gT6w4Xj... at slot 477364763: this parent emits
+  // a conventional exact-input BuyEvent plus its dedicated boost event.
+  // The parent, paired event and two CPI legs establish the boost identity.
+  assert(nameLength === 18 && buy.toString("utf8", 397, 415) === "buy_exact_quote_in", "unsupported-boost-buy-event");
   assert(keyAt(event, 8) === mint && keyAt(event, 72) === pool && keyAt(event, 104) === authority &&
     keyAt(buy, 112) === pool && event.readBigInt64LE(0) > 0n &&
     buy.readBigInt64LE(0) === event.readBigInt64LE(0), "boost-event-identity");
