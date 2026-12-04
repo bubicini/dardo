@@ -253,7 +253,8 @@ function decodeBoost(target, market, receiptSlot, revision) {
   assert(requested === data.readBigUInt64LE(8) && quote > 0n && quote <= requested &&
     base > 0n && base >= data.readBigUInt64LE(16) &&
     buy.readBigUInt64LE(8) === base && buy.readBigUInt64LE(56) === quote &&
-    buy.readBigUInt64LE(96) === quote && buy.readBigUInt64LE(104) === quote &&
+    // The paired boost event and actual WSOL CPI establish the spend; the
+    // legacy BuyEvent user/vault fields are not a proof of user funding.
     [72,88,344,415+8,415+24,415+65].every(offset => buy.readBigUInt64LE(offset) === 0n),
     "boost-event-amount-mismatch");
   // Both movements must be direct children of this exact invocation, with
@@ -273,7 +274,7 @@ function decodeBoost(target, market, receiptSlot, revision) {
   assert(price > 0n, "swap-below-price-resolution");
   return { base: String(base), quote: String(quote), price: String(price), side: "buy",
     instruction: "boost_buy_and_burn", amountProof: "spl-cpi-burn", kind: "boost-buy-burn",
-    userQuote: String(quote), vaultQuote: String(quote), buyback: "0" };
+    fundingSource: "boost-vault", vaultQuote: String(quote), buyback: "0" };
 }
 
 export function decodeSwaps(tx, signature, market, order, revision) {
