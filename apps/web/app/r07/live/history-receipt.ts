@@ -32,7 +32,9 @@ export async function tradeFact(connection: Connection, receipt: VersionedTransa
     const decoded = dardo.map(ix => sdk.program.coder.instruction.decode(Buffer.from(ix.data)));
     if (!decoded.length || decoded.some(ix => !ix)) return;
     const last = decoded.at(-1)!;
-    const data = last.data as Record<string, any>;
+    type Integer = { toString(): string };
+    type Intent = { nonce: Integer; sequence: Integer; expiresAtSlot: Integer; limitPrice: Integer; maxOpenFee: Integer; minPayout: Integer };
+    const data = last.data as unknown as { side?: Record<string, unknown>; nonce: Integer; margin: Integer; leverage: number; intent: Intent };
     const intent = data.intent;
     const equal = (ix: typeof dardo[number], expected: Awaited<ReturnType<typeof sdk.open>>) =>
       Buffer.from(ix.data).equals(expected.data) && ix.accountKeyIndexes.length === expected.keys.length &&
@@ -56,7 +58,7 @@ export async function tradeFact(connection: Connection, receipt: VersionedTransa
         if (entry.name === "initializeUserMargin" && i === 0 && prefix.length === 2 && nonce === 0n) {
           if (!equal(dardo[i], await sdk.initializeMargin(MARKET, actor))) return;
         } else if (entry.name === "depositMargin" && i === prefix.length - 1) {
-          deposit = BigInt((entry.data as Record<string, any>).amount.toString());
+          deposit = BigInt((entry.data as unknown as { amount: Integer }).amount.toString());
           if (deposit <= 0n || deposit > margin + fee || !equal(dardo[i], await sdk.changeMargin(MARKET, actor, "deposit", deposit))) return;
         } else return;
       }
