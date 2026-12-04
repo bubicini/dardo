@@ -67,6 +67,8 @@ async function reviewedMessage(connection: Connection, message: Message, mint: P
         const { side, leverage } = data;
         const intent = data.intent as Record<string, unknown>;
         requireRpc(side && typeof side === "object" && typeof leverage === "number" && intent);
+        requireRpc(leverage<=10 || (mint.equals(MINT) && name==="openReservedPosition" &&
+          process.env.DARDO_DEVNET_100X_PILOT==="1" && process.env.DARDO_EXPLICIT_PROFIT_REVIEW==="1"));
         const direction = "long" in side ? "long" : "short";
         const reviewed = {nonce:int(intent.nonce),sequence:int(intent.sequence),expiresAtSlot:int(intent.expiresAtSlot),
           limitPrice:int(intent.limitPrice),maxOpenFee:int(intent.maxOpenFee)};

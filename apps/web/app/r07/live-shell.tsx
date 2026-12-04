@@ -111,7 +111,10 @@ export function LiveShell() {
       };
     } catch (error) { quote.action = stale ? "Reconnecting…" : error instanceof Error ? error.message : "Quote unavailable"; }
   }
-  if (state && (catalog.openingAllowed === false || (terminal.mint !== executionMint && catalog.openingAllowed !== true))) {
+  const pilotOpen = state?.pilot === true && !stale && state.active && state.oracle.status === "Active";
+  const sourceOpen = pilotOpen || catalog.openingAllowed === true ||
+    (terminal.mint === executionMint && catalog.openingAllowed === null);
+  if (state && !sourceOpen) {
     quote.disabled = true;
     quote.action = "New positions temporarily unavailable";
   }
@@ -230,8 +233,8 @@ export function LiveShell() {
             leverage, limit, quote, onSide: setSide, onMargin: setInput, onLeverage: setLeverage,
             maxEnabled: !stale && Boolean(maxRange),
             onMax: () => { if (maxRange) setInput(formatUnits(maxRange.upper, 9)); },
-            onReview: () => { if (!watchOnly && (catalog.openingAllowed === true || (terminal.mint === executionMint && catalog.openingAllowed === null))) void terminal.startReview({ kind: "open", side, margin, leverage }); },
-            session: state?.session?.active && state.session.expires > state.slot ? "Active grant · wallet signing" : "Wallet signing",
+            onReview: () => { if (!watchOnly && sourceOpen) void terminal.startReview({ kind: "open", side, margin, leverage }); },
+            session: state?.pilot ? "Devnet 100× pilot · test SOL only" : state?.session?.active && state.session.expires > state.slot ? "Active grant · wallet signing" : "Wallet signing",
             walletActions: <MarginControls key={`${terminal.mint}:${owner}`} {...controls} />,
           }} />
         <Landing active={view === "landing"} navigate={navigate} live />

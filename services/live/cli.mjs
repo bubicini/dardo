@@ -77,7 +77,8 @@ async function main() {
   const base = new PublicKey(process.argv[3]);
   const { market, source: sourceKey } = marketIdentity(base);
   const mint = base.toBase58();
-  const standardOnly = mint !== DEFAULT_MINT;
+  const pilotMode = process.env.DARDO_DEVNET_100X_PILOT === "1";
+  const standardOnly = mint !== DEFAULT_MINT || pilotMode;
   if (mode === "keeper") {
     const target = helius("devnet");
     const actor = await signer("keeper");

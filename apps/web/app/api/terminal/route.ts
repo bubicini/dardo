@@ -1,4 +1,4 @@
-import { MarketNotRegistered } from "../../r07/live/state";
+import { MarketNotRegistered, readTerminal } from "../../r07/live/state";
 import { executionMints } from "@adaptive-perps/sdk/market";
 import { DEFAULT_MINT } from "../../r07/live/devnet";
 import { type NextRequest } from "next/server";
@@ -16,7 +16,21 @@ export const runtime = "nodejs";
 const headers = { "Content-Type": "application/json", "Cache-Control": "no-store" };
 const config = privateRpcConfig(process.env);
 const upstream = config && heliusTransport(config.endpoint);
-const gateway = upstream && createGateway(upstream, workerRequired ? exposureAvailable : undefined);
+const pilotMode = process.env.DARDO_DEVNET_100X_PILOT === "1" &&
+  process.env.DARDO_EXPLICIT_PROFIT_REVIEW === "1";
+// ONLY the explicitly opted-in private Devnet TROLL demonstration can
+// use its authenticated execution feed independently of candle coverage.
+// All other markets retain the worker coverage gate. No fake candles.
+const gateway = upstream && createGateway(upstream, workerRequired || pilotMode ? async mint => {
+  if (pilotMode && mint === DEFAULT_MINT) {
+    try {
+      const state = await readTerminal(upstream.connection(AbortSignal.timeout(5000)),null,undefined,new PublicKey(mint));
+      if (state.pilot) return state.active && state.oracle.status === "Active" &&
+        state.cap >= 1 && Boolean(state.profitPolicy) && state.capital > 0n;
+    } catch { return false; }
+  }
+  return exposureAvailable(mint);
+} : undefined);
 const configuredMints = executionMints(process.env.DARDO_EXECUTION_MINTS);
 function requestedMint(params: URLSearchParams) {
   const mint = params.get("mint") ?? DEFAULT_MINT;
