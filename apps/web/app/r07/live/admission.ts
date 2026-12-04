@@ -57,9 +57,9 @@ function explicitReserve(state: TerminalState, side: Side, margin: bigint, lever
   const range=adaptiveRange(state,side,leverage);
   if (!range || margin<range.lower || margin>range.upper) throw new Error("Market risk limit");
   const n=margin*BigInt(leverage);
-  // Default review requests +200% long upside / natural short maximum,
-  // clipped by explicitly authorized and currently funded reserve budgets.
-  const ceiling=min(range.room,side==="short"?n:2n*n);
+  // Longs receive the maximum available authorized absolute reserve, with
+  // no hidden margin/notional multiplier. Shorts cannot exceed natural upside.
+  const ceiling=side==="short"?min(range.room,n):range.room;
   const reserve=requested??ceiling;
   if (reserve<=0n || reserve>ceiling) throw new Error("Profit reserve no longer available");
   return reserve;

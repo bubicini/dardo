@@ -61,6 +61,7 @@ export function traderAccounts(market: PublicKey, owner: PublicKey, nonce: bigin
 const reservedOpenTag = Buffer.from([125,214,26,208,11,210,41,171]);
 const legacyOpenTag = Buffer.from([135,128,47,77,15,152,240,49]);
 const profitPolicyTag = Buffer.from([231,117,26,223,19,76,149,146]);
+const initializeProfitPolicyTag=Buffer.from([40,242,88,45,62,246,143,136]);
 export function profitPolicyAddress(market: PublicKey) {
   return derive("profit-policy",market.toBytes());
 }
@@ -81,6 +82,7 @@ export function decodeProfitPolicy(market: PublicKey, info: AccountInfo<Buffer> 
       p.utilization<1n || p.utilization>6000n) throw new Error("Invalid profit policy bounds");
   return p;
 }
+export type ProfitPolicyLimits = NonNullable<ReturnType<typeof decodeProfitPolicy>>;
 export function decodeReservedOpen(bytes: Uint8Array) {
   const d = Buffer.from(bytes);
   if (!d.subarray(0,8).equals(reservedOpenTag)) return null;
@@ -213,6 +215,25 @@ export function dardoInstructions(provider: Pick<AnchorProvider, "connection">) 
       return program.methods.openPosition(...openArgs(side, margin, leverage, intent))
         .accountsStrict({ ...marketAccounts(market, mode), ...traderAccounts(market, owner, intent.nonce),
           config, owner, rentPayer: owner, systemProgram }).instruction();
+    },
+    initializeProfitPolicy(market: PublicKey, admin: PublicKey, riskAuthority: PublicKey, limits: ProfitPolicyLimits) {
+      const bytes=Buffer.alloc(61);
+      const values=[limits.maxPositionReserve,limits.maxTotalReserved,limits.maxPositionNotional,
+        limits.maxGrossOi,limits.maxSkew,limits.minDepth,limits.minAge];
+      values.forEach((value,index)=>bytes.writeBigUInt64LE(value,index*8));
+      bytes.writeUInt16LE(Number(limits.maxVolatility),56);
+      bytes[58]=integer(limits.maxLeverage,1,100);
+      bytes.writeUInt16LE(Number(limits.utilization),59);
+      // The policy decoder independently checks all serialized bounds.
+      const policy=Buffer.concat([profitPolicyTag,market.toBuffer(),bytes]);
+      decodeProfitPolicy(market,{data:policy,owner:DARDO_PROGRAM_ID,executable:false,lamports:0,rentEpoch:0});
+      if(admin.equals(riskAuthority))throw new Error("Distinct governance signers required");
+      return new TransactionInstruction({programId:DARDO_PROGRAM_ID,data:Buffer.concat([initializeProfitPolicyTag,bytes]),
+        keys:[{pubkey:config,isSigner:false,isWritable:false},
+          {pubkey:marketAccounts(market).book,isSigner:false,isWritable:true},
+          {pubkey:profitPolicyAddress(market),isSigner:false,isWritable:true},
+          {pubkey:admin,isSigner:true,isWritable:true},{pubkey:riskAuthority,isSigner:true,isWritable:false},
+          {pubkey:systemProgram,isSigner:false,isWritable:false}]});
     },
     async openReserved(market: PublicKey, owner: PublicKey, side: Side, margin: bigint, leverage: number,
       intent: OpenIntent, profitReserve: bigint, mode: SourceMode = "live") {

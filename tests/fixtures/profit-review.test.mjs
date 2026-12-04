@@ -1,0 +1,62 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {Keypair,Transaction,Connection} from "@solana/web3.js";
+import {dardoInstructions,decodeReservedOpen,decodeProfitPolicy,profitPolicyAddress,DARDO_PROGRAM_ID} from "../../packages/sdk/instructions.ts";
+import {MARKET} from "../../apps/web/app/r07/live/devnet.ts";
+import {openQuote,marginRange} from "../../apps/web/app/r07/live/admission.ts";
+import {planAction,refreshTradePlan,recheckPlan} from "../../apps/web/app/r07/live/transaction.ts";
+import {withReviewedBudget} from "../../apps/web/app/r07/live/reviewed-wire.ts";
+import {validatePacket} from "../../apps/web/app/api/terminal/packet.ts";
+const SOL=1000000000n,owner=Keypair.generate(),blockhash=Keypair.generate().publicKey.toBase58();
+const p={maxPositionReserve:100n*SOL,maxTotalReserved:300n*SOL,maxPositionNotional:100n*SOL,
+  maxGrossOi:200n*SOL,maxSkew:100n*SOL,minDepth:SOL/4n,minAge:3600n,maxVolatility:300n,maxLeverage:10,utilization:4000n};
+const state={owner:owner.publicKey.toBase58(),margin:{free:20n*SOL,nonce:0n},walletSol:0n,
+  oracle:{status:"Active",age:86400n,depth:SOL/2n,volatility:10n,mark:1000000000n,sequence:1n},
+  active:true,cap:10,capital:1000n*SOL,reserved:0n,longOi:0n,shortOi:0n,slot:1n,context:1,
+  terms:{cap:0n,openBps:6n,closeBps:6n,koBps:8500n,rewardCap:10000000n},profitPolicy:p};
+const policyData=Buffer.alloc(101);
+policyData.set([231,117,26,223,19,76,149,146]);policyData.set(MARKET.toBuffer(),8);
+[p.maxPositionReserve,p.maxTotalReserved,p.maxPositionNotional,p.maxGrossOi,p.maxSkew,p.minDepth,p.minAge]
+  .forEach((v,i)=>policyData.writeBigUInt64LE(v,40+i*8));
+policyData.writeUInt16LE(Number(p.maxVolatility),96);policyData[98]=p.maxLeverage;policyData.writeUInt16LE(Number(p.utilization),99);
+const policyAccount={data:policyData,owner:DARDO_PROGRAM_ID,executable:false,lamports:1,rentEpoch:0};
+const connection=new Connection("http://127.0.0.1:1",{fetch:async()=>{throw Error("unexpected RPC");}});
+connection.getAccountInfo=async key=>{assert.ok(key.equals(profitPolicyAddress(MARKET)));return policyAccount;};
+test("candidate terminal signs useful nominal and exact reserve, refuses changed capacity",async()=>{
+  assert.deepEqual(decodeProfitPolicy(MARKET,policyAccount),p);
+  assert.equal(marginRange(state,"long",10).upper,10n*SOL);
+  assert.equal(openQuote(state,"long",SOL,10).reserve,100n*SOL);
+  assert.equal(openQuote(state,"short",SOL,10).reserve,10n*SOL);
+  assert.equal(marginRange({...state,profitPolicy:null},"long",10),null);
+  assert.equal(marginRange({...state,oracle:{...state.oracle,depth:p.minDepth-1n}},"long",10),null);
+  assert.equal(marginRange(state,"long",25),null);
+  const plan=await planAction(connection,state,{kind:"open",side:"long",margin:SOL,leverage:10});
+  assert.equal(plan.trade.profitReserve,100n*SOL);
+  const refreshed=await refreshTradePlan(connection,plan,{...state,slot:2n,oracle:{...state.oracle,sequence:2n}});
+  assert.equal(decodeReservedOpen(refreshed.instructions.at(-1).data).data.profitReserve,100n*SOL);
+  assert.equal(decodeReservedOpen(refreshed.instructions.at(-1).data).data.intent.sequence,2n);
+  await assert.rejects(recheckPlan(connection,plan,{...state,reserved:250n*SOL}),/reserve|risk/i);
+  await assert.rejects(recheckPlan(connection,plan,{...state,terms:{...state.terms,cap:4n}}),/changed/);
+});
+test("gateway rejects disabled, altered, wrong-policy and suspended reserved opens",async t=>{
+  const before=process.env.DARDO_EXPLICIT_PROFIT_REVIEW;
+  t.after(()=>{if(before===undefined)delete process.env.DARDO_EXPLICIT_PROFIT_REVIEW;else process.env.DARDO_EXPLICIT_PROFIT_REVIEW=before;});
+  const plan=await planAction(connection,state,{kind:"open",side:"long",margin:SOL,leverage:10});
+  const wire=ix=>{
+    const tx=withReviewedBudget(new Transaction({feePayer:owner.publicKey,recentBlockhash:blockhash}).add(ix));tx.sign(owner);
+    return tx.serialize().toString("base64");
+  };
+  const ix=plan.instructions.at(-1);
+  delete process.env.DARDO_EXPLICIT_PROFIT_REVIEW;
+  await assert.rejects(validatePacket(connection,wire(ix),true),/invalid_parameters/);
+  process.env.DARDO_EXPLICIT_PROFIT_REVIEW="1";
+  assert.ok((await validatePacket(connection,wire(ix),true,async()=>true)).opens);
+  await assert.rejects(validatePacket(connection,wire(ix),true,async()=>false),/opening_suspended/);
+  const sdk=dardoInstructions({connection});
+  const oversized=await sdk.openReserved(MARKET,owner.publicKey,"long",SOL,10,
+    {nonce:0n,sequence:1n,expiresAtSlot:129n,limitPrice:state.oracle.mark,maxOpenFee:SOL},101n*SOL,"live");
+  await assert.rejects(validatePacket(connection,wire(oversized),true),/invalid_parameters/);
+  const wrong=await sdk.openReserved(Keypair.generate().publicKey,owner.publicKey,"long",SOL,10,
+    {nonce:0n,sequence:1n,expiresAtSlot:129n,limitPrice:state.oracle.mark,maxOpenFee:SOL},100n*SOL,"live");
+  await assert.rejects(validatePacket(connection,wire(wrong),true),/instruction|account keys|invalid_parameters/);
+});

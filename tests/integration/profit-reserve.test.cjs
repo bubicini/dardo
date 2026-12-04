@@ -45,7 +45,18 @@ test("explicit SOL reserve: dual authorization, >4x payoff, gap cap and isolated
   assert.equal(svm.getAccount(policy),null);
   await reject(admin,"initializeProfitPolicy",[{...limits,maxPositionReserve:bn(201n*SOL),maxTotalReserved:bn(200n*SOL)}],policyAccounts,/RiskLimit/,[risk]);
   assert.equal(svm.getAccount(policy),null);
+  const {dardoInstructions,decodeProfitPolicy,decodeReservedOpen}=await import("../../packages/sdk/instructions.ts");
+  const sdk=dardoInstructions(program.provider);
+  const sdkLimits={maxPositionReserve:200n*SOL,maxTotalReserved:250n*SOL,maxPositionNotional:100n*SOL,
+    maxGrossOi:200n*SOL,maxSkew:100n*SOL,minDepth:SOL/4n,minAge:3600n,maxVolatility:25n,maxLeverage:100,utilization:6000n};
+  const assertWire=(a,b)=>{
+    assert.ok(a.programId.equals(b.programId));assert.deepEqual(a.data,b.data);
+    assert.deepEqual(a.keys.map(k=>[k.pubkey.toBase58(),k.isSigner,k.isWritable]),b.keys.map(k=>[k.pubkey.toBase58(),k.isSigner,k.isWritable]));
+  };
+  assertWire(sdk.initializeProfitPolicy(market,admin.publicKey,risk.publicKey,sdkLimits),
+    await ix("initializeProfitPolicy",[limits],policyAccounts));
   await call(admin,"initializeProfitPolicy",[limits],policyAccounts,[risk]);
+  assert.deepEqual(decodeProfitPolicy(market,svm.getAccount(policy)),sdkLimits);
   const entry=1000000000n,deadline=bn("18446744073709551615"),long={long:{}},short={short:{}};
   const publish=(sequence,price)=>call(oracle,"publishFixturePrice",[bn(sequence),bn(price)],{feed,authority:oracle.publicKey});
   assert.equal(readBook().terms.cap,0);
@@ -59,7 +70,11 @@ test("explicit SOL reserve: dual authorization, >4x payoff, gap cap and isolated
   await reject(owner,"openReservedPosition",[short,bn(SOL),100,intent(0,1,entry),bn(101n*SOL)],openAccounts(0),/Invalid/);
   assert.equal(svm.getAccount(position(0)),null);
   assert.equal(readBook().reserved.toString(),"0");
-  await call(owner,"openReservedPosition",[long,bn(SOL),100,intent(0,1,entry),bn(200n*SOL)],openAccounts(0));
+  const sdkOpen=await sdk.openReserved(market,owner.publicKey,"long",SOL,100,
+    {nonce:0n,sequence:1n,expiresAtSlot:18446744073709551615n,limitPrice:entry,maxOpenFee:SOL},200n*SOL,"fixture");
+  assertWire(sdkOpen,await ix("openReservedPosition",[long,bn(SOL),100,intent(0,1,entry),bn(200n*SOL)],openAccounts(0)));
+  assert.equal(decodeReservedOpen(sdkOpen.data).data.profitReserve,200n*SOL);
+  assert.ok(tx(owner,sdkOpen) instanceof TransactionMetadata);
   assert.equal(readBook().reserved.toString(),String(200n*SOL));
   assert.equal(decode("tradePosition",position(0)).terms.cap,0);
   assert.equal(decode("tradePosition",position(0)).reserve.toString(),String(200n*SOL));
