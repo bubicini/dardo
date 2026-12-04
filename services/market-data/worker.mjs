@@ -15,6 +15,7 @@ const pathToPins = env.DARDO_SOURCE_PINS;
 const shadow = mode === "shadow";
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const messages = new Set(["unapproved-program-revision", "source-elf-mismatch", "source-elf-changed", "credit_budget",
+  "rpc-response-too-large", "source-elf-size", "stale-compatibility-context", "invalid-deployment-slot", "invalid-account-encoding", "rpc-envelope", "mainnet-rpc-rejected", "rate_budget",
   "rpc-circuit-open", "mainnet-rpc-http-401", "mainnet-rpc-http-403", "mainnet-rpc-http-429", "mainnet-rpc-http-503",
   "mainnet-rpc-transport", "wrong-mainnet-genesis", "missing-finalized-receipt", "historical-program-revision-unverified", "history-anchor-unavailable",
   "wrong-source-program", "wrong-source-programdata", "developer-mainnet-unconfigured", "unreviewed-pool-instruction",
