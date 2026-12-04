@@ -1,5 +1,5 @@
 import { ComputeBudgetProgram, PublicKey, type Connection, type VersionedTransactionResponse } from "@solana/web3.js";
-import { DARDO_PROGRAM_ID, dardoInstructions, marketAccounts, decodeReservedOpen } from "@adaptive-perps/sdk/instructions";
+import { DARDO_PROGRAM_ID, dardoInstructions, marketAccounts, traderAccounts, decodeReservedOpen, decodeWalletClose } from "@adaptive-perps/sdk/instructions";
 import { marketIdentity } from "@adaptive-perps/sdk/market";
 import { MINT } from "./devnet.ts";
 import { lighthouseProgram } from "./lighthouse.ts";
@@ -37,7 +37,7 @@ export async function tradeFact(connection: Connection, receipt: VersionedTransa
     const coder = sdk.program.coder.instruction;
     if (!("decode" in coder) || typeof coder.decode !== "function") return;
     const decode = coder.decode.bind(coder) as (data: Buffer) => { name: string; data: unknown } | null;
-    const decoded = dardo.map(ix => decodeReservedOpen(ix.data) ?? decode(Buffer.from(ix.data)));
+    const decoded = dardo.map(ix => decodeReservedOpen(ix.data) ?? decodeWalletClose(ix.data) ?? decode(Buffer.from(ix.data)));
     if (!decoded.length || decoded.some(ix => !ix)) return;
     const last = decoded.at(-1)!;
     type Integer = { toString(): string };
@@ -74,14 +74,20 @@ export async function tradeFact(connection: Connection, receipt: VersionedTransa
       if (delta(marginVault) !== deposit - fee) return;
       return { kind: "open", nonce: String(nonce), slot, side, margin: String(margin), leverage, openFee: String(fee) };
     }
-    if (last.name === "closePosition" && dardo.length === 1) {
+    if ((last.name === "closePosition" || last.name === "closePositionToWallet") && dardo.length === 1) {
+      const toWallet = last.name === "closePositionToWallet";
       const nonce = BigInt(data.nonce.toString()), minPayout = BigInt(intent.minPayout.toString());
-      const expected = await sdk.close(market, actor, nonce, {
+      const expected = await (toWallet ? sdk.closeToWallet : sdk.close)(market, actor, nonce, {
         sequence: BigInt(intent.sequence.toString()), expiresAtSlot: BigInt(intent.expiresAtSlot.toString()), minPayout,
       }, "live");
       if (!equal(dardo[0], expected)) return;
       const pnl = -delta(lpVault);
-      if (delta(marginVault) !== pnl - fee) return;
+      if (toWallet) {
+        const payout = pnl - fee - delta(marginVault);
+        const returnedRent = -delta(traderAccounts(market, actor, nonce).position);
+        if (payout < minPayout || returnedRent <= 0n || !Number.isSafeInteger(meta.fee) || meta.fee < 0 ||
+            delta(actor) !== payout + returnedRent - BigInt(meta.fee)) return;
+      } else if (delta(marginVault) !== pnl - fee) return;
       return { kind: "close", nonce: String(nonce), slot, pnl: String(pnl), closeFee: String(fee), minPayout: String(minPayout) };
     }
   } catch { /* Missing or unsupported evidence: never invent a PnL. */ }
