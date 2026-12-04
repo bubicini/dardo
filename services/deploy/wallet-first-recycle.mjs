@@ -5,7 +5,7 @@ import {readFileSync,lstatSync,mkdirSync,writeFileSync} from "node:fs";
 import {homedir} from "node:os";
 import {join} from "node:path";
 import {createInterface} from "node:readline/promises";
-import {Keypair,PublicKey,Transaction,TransactionInstruction} from "@solana/web3.js";
+import {Keypair,PublicKey,SystemProgram,TransactionMessage,VersionedTransaction,TransactionInstruction} from "@solana/web3.js";
 import {helius,requireCluster,pause} from "../live/runtime.mjs";
 import {APPROVED} from "./manifest.mjs";
 import {LOADER} from "./upload-plan.mjs";
@@ -36,7 +36,7 @@ try{
  async function read(){
   const {context,value}=await c.getMultipleAccountsInfoAndContext([program,programData,payer,...obsolete.map(x=>new PublicKey(x.address))],"finalized");
   assert.equal(verifyDeployment(value[0],value[1],old,authority).slot,529520419,"installed-slot");
-  assert(value[2]&&Number.isSafeInteger(value[2].lamports),"payer-account");
+  assert(value[2]&&value[2].owner.equals(SystemProgram.programId)&&!value[2].executable&&value[2].data.length===0&&Number.isSafeInteger(value[2].lamports),"payer-account");
   const rows=obsolete.map((x,i)=>{
     const a=value[i+3];if(!a)return {...x,status:"absent",lamports:0};
     assert(Number.isSafeInteger(a.lamports)&&a.lamports>0,"buffer-lamports");
@@ -59,20 +59,21 @@ try{
    const fresh=await read();assert.deepEqual(fresh.rows,before.rows,"buffer-state-changed");
    const p=key("deployer"),a=key("upgrade");
    const block=await c.getLatestBlockhash("finalized");
-   const tx=new Transaction({feePayer:payer,recentBlockhash:block.blockhash});
+   const instructions=[];
    for(const row of fresh.rows.filter(r=>r.status==="verified-obsolete")){
      const data=Buffer.alloc(4);data.writeUInt32LE(5);
-     tx.add(new TransactionInstruction({programId:LOADER,data,keys:[
+     instructions.push(new TransactionInstruction({programId:LOADER,data,keys:[
        {pubkey:new PublicKey(row.address),isWritable:true,isSigner:false},
        {pubkey:payer,isWritable:true,isSigner:false},{pubkey:authority,isWritable:false,isSigner:true}]}));
    }
-   const fee=(await c.getFeeForMessage(tx.compileMessage(),"finalized")).value;
+   const tx=new VersionedTransaction(new TransactionMessage({payerKey:payer,recentBlockhash:block.blockhash,instructions}).compileToV0Message());
+   const fee=(await c.getFeeForMessage(tx.message,"finalized")).value;
    assert(Number.isSafeInteger(fee)&&fee>0&&fee<=20000,"fee-limit");
-   tx.sign(p,a);
-   const sim=await c.simulateTransaction(tx);
+   tx.sign([p,a]);
+   const sim=await c.simulateTransaction(tx,{sigVerify:true,commitment:"finalized"});
    assert(sim.value.err===null,"reclaim-simulation-rejected");
    const {utils}=await import("@coral-xyz/anchor");
-   const signature=utils.bytes.bs58.encode(tx.signature);
+   const signature=utils.bytes.bs58.encode(tx.signatures[0]);
    const dir=join(homedir(),".dardo-custody","wallet-first-recycle-"+signature);
    mkdirSync(dir,{mode:0o700});writeFileSync(join(dir,"intent.json"),JSON.stringify({signature,addresses:fresh.rows.filter(r=>r.status==="verified-obsolete").map(r=>r.address),lastValidBlockHeight:block.lastValidBlockHeight}),{mode:0o600});
    phase="submission";emit("RECYCLE_SUBMISSION_INTENT",{signature,lastValidBlockHeight:block.lastValidBlockHeight});
