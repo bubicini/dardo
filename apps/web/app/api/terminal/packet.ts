@@ -1,6 +1,7 @@
-import { Connection, Message, PACKET_DATA_SIZE, Transaction } from "@solana/web3.js";
+import { Connection, Message, PACKET_DATA_SIZE, Transaction, type PublicKey } from "@solana/web3.js";
 import { DARDO_PROGRAM_ID, dardoInstructions, decodeReservedOpen, decodeProfitPolicy, profitPolicyAddress } from "@adaptive-perps/sdk/instructions";
-import { MARKET } from "../../r07/live/devnet.ts";
+import { marketIdentity } from "@adaptive-perps/sdk/market";
+import { MINT } from "../../r07/live/devnet.ts";
 import { lighthouseProgram } from "../../r07/live/lighthouse.ts";
 import { decodeLegacyPacket, validateReviewedMessage, verifyWalletWire, withReviewedBudget } from "../../r07/live/reviewed-wire.ts";
 import { RpcFailure } from "./upstream.ts";
@@ -16,7 +17,8 @@ export function fromBase64(value: unknown) {
   return bytes;
 }
 
-async function reviewedMessage(connection: Connection, message: Message) {
+async function reviewedMessage(connection: Connection, message: Message, mint: PublicKey) {
+  const { market } = marketIdentity(mint);
   const owner = message.accountKeys[0];
   requireRpc(owner && message.header.numRequiredSignatures === 1);
   const sdk = dardoInstructions({ connection });
@@ -54,13 +56,13 @@ async function reviewedMessage(connection: Connection, message: Message) {
   const unsigned = new Transaction({ feePayer: owner, recentBlockhash: message.recentBlockhash });
   for (const { name, data } of decoded) {
     switch (name) {
-      case "initializeUserMargin": unsigned.add(await sdk.initializeMargin(MARKET, owner)); break;
+      case "initializeUserMargin": unsigned.add(await sdk.initializeMargin(market, owner)); break;
       case "depositMargin": case "withdrawMargin":
-        unsigned.add(await sdk.changeMargin(MARKET, owner, name === "depositMargin" ? "deposit" : "withdraw", int(data.amount))); break;
-      case "initializeLpPosition": unsigned.add(await sdk.initializeLp(MARKET, owner)); break;
-      case "depositLp": unsigned.add(await sdk.changeLp(MARKET, owner, "deposit", int(data.amount), int(data.minShares))); break;
-      case "withdrawLp": unsigned.add(await sdk.changeLp(MARKET, owner, "withdraw", int(data.shares), int(data.minAssets))); break;
-      case "revokeSession": unsigned.add(await sdk.revokeSession(MARKET, owner, int(data.expectedGeneration))); break;
+        unsigned.add(await sdk.changeMargin(market, owner, name === "depositMargin" ? "deposit" : "withdraw", int(data.amount))); break;
+      case "initializeLpPosition": unsigned.add(await sdk.initializeLp(market, owner)); break;
+      case "depositLp": unsigned.add(await sdk.changeLp(market, owner, "deposit", int(data.amount), int(data.minShares))); break;
+      case "withdrawLp": unsigned.add(await sdk.changeLp(market, owner, "withdraw", int(data.shares), int(data.minAssets))); break;
+      case "revokeSession": unsigned.add(await sdk.revokeSession(market, owner, int(data.expectedGeneration))); break;
       case "openPosition": case "openReservedPosition": {
         const { side, leverage } = data;
         const intent = data.intent as Record<string, unknown>;
@@ -70,18 +72,18 @@ async function reviewedMessage(connection: Connection, message: Message) {
           limitPrice:int(intent.limitPrice),maxOpenFee:int(intent.maxOpenFee)};
         if (name==="openReservedPosition") {
           requireRpc(process.env.DARDO_EXPLICIT_PROFIT_REVIEW==="1");
-          const policy=decodeProfitPolicy(MARKET,await connection.getAccountInfo(profitPolicyAddress(MARKET),"confirmed"));
+          const policy=decodeProfitPolicy(market,await connection.getAccountInfo(profitPolicyAddress(market),"confirmed"));
           const reserve=int(data.profitReserve);
           requireRpc(policy && reserve>0n && reserve<=policy.maxPositionReserve &&
             leverage<=policy.maxLeverage && int(data.margin)*BigInt(leverage)<=policy.maxPositionNotional);
-          unsigned.add(await sdk.openReserved(MARKET,owner,direction,int(data.margin),leverage,reviewed,reserve,"live"));
-        } else unsigned.add(await sdk.open(MARKET,owner,direction,int(data.margin),leverage,reviewed,"live"));
+          unsigned.add(await sdk.openReserved(market,owner,direction,int(data.margin),leverage,reviewed,reserve,"live"));
+        } else unsigned.add(await sdk.open(market,owner,direction,int(data.margin),leverage,reviewed,"live"));
         break;
       }
       case "closePosition": {
         const intent = data.intent as Record<string, unknown>;
         requireRpc(intent);
-        unsigned.add(await sdk.close(MARKET, owner, int(data.nonce), {
+        unsigned.add(await sdk.close(market, owner, int(data.nonce), {
           sequence: int(intent.sequence), expiresAtSlot: int(intent.expiresAtSlot), minPayout: int(intent.minPayout),
         }, "live")); break;
       }
@@ -91,19 +93,19 @@ async function reviewedMessage(connection: Connection, message: Message) {
   return { approved: withReviewedBudget(unsigned).compileMessage(), opens: decoded.some(item => isOpen(item.name)) };
 }
 
-export async function validatePacket(connection: Connection, value: unknown, signed: boolean, allowOpen?: () => Promise<boolean>) {
+export async function validatePacket(connection: Connection, value: unknown, signed: boolean, allowOpen?: () => Promise<boolean>, mint = MINT) {
   const wire = fromBase64(value);
   const { transaction, message } = decodeLegacyPacket(wire);
-  const { approved, opens } = await reviewedMessage(connection, message);
+  const { approved, opens } = await reviewedMessage(connection, message, mint);
   const packet = signed ? verifyWalletWire(approved, wire, approved.accountKeys[0], true) : null;
   if (!signed) requireRpc(transaction.signatures.every(sig => !sig.some(Boolean)) && Buffer.from(approved.serialize()).equals(message.serialize()));
   if (opens && allowOpen && !await allowOpen()) throw new RpcFailure(503, "opening_suspended");
   return packet && { ...packet, opens };
 }
 
-export async function validateFeeMessage(connection: Connection, value: unknown) {
+export async function validateFeeMessage(connection: Connection, value: unknown, mint = MINT) {
   const wire = fromBase64(value);
   const message = Message.from(wire);
   requireRpc(wire.equals(message.serialize()));
-  validateReviewedMessage((await reviewedMessage(connection, message)).approved, message, true);
+  validateReviewedMessage((await reviewedMessage(connection, message, mint)).approved, message, true);
 }

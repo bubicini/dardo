@@ -4,7 +4,8 @@ import {
 } from "@solana/web3.js";
 import { decodeDardoError, dardoInstructions } from "@adaptive-perps/sdk/instructions";
 import { U64_MAX, quoteSequenceAllowed, type Side, type Terms } from "@adaptive-perps/sdk/quote";
-import { MARKET, verifyDevnet } from "./devnet.ts";
+import { marketIdentity } from "@adaptive-perps/sdk/market";
+import { verifyDevnet } from "./devnet.ts";
 import { openQuote, poolLocked, positionQuote, price, sol } from "./admission.ts";
 import type { TerminalState } from "./state.ts";
 import { computeLimit, maximumNetworkFee, ReviewError, verifiedDevnetFee, withReviewedBudget } from "./reviewed-wire.ts";
@@ -25,6 +26,7 @@ export type Plan = {
   action: Action;
   slot: bigint;
   owner: string;
+  mint: string;
   title: string;
   rows: [string, string][];
   instructions: TransactionInstruction[];
@@ -68,7 +70,9 @@ export async function planAction(connection: Connection, state: TerminalState, a
   assertReviewCurrent(action, deadline, state.slot);
   const owner = new PublicKey(state.owner);
   const sdk = dardoInstructions({ connection });
-  const plan: Plan = { action, slot: deadline, owner: state.owner, title: "", rows: [], instructions: [], debit: 0n, rentSizes: [] };
+  const { market } = marketIdentity(new PublicKey(state.mint));
+  if (state.market !== market.toBase58()) throw new ReviewError("The market identity could not be verified.");
+  const plan: Plan = { action, slot: deadline, owner: state.owner, mint: state.mint, title: "", rows: [], instructions: [], debit: 0n, rentSizes: [] };
   const { kind } = action;
   if (!isTrade(action)) {
     if (kind !== "revoke") plan.rows.push(["Review window", `${CUSTODY_REVIEW_SLOTS} slots · about 2 min`]);
@@ -79,7 +83,7 @@ export async function planAction(connection: Connection, state: TerminalState, a
     if (state.margin) throw new ReviewError("Margin already exists.");
     plan.title = "Initialize margin";
     plan.rentSizes.push(96);
-    plan.instructions.push(await sdk.initializeMargin(MARKET, owner));
+    plan.instructions.push(await sdk.initializeMargin(market, owner));
   } else if (kind === "open" || kind === "close") {
     const { sequence, mark } = state.oracle;
     if (state.oraclePublisher === state.owner) throw new ReviewError("The oracle publisher cannot trade this market.");
@@ -94,20 +98,20 @@ export async function planAction(connection: Connection, state: TerminalState, a
       const initializeMargin = !state.margin;
       if (initializeMargin) {
         plan.rentSizes.push(96);
-        plan.instructions.push(await sdk.initializeMargin(MARKET, owner));
+        plan.instructions.push(await sdk.initializeMargin(market, owner));
       }
       if (values.shortfall > 0n) {
         plan.debit = values.shortfall;
         plan.rows.push(["Margin deposit from wallet", sol(values.shortfall)]);
-        plan.instructions.push(await sdk.changeMargin(MARKET, owner, "deposit", values.shortfall));
+        plan.instructions.push(await sdk.changeMargin(market, owner, "deposit", values.shortfall));
       }
       plan.rentSizes.push(137);
       const intent = { nonce: state.margin?.nonce ?? 0n, sequence, expiresAtSlot: deadline, limitPrice: mark, maxOpenFee: values.openFee };
       plan.trade = { kind: "open", sequence, nonce: intent.nonce, limitPrice: mark, maxOpenFee: values.openFee,
         terms: { ...state.terms }, initializeMargin, ...(values.profitReserve!==undefined && {profitReserve:values.profitReserve}) };
       plan.instructions.push(values.profitReserve!==undefined ?
-        await sdk.openReserved(MARKET,owner,action.side,action.margin,action.leverage,intent,values.profitReserve,"live") :
-        await sdk.open(MARKET, owner, action.side, action.margin, action.leverage, intent, "live"));
+        await sdk.openReserved(market,owner,action.side,action.margin,action.leverage,intent,values.profitReserve,"live") :
+        await sdk.open(market, owner, action.side, action.margin, action.leverage, intent, "live"));
     } else {
       const position = state.trades.find(item => item.nonce === action.nonce);
       if (!position) throw new ReviewError("This position is no longer open.");
@@ -117,13 +121,13 @@ export async function planAction(connection: Connection, state: TerminalState, a
         ["Position", `#${position.nonce}`], ["Quoted mark · SOL", price(mark)], ["Estimated close fee", sol(values.closeFee)]);
       const intent = { sequence, expiresAtSlot: deadline, minPayout: values.payout };
       plan.trade = { kind: "close", sequence, minPayout: intent.minPayout };
-      plan.instructions.push(await sdk.close(MARKET, owner, position.nonce, intent, "live"));
+      plan.instructions.push(await sdk.close(market, owner, position.nonce, intent, "live"));
     }
   } else if (kind === "revoke") {
     if (!state.session?.active) throw new ReviewError("There is no active session to revoke.");
     plan.title = "Revoke session";
     plan.rows.push(["Delegate", state.session.delegate], ["Generation", String(state.session.generation)]);
-    plan.instructions.push(await sdk.revokeSession(MARKET, owner, state.session.generation));
+    plan.instructions.push(await sdk.revokeSession(market, owner, state.session.generation));
   } else if ("amount" in action) {
     const amount = action.amount;
     if (amount <= 0n || amount > U64_MAX) throw new ReviewError("Enter a valid amount.");
@@ -133,7 +137,7 @@ export async function planAction(connection: Connection, state: TerminalState, a
       plan.title = kind === "depositMargin" ? "Deposit margin" : "Withdraw margin";
       plan.debit = kind === "depositMargin" ? amount : 0n;
       plan.rows.push(["Amount", sol(amount)]);
-      plan.instructions.push(await sdk.changeMargin(MARKET, owner, kind === "depositMargin" ? "deposit" : "withdraw", amount));
+      plan.instructions.push(await sdk.changeMargin(market, owner, kind === "depositMargin" ? "deposit" : "withdraw", amount));
     } else {
       if (poolLocked(state)) throw new ReviewError("LP deposits and withdrawals are locked while positions are open.");
       let minimum: bigint;
@@ -143,7 +147,7 @@ export async function planAction(connection: Connection, state: TerminalState, a
         if (state.capital + amount > U64_MAX || state.shares + minimum > U64_MAX) throw new ReviewError("LP capacity exceeded.");
         if (state.lpShares === null) {
           plan.rentSizes.push(80);
-          plan.instructions.push(await sdk.initializeLp(MARKET, owner));
+          plan.instructions.push(await sdk.initializeLp(market, owner));
         }
         plan.title = "Deposit liquidity";
         plan.debit = amount;
@@ -155,13 +159,14 @@ export async function planAction(connection: Connection, state: TerminalState, a
         plan.rows.push(["Shares", String(amount)], ["Minimum assets", sol(minimum)]);
       }
       if (!minimum) throw new ReviewError("The operation rounds down to zero.");
-      plan.instructions.push(await sdk.changeLp(MARKET, owner, kind === "depositLp" ? "deposit" : "withdraw", amount, minimum));
+      plan.instructions.push(await sdk.changeLp(market, owner, kind === "depositLp" ? "deposit" : "withdraw", amount, minimum));
     }
   }
   return plan;
 }
 
 export async function recheckPlan(connection: Connection, plan: Plan, state: TerminalState) {
+  if (state.mint !== plan.mint) throw new ReviewError("The selected market changed. Review again.");
   const { action, trade } = plan;
   if (trade) {
     assertReviewCurrent(action, plan.slot, state.slot);
@@ -211,6 +216,7 @@ export async function recheckPlan(connection: Connection, plan: Plan, state: Ter
 // fee, payout, funding, nonce, terms, owner or instruction accounts.
 export async function refreshTradePlan(connection: Connection, reviewed: Plan, state: TerminalState): Promise<Plan> {
   const { trade, action } = reviewed;
+  if (state.mint !== reviewed.mint) throw new ReviewError("The selected market changed. Review again.");
   if (!trade) return reviewed;
   if (state.oracle.sequence < trade.sequence) throw new ReviewError("The oracle sequence moved backwards. Review again.");
   const sequence = state.oracle.sequence;
@@ -218,17 +224,18 @@ export async function refreshTradePlan(connection: Connection, reviewed: Plan, s
   const refreshed: Plan = { ...reviewed, slot: deadline, trade: { ...trade, sequence } };
   await recheckPlan(connection, refreshed, state);
   const sdk = dardoInstructions({ connection });
+  const { market } = marketIdentity(new PublicKey(state.mint));
   const owner = new PublicKey(reviewed.owner);
   const ix = trade.kind === "open" && action.kind === "open"
     ? await (trade.profitReserve!==undefined ?
-      sdk.openReserved(MARKET,owner,action.side,action.margin,action.leverage,{
+      sdk.openReserved(market,owner,action.side,action.margin,action.leverage,{
         nonce:trade.nonce,sequence,expiresAtSlot:deadline,limitPrice:trade.limitPrice,maxOpenFee:trade.maxOpenFee,
       },trade.profitReserve,"live") :
-      sdk.open(MARKET, owner, action.side, action.margin, action.leverage, {
+      sdk.open(market, owner, action.side, action.margin, action.leverage, {
         nonce: trade.nonce, sequence, expiresAtSlot: deadline, limitPrice: trade.limitPrice, maxOpenFee: trade.maxOpenFee,
       }, "live"))
     : trade.kind === "close" && action.kind === "close"
-      ? await sdk.close(MARKET, owner, action.nonce, {
+      ? await sdk.close(market, owner, action.nonce, {
           sequence, expiresAtSlot: deadline, minPayout: trade.minPayout,
         }, "live")
       : null;
