@@ -1,18 +1,18 @@
 // Research candidate only. Never used to authorize a real transaction.
 // Monetary values are lamports; explicit independently established risk budgets
 // must be supplied. No assumption that an AMM reserve is insurance capital.
-const BPS = 10000n, MIN_MARGIN = 10000n, MAX_NOTIONAL = 1000000000000000n;
+const BPS = 10000n, MIN_MARGIN = 10000n, MAX_NOTIONAL = 1000000000000000n, U64_MAX = (1n<<64n)-1n;
 const min = (...v) => v.reduce((a,b)=>a<b?a:b);
 const pos = n => n > 0n ? n : 0n;
 const ceil = (a,b) => (a+b-1n)/b;
 const abs = a => a<0n?-a:a;
 const uint = n => typeof n === 'bigint' && n>=0n;
-export function capacityV2({capital,reserved,longOi,shortOi,side,leverage,profitCap=4n,
+export function capacityV2({capital,reserved,longOi,shortOi,side,leverage,profitCap=4n,profitReserve=null,
   closeBps=6n,openBps=6n,koBps=8500n,usable,solUsdCents=null,
   sourceCap=10,marketCap=100,globalCap=100,independentSourcesVerified=false,
   sourceHealthy=false,listingVerified=false,budget=null}) {
   if (![capital,reserved,longOi,shortOi,profitCap,closeBps,openBps,koBps,usable].every(uint) ||
-    reserved>capital || profitCap<1n || profitCap>4n || closeBps>BPS || openBps>BPS || koBps<=0n || koBps>=BPS ||
+    reserved>capital || profitCap<1n || profitCap>4n || (profitReserve!==null&&(!uint(profitReserve)||profitReserve===0n||profitReserve>U64_MAX)) || closeBps>BPS || openBps>BPS || koBps<=0n || koBps>=BPS ||
     !['long','short'].includes(side) || !Number.isInteger(leverage) || leverage<1 || leverage>100 ||
     ![sourceCap,marketCap,globalCap].every(v=>Number.isInteger(v)&&v>=0&&v<=100) ||
     (solUsdCents!==null&&(!uint(solUsdCents)||solUsdCents===0n))) throw Error('invalid-capacity-input');
@@ -43,15 +43,20 @@ export function capacityV2({capital,reserved,longOi,shortOi,side,leverage,profit
   // Both branches monotone. Their feasible union has the larger upper bound.
   const stressByCap=stressRoom/profitCap;
   const stressByMove=stressRoom*BPS/(l*b.stressMoveBps);
-  const stressMargin=stressByCap>stressByMove?stressByCap:stressByMove;
-  const maxMargin=min(notionalRoom/l,reserveRoom/profitCap,stressMargin);
-  const minMargin=ceil(pos(-b.maxSkew-imbalance),l)>MIN_MARGIN?ceil(pos(-b.maxSkew-imbalance),l):MIN_MARGIN;
+  const stressMargin=profitReserve===null?(stressByCap>stressByMove?stressByCap:stressByMove):
+    profitReserve<=stressRoom?notionalRoom/l:stressByMove;
+  const reserveMargin=profitReserve===null?reserveRoom/profitCap:
+    profitReserve<=reserveRoom?U64_MAX-profitReserve:0n;
+  const maxMargin=min(notionalRoom/l,reserveMargin,stressMargin);
+  const skewMinimum=ceil(pos(-b.maxSkew-imbalance),l);
+  const shortMinimum=profitReserve!==null&&side==='short'?ceil(profitReserve,l):0n;
+  const minMargin=[MIN_MARGIN,skewMinimum,shortMinimum].reduce((a,b)=>a>b?a:b);
   // Close fee and KO budget checked at both candidate and minimum margin.
   // If leverage makes fees consume KO, no margin can repair it.
   if (closeBps*l>=koBps) reasons.push('fee-knockout');
   if (maxMargin<minMargin) reasons.push('capacity');
   if (maxMargin>0n && ceil(maxMargin*l*closeBps,BPS)>=maxMargin*koBps/BPS) reasons.push('fee-rounding');
-  const notional=maxMargin*l, reserve=maxMargin*profitCap;
+  const notional=maxMargin*l, reserve=maxMargin===0n?0n:profitReserve??maxMargin*profitCap;
   const incrementalStress=min(reserve,ceil(notional*b.stressMoveBps,BPS));
   return {executionAuthorized:false,shadowEligible:reasons.length===0,reasons,
     estimatedLiquidityCents:estimatedLiquidityCents===null?null:String(estimatedLiquidityCents),

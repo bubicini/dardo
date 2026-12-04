@@ -37,3 +37,13 @@ test('integer stress bounds across deterministic scenarios',()=>{
   }
   assert.ok(count>100);console.log('eligible arithmetic scenarios',count);
 });
+
+test('explicit reserve supports extended upside without inventing LP capital',()=>{
+  const args={...input,capital:1000n*SOL,profitReserve:200n*SOL,
+    budget:{...input.budget,aggregateProfitLimit:300n*SOL}};
+  const r=capacityV2(args);assert.equal(r.maxMargin,String(SOL));assert.equal(r.reserve,String(200n*SOL));
+  assert.equal(r.shadowEligible,true);assert.equal(r.executionAuthorized,false);
+  assert.equal(capacityV2({...args,capital:100n*SOL}).maxMargin,'0');
+  assert.equal(capacityV2({...args,side:'short'}).shadowEligible,false);
+  assert.equal(capacityV2({...args,budget:{...args.budget,stressLossLimit:SOL}}).maxMargin,String(SOL/4n));
+});

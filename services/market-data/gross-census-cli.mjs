@@ -1,6 +1,7 @@
 // Isolated diagnostic. Never writes to the live catalog, never signs.
 // The fingerprint is a candidate census identity, not execution approval.
-import { readFileSync, lstatSync, existsSync } from "node:fs";
+import { readFileSync, lstatSync, existsSync, realpathSync } from "node:fs";
+import { resolve,dirname,basename } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { configuredGovernor } from "./governor.mjs";
 import { compatibility, mainnetRead } from "./source.mjs";
@@ -28,6 +29,9 @@ try{
   emit("CENSUS_REVISION",{...checked,pricingApproved:false,executionAuthorized:false});
   const path=".dardo-data/gross-census-477469907.sqlite";
   if(existsSync(path)){const stat=lstatSync(path);assert(stat.isFile()&&!stat.isSymbolicLink()&&stat.nlink===1,"census-db-not-isolated");}
+  const canonical=x=>{const p=resolve(x);return existsSync(p)?realpathSync(p):resolve(realpathSync(dirname(p)),basename(p));};
+  assert(canonical(path)!==canonical(env.DARDO_MARKET_DB??".dardo-data/markets.sqlite")&&
+    canonical(path)!==canonical(env.DARDO_HELIUS_BUDGET_DB),"census-db-not-isolated");
   db=new DatabaseSync(path);
   db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=250; CREATE TABLE IF NOT EXISTS progress(key TEXT PRIMARY KEY,data TEXT); CREATE TABLE IF NOT EXISTS gross(revision TEXT,mint TEXT,amount TEXT,slot INTEGER,data TEXT,PRIMARY KEY(revision,mint)); CREATE INDEX IF NOT EXISTS gross_rank ON gross(revision,amount DESC,mint)");
   const save=db.prepare("INSERT INTO gross VALUES(?,?,?,?,?) ON CONFLICT(revision,mint) DO UPDATE SET amount=excluded.amount,slot=excluded.slot,data=excluded.data WHERE excluded.slot>=gross.slot");
@@ -70,7 +74,7 @@ try{
   store.commit(revision,"top-refresh",{slot:fresh.context},rechecked.rows,rechecked.rejected,fresh.context);
   const total=db.prepare("SELECT count(*) n FROM gross WHERE revision=?").get(revision).n;
   emit("GROSS_CENSUS",{...state,distinctMeasured:total,scope:"historical-canonical-wsol-header-prefix",
-    completeInventory:state.done,top:rechecked.rows.sort((a,b)=>BigInt(a.grossQuote)>BigInt(b.grossQuote)?-1:BigInt(a.grossQuote)<BigInt(b.grossQuote)?1:a.mint.localeCompare(b.mint)),
+    completePrefixScan:state.done,top:rechecked.rows.sort((a,b)=>BigInt(a.grossQuote)>BigInt(b.grossQuote)?-1:BigInt(a.grossQuote)<BigInt(b.grossQuote)?1:a.mint.localeCompare(b.mint)),
     pricingApproved:false,executionAuthorized:false});
 }catch(e){emit("BLOCKED",{reason:/^[a-z0-9-]{1,100}$/.test(e?.message??"")?e.message:"gross-census-failed",rpcCode:e?.rpcCode});process.exitCode=1;}
 finally{emit("USAGE_ESTIMATE",{calls,remaining:governor?.status().remaining});db?.close();governor?.close();}

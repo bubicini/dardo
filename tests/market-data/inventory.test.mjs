@@ -8,6 +8,7 @@ import { storeAt } from "../../services/market-data/store.mjs";
 import { AMM,WSOL,TOKEN,TOKEN_2022,canonicalPool } from "../../services/live/pumpswap.mjs";
 import { poolHeader,measurePair,inventoryStep,compareLiquidity,fromMint } from "../../services/market-data/inventory.mjs";
 import { shadowPolicy } from "../../services/market-data/shadow-admission.mjs";
+import { grossPair,censusPage } from "../../services/market-data/gross-census.mjs";
 const SOL=1_000_000_000n;
 function fixture(n,q,virtual=0n,accrued=0n){
   const mint=new PublicKey(Buffer.alloc(32,n)),e=canonicalPool(mint,TOKEN_2022);
@@ -90,4 +91,28 @@ test("durable inventory retains more than 200 rows, prioritizes hints and surviv
     assert.equal(db.get("progress").cursor,"later");
     assert.equal(db.inventoryCount("rev"),301);
   }finally{db.close();}
+});
+
+test("gross census authenticates SPL vault balances without interpreting unreviewed AMM tail",()=>{
+  const a=fixture(81,100n*SOL,1000n*SOL,2n*SOL),b=fixture(82,200n*SOL);
+  const tail=Buffer.concat([Buffer.from(a.pool.data[0],"base64"),Buffer.alloc(100,255)]);
+  const row=grossPair(a.candidate,{...a.pool,data:[tail.toString("base64"),"base64"]},a.vault,100);
+  assert.equal(row.grossQuote,String(100n*SOL));assert.equal(row.reviewedPrice,false);assert.equal(row.executionAuthorized,false);
+  assert.equal(row.depth,undefined);assert.equal(row.usable,undefined);
+  assert.throws(()=>grossPair(a.candidate,a.pool,b.vault,100),/invalid-vault/);
+  assert.throws(()=>grossPair(a.candidate,a.pool,{...a.vault,lamports:1},100),/unbacked/);
+});
+test("gross census persists only pages bracketed by unchanged fingerprints",async()=>{
+  const a=fixture(81,100n*SOL),map=new Map();
+  const store={get:k=>map.get(k),commit:(rev,k,v)=>map.set(k,v)};
+  let reads=0;
+  const guard={check:async()=>({context:100,revisions:[{payloadSha:"a"},{payloadSha:++reads===2?"changed":"b"}]})};
+  const rpc=async(method)=>method==="getProgramAccountsV2"?
+    {context:{slot:100},value:{accounts:[{pubkey:a.candidate.pool,account:a.header}],paginationKey:null}}:
+    {context:{slot:100},value:[a.pool,a.vault]};
+  await assert.rejects(censusPage(rpc,guard,store),/revision-changed/);
+  assert.equal(map.size,0);
+  const stable={check:async()=>({context:100,revisions:[{payloadSha:"a"},{payloadSha:"b"}]})};
+  const row=await censusPage(rpc,stable,store);assert.equal(row.done,true);assert.equal(row.measured,1);
+  assert.equal(map.size,1);
 });
