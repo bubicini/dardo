@@ -17,14 +17,14 @@ export function MarginControls({ state, disabled, review, receipt }: Controls) {
   const walletSol = state?.walletSol;
   const session = state?.session;
   return (
-    <details>
-      <summary>Margin &amp; session</summary>
+    <details className="account-tools">
+      <summary>Account tools <span className="muted tiny">Optional</span></summary>
       <div className="stack">
         <div className="row between"><span>Wallet SOL</span><b>{walletSol == null ? "—" : sol(walletSol)}</b></div>
         <div className="row between"><span>Locked margin</span><b>{state?.margin ? sol(state.margin.locked) : "—"}</b></div>
         {state?.margin ? <>
           <label htmlFor="custodyAmount">Margin amount in SOL</label>
-          <input id="custodyAmount" inputMode="decimal" value={input}
+          <input id="custodyAmount" inputMode="decimal" placeholder="0.00" value={input}
             onChange={event => setInput(event.target.value)} />
           <div className="row">
             <button disabled={disabled || !lamports || walletSol == null || lamports >= walletSol}
