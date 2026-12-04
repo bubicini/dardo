@@ -44,6 +44,9 @@ export function sessionAddress(userMargin: PublicKey) {
   return derive("session", userMargin.toBytes());
 }
 
+export function reservedSessionAddress(userMargin: PublicKey,generation:bigint) {
+  return derive("reserved-session",userMargin.toBytes(),u64(generation).toArrayLike(Buffer,"le",8));
+}
 export function lpAddress(market: PublicKey, owner: PublicKey) {
   return derive("lp-position", market.toBytes(), owner.toBytes());
 }
@@ -235,6 +238,34 @@ export function dardoInstructions(provider: Pick<AnchorProvider, "connection">) 
           {pubkey:admin,isSigner:true,isWritable:true},{pubkey:riskAuthority,isSigner:true,isWritable:false},
           {pubkey:systemProgram,isSigner:false,isWritable:false}]});
     },
+    async updateProfitPolicy(market:PublicKey,admin:PublicKey,riskAuthority:PublicKey,expected:ProfitPolicyLimits,limits:ProfitPolicyLimits) {
+      // Reuse the exact validated initialization encoding (without discriminator).
+      const previous=this.initializeProfitPolicy(market,admin,riskAuthority,expected);
+      const next=this.initializeProfitPolicy(market,admin,riskAuthority,limits);
+      return new TransactionInstruction({programId:DARDO_PROGRAM_ID,data:Buffer.concat([
+        Buffer.from([45,173,173,211,85,171,124,77]),previous.data.subarray(8),next.data.subarray(8)]),
+        keys:[{pubkey:config,isSigner:false,isWritable:false},{pubkey:marketAccounts(market).book,isSigner:false,isWritable:false},
+          {pubkey:profitPolicyAddress(market),isSigner:false,isWritable:true},{pubkey:admin,isSigner:true,isWritable:false},
+          {pubkey:riskAuthority,isSigner:true,isWritable:false}]});
+    },
+    authorizeReservedSession(market:PublicKey,owner:PublicKey,generation:bigint,maxReserve:bigint,budget:bigint) {
+      if(maxReserve<=0n || budget<maxReserve)throw new RangeError("Invalid reserve consent");
+      const {userMargin,session}=manageSession(market,owner);
+      const data=Buffer.alloc(32);data.set([78,36,35,124,250,11,42,77]);
+      [generation,maxReserve,budget].forEach((n,i)=>data.writeBigUInt64LE(n,8+8*i));
+      return new TransactionInstruction({programId:DARDO_PROGRAM_ID,data,keys:[
+        {pubkey:userMargin,isSigner:false,isWritable:false},{pubkey:session,isSigner:false,isWritable:false},
+        {pubkey:reservedSessionAddress(userMargin,generation),isSigner:false,isWritable:true},
+        {pubkey:owner,isSigner:true,isWritable:true},{pubkey:systemProgram,isSigner:false,isWritable:false}]});
+    },
+    closeReservedSession(market:PublicKey,owner:PublicKey,generation:bigint) {
+      const {userMargin,session}=manageSession(market,owner);
+      const data=Buffer.alloc(16);data.set([1,41,45,217,139,114,78,100]);data.writeBigUInt64LE(generation,8);
+      return new TransactionInstruction({programId:DARDO_PROGRAM_ID,data,keys:[
+        {pubkey:userMargin,isSigner:false,isWritable:false},{pubkey:session,isSigner:false,isWritable:false},
+        {pubkey:reservedSessionAddress(userMargin,generation),isSigner:false,isWritable:true},
+        {pubkey:owner,isSigner:true,isWritable:true}]});
+    },
     async openReserved(market: PublicKey, owner: PublicKey, side: Side, margin: bigint, leverage: number,
       intent: OpenIntent, profitReserve: bigint, mode: SourceMode = "live") {
       if (profitReserve<=0n || profitReserve>U64_MAX || margin+profitReserve>U64_MAX ||
@@ -256,6 +287,21 @@ export function dardoInstructions(provider: Pick<AnchorProvider, "connection">) 
           trade: { ...marketAccounts(market, mode), ...trader, config, owner, rentPayer, systemProgram },
           actor: delegate, session: sessionAddress(trader.userMargin),
         }).instruction();
+    },
+    async openReservedDelegated(market:PublicKey,owner:PublicKey,delegate:PublicKey,rentPayer:PublicKey,
+      generation:bigint,side:Side,margin:bigint,leverage:number,intent:OpenIntent,profitReserve:bigint,mode:SourceMode="live") {
+      const ownerIx=await this.openReserved(market,owner,side,margin,leverage,intent,profitReserve,mode);
+      const legacy=await this.openDelegated(market,owner,delegate,rentPayer,generation,side,margin,leverage,intent,mode);
+      const userMargin=marginAddress(market,owner),session=sessionAddress(userMargin);
+      if(legacy.data.length!==74 || legacy.keys.length!==ownerIx.keys.length+1 ||
+        !legacy.data.subarray(8,66).equals(ownerIx.data.subarray(8,66)) ||
+        !legacy.keys.at(-2)?.pubkey.equals(session) || !legacy.keys.at(-1)?.pubkey.equals(delegate))
+        throw new Error("Unexpected delegated opening ABI");
+      const g=Buffer.alloc(8);g.writeBigUInt64LE(generation);
+      return new TransactionInstruction({programId:DARDO_PROGRAM_ID,
+        data:Buffer.concat([Buffer.from([224,5,176,161,140,122,149,209]),ownerIx.data.subarray(8),g]),
+        keys:[...legacy.keys.slice(0,-2),{pubkey:profitPolicyAddress(market),isSigner:false,isWritable:false},
+          legacy.keys.at(-2)!,{pubkey:reservedSessionAddress(userMargin,generation),isSigner:false,isWritable:true},legacy.keys.at(-1)!]});
     },
     close(market: PublicKey, owner: PublicKey, nonce: bigint, intent: CloseIntent, mode: SourceMode = "fixture") {
       return program.methods.closePosition(...closeArgs(nonce, intent))

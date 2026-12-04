@@ -94,4 +94,47 @@ test("explicit SOL reserve: dual authorization, >4x payoff, gap cap and isolated
   const spendable=key=>BigInt(svm.getAccount(key).lamports)-vaultRent;
   assert.equal(spendable(lpVault)+spendable(marginVault)+spendable(feeVault),510n*SOL);
   assert.equal(svm.getAccount(position(1)),null);
+
+  // Update while active only in the restrictive direction. Existing positions
+  // will retain their own reserve, and owner authorization is per generation.
+  const next={...limits,maxPositionReserve:bn(100n*SOL),maxTotalReserved:bn(150n*SOL),maxPositionNotional:bn(50n*SOL),
+    maxGrossOi:bn(100n*SOL),maxSkew:bn(50n*SOL)};
+  const nextSdk={...sdkLimits,maxPositionReserve:100n*SOL,maxTotalReserved:150n*SOL,maxPositionNotional:50n*SOL,
+    maxGrossOi:100n*SOL,maxSkew:50n*SOL};
+  const {systemProgram:_,...updateAccounts}=policyAccounts;
+  assertWire(await sdk.updateProfitPolicy(market,admin.publicKey,risk.publicKey,sdkLimits,nextSdk),
+    await ix("updateProfitPolicy",[limits,next],updateAccounts));
+  await call(admin,"updateProfitPolicy",[limits,next],updateAccounts,[risk]);
+  assert.deepEqual(decodeProfitPolicy(market,svm.getAccount(policy)),nextSdk);
+  await reject(admin,"updateProfitPolicy",[limits,next],updateAccounts,/RiskLimit/,[risk]);
+  await reject(admin,"updateProfitPolicy",[next,{...next,maxPositionNotional:bn(60n*SOL)}],updateAccounts,/RiskLimit/,[risk]);
+
+  const session=derive("session",userMargin),delegate=keeper;
+  const permit=derive("reserved-session",userMargin,bn(1).toArrayLike(Buffer,"le",8));
+  await call(owner,"initializeSession",[],{userMargin,session,owner:owner.publicKey,systemProgram});
+  await call(owner,"authorizeSession",[bn(0),delegate.publicKey,{expiresAtSlot:bn(1000),maxMargin:bn(SOL),maxNotional:bn(10n*SOL),
+    maxLeverage:10,budget:bn(3n*SOL),maxOrders:3,allowOpen:true,allowClose:true}],{userMargin,session,owner:owner.publicKey});
+  const permitAccounts={userMargin,session,permit,owner:owner.publicKey,systemProgram};
+  assertWire(sdk.authorizeReservedSession(market,owner.publicKey,1n,20n*SOL,20n*SOL),
+    await ix("authorizeReservedSession",[bn(1),bn(20n*SOL),bn(20n*SOL)],permitAccounts));
+  const delegatedAccounts=n=>({trade:{...openAccounts(n).trade,rentPayer:delegate.publicKey},policy,session,permit,actor:delegate.publicKey});
+  const mark=entry*20n;
+  await call(owner,"authorizeReservedSession",[bn(1),bn(20n*SOL),bn(20n*SOL)],permitAccounts);
+  const args=[long,bn(SOL),10,intent(2,3,mark),bn(20n*SOL),bn(1)];
+  const delegatedIx=await sdk.openReservedDelegated(market,owner.publicKey,delegate.publicKey,delegate.publicKey,1n,"long",SOL,10,
+    {nonce:2n,sequence:3n,expiresAtSlot:18446744073709551615n,limitPrice:mark,maxOpenFee:SOL},20n*SOL,"fixture");
+  assertWire(delegatedIx,await ix("openReservedDelegated",args,delegatedAccounts(2)));
+  await reject(delegate,"openReservedDelegated",[long,bn(SOL),10,intent(2,3,mark),bn(21n*SOL),bn(1)],delegatedAccounts(2),/Limit/);
+  assert.equal(decode("reservedSession",permit).spent.toString(),"0");
+  const opened=tx(delegate,delegatedIx);assert.ok(opened instanceof TransactionMetadata,opened.meta?.().logs().join("\n"));
+  assert.equal(decode("reservedSession",permit).spent.toString(),String(20n*SOL));
+  await reject(delegate,"openReservedDelegated",[long,bn(SOL),10,intent(3,3,mark),bn(SOL),bn(1)],delegatedAccounts(3),/Budget/);
+  await call(owner,"revokeSession",[bn(1)],{userMargin,session,owner:owner.publicKey});
+  await reject(delegate,"openReservedDelegated",[long,bn(SOL),10,intent(3,3,mark),bn(SOL),bn(1)],delegatedAccounts(3),/WrongGeneration/);
+  const closePermit={userMargin,session,permit,owner:owner.publicKey};
+  assertWire(sdk.closeReservedSession(market,owner.publicKey,1n),await ix("closeReservedSession",[bn(1)],closePermit));
+  await call(owner,"closeReservedSession",[bn(1)],closePermit);assert.equal(svm.getAccount(permit),null);
+  assert.equal(decode("tradePosition",position(2)).reserve.toString(),String(20n*SOL));
+  await call(owner,"closePosition",[bn(2),{sequence:bn(3),expiresAtSlot:deadline,minPayout:bn(0)}],finish(2,owner));
+  assert.equal(readBook().reserved.toString(),"0");
 });
