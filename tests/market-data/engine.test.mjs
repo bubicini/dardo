@@ -663,6 +663,18 @@ test("pinned boost buy-and-burn authenticates paired events and exact transfer/b
       ...(mutate === "missing-event" ? [] : [makeEvent("BoostBuyAndBurnEvent", boost)]),
     ];
     if (mutate === "duplicate") calls.push(makeEvent("BoostBuyAndBurnEvent", boost));
+    if (["close-vault","close-wrong-account","close-wrong-authority","close-to-pool","close-nonempty","close-twice","close-before","extra-transfer"].includes(mutate)) {
+      if (mutate === "close-nonempty") {
+        const updated = Buffer.from(boost); updated.writeBigUInt64LE(1n,192);
+        calls[3] = makeEvent("BoostBuyAndBurnEvent",updated);
+      }
+      const close = ix(TOKEN, [mutate === "close-wrong-account" ? canonical.quoteVault : boostVault,
+        mutate === "close-to-pool" ? canonical.quoteVault : operator,
+        mutate === "close-wrong-authority" ? signer : boostAuthority], Buffer.of(9), 2);
+      if (mutate === "close-before") calls.unshift(close);
+      else if (mutate === "extra-transfer") calls.push(ix(TOKEN,[boostVault,WSOL,canonical.quoteVault,boostAuthority],transfer,2));
+      else { calls.push(close); if (mutate === "close-twice") calls.push(close); }
+    }
     return { slot:477364763, blockTime:1796385340, meta:{err:null, innerInstructions:[{index:0,instructions:calls}]},
       transaction:{signatures:[second],message:{accountKeys:keys,instructions:[parent]}} };
   };
@@ -671,8 +683,13 @@ test("pinned boost buy-and-burn authenticates paired events and exact transfer/b
   assert.equal(trade.fundingSource, "boost-vault");
   assert.equal(trade.userQuote, undefined);
   assert.deepEqual([trade.base,trade.quote,trade.kind,trade.amountProof], [String(base),String(quote),"boost-buy-burn","spl-cpi-burn"]);
-  for (const mutate of ["transfer","burn","buy","event","signer","missing-event","duplicate","wrong-buy-name"])
+  for (const mutate of ["transfer","burn","buy","event","signer","missing-event","duplicate","wrong-buy-name",
+    "close-wrong-account","close-wrong-authority","close-to-pool","close-nonempty","close-twice","close-before","extra-transfer"])
     assert.throws(() => decodeSwaps(build(mutate),second,m,0,observedAmm), /boost/);
+  const closed = decodeSwaps(build("close-vault"),second,m,0,observedAmm);
+  assert.equal(closed.length,1);
+  assert.equal(closed[0].boostVaultClosed,true);
+  assert.deepEqual([closed[0].base,closed[0].quote,closed[0].price],[trade.base,trade.quote,trade.price]);
   assert.throws(() => decodeSwaps(build(),second,m,0,null), /unsupported-boost-revision/);
   const path = join(directory(t),"boost.sqlite");
   let store = storeAt(path);
