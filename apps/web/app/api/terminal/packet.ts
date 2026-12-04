@@ -1,5 +1,5 @@
 import { Connection, Message, PACKET_DATA_SIZE, Transaction, type PublicKey } from "@solana/web3.js";
-import { DARDO_PROGRAM_ID, dardoInstructions, decodeReservedOpen, decodeProfitPolicy, profitPolicyAddress } from "@adaptive-perps/sdk/instructions";
+import { DARDO_PROGRAM_ID, dardoInstructions, decodeReservedOpen, decodeWalletClose, decodeProfitPolicy, profitPolicyAddress } from "@adaptive-perps/sdk/instructions";
 import { marketIdentity } from "@adaptive-perps/sdk/market";
 import { MINT } from "../../r07/live/devnet.ts";
 import { lighthouseProgram } from "../../r07/live/lighthouse.ts";
@@ -31,7 +31,7 @@ async function reviewedMessage(connection: Connection, message: Message, mint: P
   requireRpc(trade.length >= 1 && trade.length <= 3);
   const decoded = trade.map(ix => {
     requireRpc(message.accountKeys[ix.programIdIndex]?.equals(DARDO_PROGRAM_ID));
-    const item = (decodeReservedOpen(ix.data) ?? decode.call(coder, Buffer.from(ix.data))) as { name: string; data: Record<string, unknown> } | null;
+    const item = (decodeReservedOpen(ix.data) ?? decodeWalletClose(ix.data) ?? decode.call(coder, Buffer.from(ix.data))) as { name: string; data: Record<string, unknown> } | null;
     requireRpc(item);
     return item;
   });
@@ -82,10 +82,12 @@ async function reviewedMessage(connection: Connection, message: Message, mint: P
         } else unsigned.add(await sdk.open(market,owner,direction,int(data.margin),leverage,reviewed,"live"));
         break;
       }
-      case "closePosition": {
+      case "closePosition": case "closePositionToWallet": {
+        const toWallet = name === "closePositionToWallet";
+        if (toWallet) requireRpc(process.env.DARDO_PRIVATE_RPC === "1" && process.env.DARDO_WALLET_CLOSE_CANDIDATE === "1");
         const intent = data.intent as Record<string, unknown>;
         requireRpc(intent);
-        unsigned.add(await sdk.close(market, owner, int(data.nonce), {
+        unsigned.add(await (toWallet ? sdk.closeToWallet : sdk.close)(market, owner, int(data.nonce), {
           sequence: int(intent.sequence), expiresAtSlot: int(intent.expiresAtSlot), minPayout: int(intent.minPayout),
         }, "live")); break;
       }
