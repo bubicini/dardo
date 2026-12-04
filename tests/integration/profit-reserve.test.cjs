@@ -128,6 +128,8 @@ test("explicit SOL reserve: dual authorization, >4x payoff, gap cap and isolated
   assert.equal(decode("reservedSession",permit).spent.toString(),"0");
   const opened=tx(delegate,delegatedIx);assert.ok(opened instanceof TransactionMetadata,opened.meta?.().logs().join("\n"));
   assert.equal(decode("reservedSession",permit).spent.toString(),String(20n*SOL));
+  await call(admin,"updateProfitPolicy",[next,{...next,maxPositionReserve:bn(10n*SOL)}],updateAccounts,[risk]);
+  assert.equal(decode("tradePosition",position(2)).reserve.toString(),String(20n*SOL));
   await reject(delegate,"openReservedDelegated",[long,bn(SOL),10,intent(3,3,mark),bn(SOL),bn(1)],delegatedAccounts(3),/Budget/);
   await call(owner,"revokeSession",[bn(1)],{userMargin,session,owner:owner.publicKey});
   await reject(delegate,"openReservedDelegated",[long,bn(SOL),10,intent(3,3,mark),bn(SOL),bn(1)],delegatedAccounts(3),/WrongGeneration/);
@@ -137,4 +139,73 @@ test("explicit SOL reserve: dual authorization, >4x payoff, gap cap and isolated
   assert.equal(decode("tradePosition",position(2)).reserve.toString(),String(20n*SOL));
   await call(owner,"closePosition",[bn(2),{sequence:bn(3),expiresAtSlot:deadline,minPayout:bn(0)}],finish(2,owner));
   assert.equal(readBook().reserved.toString(),"0");
+
+  // Independent *synthetic* publishers exercise the candidate execution
+  // feed, not a claim that Mainnet economic independence is verified.
+  const secondaryOracle=Keypair.generate();assert.ok(svm.airdrop(secondaryOracle.publicKey,700n*SOL) instanceof TransactionMetadata);
+  assert.ok(svm.airdrop(lp.publicKey,500n*SOL) instanceof TransactionMetadata);
+  const base2=Keypair.generate().publicKey;
+  const m2=derive("market",base2,new PublicKey("So11111111111111111111111111111111111111112"),Buffer.from([1,0]));
+  const b2=derive("market-book",m2),l2=derive("lp-vault",m2),v2=derive("margin-vault",m2),f2=derive("fee-vault",m2);
+  const primary2=derive("source-config",m2),legacyFeed=derive("price-feed",m2),dualFeed=derive("dual-price-feed",m2),
+    secondary=derive("dual-source",m2),policy2=derive("profit-policy",m2);
+  const poolA=Keypair.generate().publicKey,poolB=Keypair.generate().publicKey;
+  const sourceA=new PublicKey("pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA"),
+    sourceB=new PublicKey("CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK");
+  let now=2000000000n;
+  function clock(){const c=svm.getClock();c.unixTimestamp=now;svm.setClock(c);}
+  clock();
+  const created=now-2600000n;
+  await call(lp,"proposeMarket",[base2,1],{config,market:m2,proposer:lp.publicKey,systemProgram});
+  await call(admin,"initializeLiveMarket",[10,poolA,sourceA,oracle.publicKey,bn(created),{mainnet:{}}],
+    {config,market:m2,book:b2,lpVault:l2,marginVault:v2,feeVault:f2,source:primary2,feed:legacyFeed,
+      admin:admin.publicKey,riskAuthority:risk.publicKey,systemProgram},[risk]);
+  const lp2=derive("lp-position",m2,lp.publicKey),u2=derive("user-margin",m2,owner.publicKey);
+  await call(lp,"initializeLpPosition",[],{book:b2,lpPosition:lp2,owner:lp.publicKey,systemProgram});
+  await call(lp,"depositLp",[bn(500n*SOL),bn(500n*SOL)],{book:b2,lpPosition:lp2,lpVault:l2,owner:lp.publicKey,systemProgram});
+  await call(owner,"initializeUserMargin",[],{book:b2,userMargin:u2,owner:owner.publicKey,systemProgram});
+  await call(owner,"depositMargin",[bn(10n*SOL)],{book:b2,userMargin:u2,marginVault:v2,owner:owner.publicKey,systemProgram});
+  const pc2={config,book:b2,policy:policy2,admin:admin.publicKey,riskAuthority:risk.publicKey,systemProgram};
+  const lowLimits={...limits,maxLeverage:10};
+  await call(admin,"initializeProfitPolicy",[lowLimits],pc2,[risk]);
+  const dualInit={config,book:b2,primary:primary2,secondary,feed:dualFeed,admin:admin.publicKey,riskAuthority:risk.publicKey,systemProgram};
+  const proof=Array.from({length:32},()=>1);
+  await reject(admin,"initializeDualSource",[poolB,sourceA,secondaryOracle.publicKey,bn(created),100,10,proof],dualInit,/WrongSource/,[risk]);
+  await call(admin,"initializeDualSource",[poolB,sourceB,secondaryOracle.publicKey,bn(created),100,10,proof],dualInit,[risk]);
+  const {systemProgram:unused,...update2}=pc2;
+  await call(admin,"updateProfitPolicy",[lowLimits,limits],update2,[risk]);
+  const active2={config,book:b2,lpVault:l2,feed:dualFeed,admin:admin.publicKey};
+  await reject(admin,"activateMarket",[],{...active2,feed:legacyFeed},/InvalidFeed/);
+  await reject(admin,"activateMarket",[],active2,/Warmup/);
+  const publishers={primary:primary2,secondary,feed:dualFeed,primaryPublisher:oracle.publicKey,secondaryPublisher:secondaryOracle.publicKey};
+  let seq=0n;const mark2=1000000000n;
+  const observation=(pool,sourceProgram,mark)=>({pool,sourceProgram,version:1,network:{mainnet:{}},sourceSlot:bn(1000n+seq),
+    timestamp:bn(now),sequence:bn(seq),mark:bn(mark),depth:bn(50n*SOL),volatilityBps:0,sourceValid:true});
+  const publishDual=async(secondMark=mark2)=>{
+    seq++;now+=5n;clock();
+    await call(oracle,"updateDualPrice",[observation(poolA,sourceA,mark2),observation(poolB,sourceB,secondMark)],publishers,[secondaryOracle]);
+  };
+  seq++;now+=5n;clock();
+  await reject(oracle,"updateDualPrice",[observation(poolA,sourceA,mark2),observation(poolB,sourceB,mark2)],
+    {...publishers,secondaryPublisher:keeper.publicKey},/ConstraintRaw/,[keeper]);seq--;
+  for(let n=0;n<63;n++)await publishDual();
+  await call(admin,"activateMarket",[],active2);
+  const pos2=derive("position",u2,bn(0).toArrayLike(Buffer,"le",8));
+  const trade2={config,book:b2,lpVault:l2,marginVault:v2,feeVault:f2,feed:dualFeed,userMargin:u2,position:pos2,
+    owner:owner.publicKey,rentPayer:owner.publicKey,systemProgram};
+  const args2=[long,bn(SOL),100,intent(0,seq,mark2),bn(200n*SOL)];
+  await reject(owner,"openReservedPosition",args2,{trade:{...trade2,feed:legacyFeed},policy:policy2},/InvalidFeed/);
+  const dualOpen=await sdk.openReserved(m2,owner.publicKey,"long",SOL,100,
+    {nonce:0n,sequence:seq,expiresAtSlot:18446744073709551615n,limitPrice:mark2,maxOpenFee:SOL},200n*SOL,"dual");
+  assertWire(dualOpen,await ix("openReservedPosition",args2,{trade:trade2,policy:policy2}));
+  const opened2=tx(owner,dualOpen);assert.ok(opened2 instanceof TransactionMetadata,opened2.meta?.().logs().join("\n"));
+  const finish2={book:b2,lpVault:l2,marginVault:v2,feeVault:f2,feed:dualFeed,userMargin:u2,position:pos2,owner:owner.publicKey,actor:keeper.publicKey};
+  await publishDual(mark2*102n/100n);
+  await reject(keeper,"settlePosition",[bn(0)],{...finish2,feed:legacyFeed},/InvalidFeed/);
+  await reject(keeper,"settlePosition",[bn(0)],finish2,/Halted/);
+  assert.equal(decode("tradePosition",pos2).reserve.toString(),String(200n*SOL));
+  for(let n=0;n<63;n++)await publishDual();
+  const closeIx=await sdk.close(m2,owner.publicKey,0n,{sequence:seq,expiresAtSlot:18446744073709551615n,minPayout:0n},"dual");
+  const closed2=tx(owner,closeIx);assert.ok(closed2 instanceof TransactionMetadata,closed2.meta?.().logs().join("\n"));
+  assert.equal(decode("marketBook",b2).reserved.toString(),"0");
 });
