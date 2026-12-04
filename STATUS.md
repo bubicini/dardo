@@ -91,3 +91,9 @@ PR #1 exact head 319d7d0/base b4df55a passed CI 47059012685 (all steps including
 - **PASS** Se recuperó el árbol local de `review/gate5b-integration`. El ejecutable Devnet de Lighthouse coincide byte por byte con la compilación bloqueada de `aea9d5a9197d1cec4c4a8da22442c1b73da1085a`. Phantom y Solflare comparten el presupuesto revisado, la verificación Ed25519 y la política limitada a aserciones de lamports del ejecutable comprobado.
 - **PASS** `pnpm -r typecheck`, `pnpm build:web`, `pnpm test:math` con 12 pruebas Python, 9 Rust y 110 Node, 25 pruebas Playwright con el ELF verificado y 18 comparaciones de R07. Chromium verificó el estilo de autocompletado con el pseudoestado emulado. Queda pendiente verificar el llenado desde un perfil guardado.
 - **PENDIENTE** La aceptación física en Devnet requiere recibos y reconciliación independientes para ambas extensiones. Se conservó el bloqueo conocido de Agave nativo en Cloud sin repetir la prueba. La [evidencia de compilación, matriz por proveedor y captura](docs/checkpoints/gate-5c-signing-compat.md) documenta cómo reproducir y cerrar las verificaciones.
+
+## Gate 5C-S.1 — 3 dic. 2026, Ciudad de México
+
+- **PASS físico del owner** Phantom completó el ciclo LP de 0.05 SOL en Devnet con recibos de depósito y retiro. La evidencia aportada no contiene Lighthouse.
+- **FAIL físico del owner** Solflare rechazó dos retornos con `compute budget changed`. La cifra de 23.000 lamports fue una estimación de la extensión. Faltan el presupuesto firmado y la reconciliación independiente de los intentos.
+- **PENDIENTE** Diagnóstico del retorno físico de Solflare y decisión del supervisor si se requiere otra política de costes. Gate 5C-S y Gate 5 siguen abiertos. [Checkpoint Gate 5C-S.1](docs/checkpoints/gate-5c-s1.md)
