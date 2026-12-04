@@ -97,7 +97,7 @@ async function main() {
   const rpc = env.HELIUS_API_KEY && governor && file ? mainnetRead(env.HELIUS_API_KEY, governor) : null;
   const pins = rpc ? JSON.parse(readFileSync(file, "utf8")) : null;
   let server;
-  const source = rpc ? sourceEngine(rpc, store, compatibility(rpc, pins), () => server?.change()) : null;
+  const source = rpc ? sourceEngine(rpc, store, compatibility(rpc, pins), mint => server?.change(mint)) : null;
   if (mode === "once" || shadow) {
     if (!source) throw new Error("developer-mainnet-unconfigured");
     await rpc("getGenesisHash", [], 1);

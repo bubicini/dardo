@@ -87,7 +87,7 @@ function receipt({ swaps = ["buy", "sell"], nested = false, multi = false, mutat
     data.set(userBase.toBuffer(), 176);
     data.set(userQuote.toBuffer(), 208);
     if (!retained) { data.set(feeWallet.toBuffer(), 240); data.set(feeVault.toBuffer(), 272); }
-    data.set(creator.toBuffer(), 304);
+    if (creatorFee) data.set(creator.toBuffer(), 304);
     data.writeBigUInt64LE(feeRate, 336);
     data.writeBigUInt64LE(creatorFee, 344);
     if (side === "buy") { data.writeUInt32LE(instruction.length, 393); data.set(instruction, 397); }
@@ -114,7 +114,8 @@ function receipt({ swaps = ["buy", "sell"], nested = false, multi = false, mutat
         BigInt(mutate === "quote-cpi"))] :
       [move(userBase, canonical.baseVault, signer, canonical.base, base),
         move(canonical.quoteVault, userQuote, canonical.pool, WSOL, user)];
-    if (!retained) transfers.push(fee(feeVault, protocol - buyback), fee(creatorVault, creatorFee));
+    if (!retained && protocol > buyback) transfers.push(fee(feeVault, protocol - buyback));
+    if (!retained && creatorFee) transfers.push(fee(creatorVault, creatorFee));
     if (buyback) transfers.push(fee(mutate === "buyback-destination" ? feeVault : buybackVault, buyback));
     if (mutate === "nested-cpi") transfers.push(ix(key(91), [], Buffer.of(0), depth),
       { ...move(canonical.quoteVault, feeVault, canonical.pool, WSOL, 6n), stackHeight: depth + 1 });
@@ -217,6 +218,10 @@ test("receipt amounts from the handoff, each direct discriminator and Token-2022
     ["sell_v2", "3270700000", "1033626064", "1030525183", "258407"]);
   const bad = receipt({ swaps: ["sell"], sellVariant: "sell_v2", extra: 89, amounts: retainedEvidence, canonical, mutate: "buyback-destination" });
   assert.throws(() => decodeSwaps(bad, second, independent, 0, observedAmm), /swap-cpi-amount-mismatch/);
+  const noCreator = receipt({ swaps: ["buy"], extra: 89, amounts: {
+    base: 2_000_000n, gross: 2000n, lp: 4n, protocol: 1n, creator: 0n,
+  } });
+  assert.equal(decodeSwaps(noCreator, second, market, 0, observedAmm)[0].userQuote, "2005");
   for (const variant of ["buy", "buy_v2"]) {
     const [event] = decodeSwaps(receipt({ swaps: ["buy"], variant, extra: 89 }), second, market, 0, observedAmm);
     assert.equal(event.instruction, variant);

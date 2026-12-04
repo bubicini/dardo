@@ -4,7 +4,6 @@ import { INTERVALS, assert } from "./wire.mjs";
 const schema = `
   CREATE TABLE IF NOT EXISTS markets (mint TEXT PRIMARY KEY, pool TEXT UNIQUE, symbol TEXT, name TEXT, data TEXT);
   CREATE TABLE IF NOT EXISTS migration_catalog (mint TEXT PRIMARY KEY, slot INTEGER NOT NULL, data TEXT NOT NULL);
-  CREATE INDEX IF NOT EXISTS migration_catalog_slot ON migration_catalog(slot DESC, mint);
   CREATE TABLE IF NOT EXISTS checkpoints (key TEXT PRIMARY KEY, json TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS discovery_quarantine (mint TEXT PRIMARY KEY, revision TEXT NOT NULL, reason TEXT NOT NULL, checked INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS swaps (
@@ -42,7 +41,6 @@ export function storeAt(path) {
   const saveMarket = db.prepare("INSERT OR REPLACE INTO markets VALUES(?,?,?,?,?)");
   const saveProof = db.prepare("INSERT OR IGNORE INTO migration_catalog VALUES(?,?,?)");
   const readProof = db.prepare("SELECT data FROM migration_catalog WHERE mint=?");
-  const readProofs = db.prepare("SELECT data FROM migration_catalog ORDER BY slot DESC, mint LIMIT 128 OFFSET ?");
   const receipts = db.prepare(`SELECT signature,outer_ix AS outer,inner_ix AS inner,slot,ordinal AS ordinal,time,price,quote,base,side
     FROM swaps WHERE mint=? AND slot<=? ORDER BY slot DESC,ordinal DESC,outer_ix DESC,inner_ix DESC LIMIT 100`);
   const quarantined = db.prepare("SELECT reason FROM discovery_quarantine WHERE mint=? AND revision=? AND checked>=?");
@@ -80,14 +78,13 @@ export function storeAt(path) {
     quarantineReason(mint, revision) { return quarantined.get(mint, revision, Date.now() - 600_000)?.reason ?? null; },
     quarantine(mint, revision, reason) { quarantine.run(mint, revision, reason, Date.now()); trimQuarantine.run(); },
     proof(mint) { return JSON.parse(readProof.get(mint)?.data ?? "null"); },
-    proofs(offset = 0) { return readProofs.all(offset).map(row => JSON.parse(row.data)); },
     saveProof(item) { saveProof.run(item.mint, item.slot, JSON.stringify(item)); },
     search(query, offset = 0) { return find.all(query.toLowerCase(), query.toLowerCase(), query, query, offset).map(row => JSON.parse(row.data)); },
     trades(mint, throughSlot) { return receipts.all(mint, throughSlot); },
     register(item) {
       saveMarket.run(item.mint, item.pool, item.symbol, item.name, JSON.stringify(item));
     },
-    apply(mint, events, coverage, sync, refreshed = null) {
+    apply(mint, events, coverage, sync, refreshed = null, historical = null) {
       db.exec("BEGIN IMMEDIATE");
       try {
         for (const event of events) {
@@ -97,6 +94,7 @@ export function storeAt(path) {
         }
         set(`coverage:${mint}`, coverage);
         set(`sync:${mint}`, sync);
+        if (historical) set(`backfill:${mint}`, historical);
         if (refreshed) saveMarket.run(refreshed.mint, refreshed.pool, refreshed.symbol, refreshed.name, JSON.stringify(refreshed));
         db.exec("COMMIT");
       } catch (error) {

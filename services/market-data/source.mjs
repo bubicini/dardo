@@ -20,7 +20,7 @@ const signaturePattern = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
 const historyPage = 12;
 const known = new Map([[TROLL, TROLL_MIGRATION]]);
 class UnsupportedDiscoveryCandidate extends Error {}
-const unsupportedLayouts = new Set(["unsupported-mint", "unsupported-pool-layout", "unsupported-pool-mode", "invalid-token-2022-layout", "invalid-token-2022-metadata", "empty-or-dust-reserves", "swaps-disabled", "unbacked-quote-reserve", "out-of-range-price-or-depth"]);
+const unsupportedLayouts = new Set(["unsupported-mint", "unsupported-pool-layout", "unsupported-pool-mode", "invalid-token-2022-layout", "invalid-token-2022-metadata", "empty-or-dust-reserves", "swaps-disabled", "unbacked-quote-reserve", "out-of-range-price-or-depth", "invalid-vault", "unbacked-wsol", "noncanonical-pool"]);
 class ProviderError extends Error {
   constructor(reason, delay) { super(reason); this.delay = delay; }
 }
@@ -300,7 +300,7 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
     }
   }
 
-  async function resolve(mint) {
+  async function resolve(mint, { referenceSeed = true } = {}) {
     const existing = store.market(mint);
     if (existing) return existing;
     if (resolving.has(mint)) return resolving.get(mint);
@@ -310,7 +310,7 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
       const expected = canonicalPool(new PublicKey(mint));
       const saved = store.proof(mint);
       if (saved) return (await register(saved, checked)).market ?? null;
-      const seed = known.get(mint);
+      const seed = referenceSeed && known.get(mint);
       if (seed) {
         const proofs = await proofFrom(seed);
         const match = proofs.find(proof => proof.mint === mint && proof.pool === String(expected.pool));
@@ -388,10 +388,11 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
   async function page(address, key, checked, consume) {
     const old = store.get(key) ?? {};
     const priority = key.startsWith("sync:") ? 2 : 3;
-    const watermark = old.flight?.watermark ?? await rpc("getSlot", [finalized], priority);
+    let watermark = old.flight?.watermark ?? await rpc("getSlot", [finalized], priority);
     assert(Number.isSafeInteger(watermark) && (old.flight || watermark >= checked.context), "invalid-finalized-watermark");
     const rows = await history(address, old.flight?.before, Math.max(watermark, checked.context), priority);
     validateRows(rows, old.flight?.before);
+    if (!old.flight && rows.length) watermark = Math.max(watermark, rows[0].slot);
     const anchor = rows.findIndex(row => row.signature === old.head);
     const unseen = anchor < 0 ? rows : rows.slice(0, anchor);
     const oldest = unseen.at(-1);
@@ -413,10 +414,14 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
     const key = `sync:${mint}`;
     try {
       const checked = await verify();
+      const historyFloorSlot = Math.max(item.slot, checked.revisions[1].slot);
+      let oldestCovered;
       const result = await page(item.pool, key, checked, async rows => {
         const output = [];
         for (const row of rows) {
-          if (row.err || row.slot < item.slot) continue;
+          if (row.slot < historyFloorSlot) break;
+          oldestCovered = row;
+          if (row.err) continue;
           const observation = await receipt(row);
           output.push(...(await verifiedSwaps(observation, row.signature, item, checked)).events);
         }
@@ -425,12 +430,14 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
       const refreshed = result.caughtUp ? await reserves(item, checked) : null;
       await verify(true);
       const prior = store.get(`coverage:${mint}`);
-      const since = prior?.since ?? (Number.isSafeInteger(result.oldest?.blockTime)
-        ? result.oldest.blockTime + 1
+      const since = prior?.since ?? (Number.isSafeInteger(oldestCovered?.blockTime)
+        ? oldestCovered.blockTime + 1
         : item.slot >= checked.revisions[1].slot ? item.time : result.clock);
-      store.apply(mint, result.events, { since, through: result.clock ?? prior?.through ?? null,
-        gap: !result.caughtUp, verifiedAt: result.caughtUp ? Date.now() : prior?.verifiedAt ?? null }, result.next, refreshed);
-      if (!prior && result.oldest) store.set(`backfill:${mint}`, { before: result.oldest.signature });
+      const historical = !prior && result.oldest ? {
+        before: result.oldest.signature, done: result.oldest.slot < historyFloorSlot,
+      } : null;
+      store.apply(mint, result.events, { since, historyFloorSlot, through: result.clock ?? prior?.through ?? null,
+        gap: !result.caughtUp, verifiedAt: result.caughtUp ? Date.now() : prior?.verifiedAt ?? null }, result.next, refreshed, historical);
       if (refreshed || result.events.length || !prior || prior.gap !== !result.caughtUp) changed(mint);
       return { events: result.events.length, caughtUp: result.caughtUp };
     } catch (error) {
@@ -459,9 +466,8 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
     const oldest = eligible.at(-1);
     const finished = rows.length < historyPage || eligible.length !== rows.length;
     const since = Number.isSafeInteger(oldest?.blockTime) ? Math.min(coverage.since, oldest.blockTime + 1) : coverage.since;
-    store.apply(mint, events, { ...coverage, since }, store.get(`sync:${mint}`));
     const next = rows.at(-1)?.signature ?? progress.before;
-    store.set(`backfill:${mint}`, { before: next, done: finished });
+    store.apply(mint, events, { ...coverage, since }, store.get(`sync:${mint}`), null, { before: next, done: finished });
     changed(mint);
     return { before: progress.before, next, rows: rows.length, eligible: eligible.length, events: events.length, finished };
   }

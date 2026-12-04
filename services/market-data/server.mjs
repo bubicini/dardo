@@ -32,8 +32,9 @@ export function marketServer(store, { source, status = () => ({ open: false }), 
     else client.write(payload);
   }
 
-  function publish() {
+  function publish(mints) {
     for (const group of groups.values()) {
+      if (mints && !mints.has(group.mint)) continue;
       const next = read(group.mint, group.timeframe, true);
       if (!next) continue;
       const prior = group.last;
@@ -49,13 +50,22 @@ export function marketServer(store, { source, status = () => ({ open: false }), 
     }
   }
 
-  let queued = false;
-  function change() {
-    snapshots.clear();
-    if (!queued) {
-      queued = true;
-      setTimeout(() => { queued = false; publish(); }, 40).unref();
+  const dirty = new Set();
+  let pendingPublish, allDirty = false;
+  function change(mint) {
+    if (mint) {
+      dirty.add(mint);
+      for (const interval of Object.keys(INTERVALS)) snapshots.delete(groupKey(mint, interval));
+    } else {
+      allDirty = true;
+      snapshots.clear();
     }
+    pendingPublish ??= setTimeout(() => {
+      pendingPublish = undefined;
+      publish(allDirty ? undefined : dirty);
+      dirty.clear();
+      allDirty = false;
+    }, 40).unref();
   }
   const heartbeat = setInterval(() => {
     publish();
@@ -92,7 +102,7 @@ export function marketServer(store, { source, status = () => ({ open: false }), 
         const markets = store.search(q, offset);
         const proof = asAddress(q) && store.proof?.(q);
         return json(res, 200, { markets, nextOffset: markets.length === 128 ? offset + 128 : null,
-          ...(proof && { discovery: { ...proof, dataVerified: Boolean(store.market(q)) } }),
+          ...(proof && { discovery: { ...proof, reservesRecorded: Boolean(store.market(q)) } }),
           state: source?.healthy() ? "live" : "stale" });
       }
       const mint = asAddress(url.searchParams.get("mint")) ?? (url.searchParams.has("mint") ? null : TROLL);
@@ -129,6 +139,6 @@ export function marketServer(store, { source, status = () => ({ open: false }), 
       else res.destroy();
     }
   });
-  server.on("close", () => clearInterval(heartbeat));
+  server.on("close", () => { clearInterval(heartbeat); clearTimeout(pendingPublish); });
   return { server, change, viewers: () => viewers };
 }

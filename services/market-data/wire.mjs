@@ -165,18 +165,23 @@ function reconciledAmounts(payload, tail, target) {
 
   // SDK 2.1.0 exactQuoteInFees rounds fees against the floor-divided budget
   // before shaving any rounding excess from the net used for the swap.
-  const totalBps = lpBps + protocolBps + creatorBps;
+  // The SDK applies a zero creator rate for the default coin creator.
+  const creatorRate = keyAt(payload, 304) === zeroKey ? 0n : creatorBps;
+  const totalBps = lpBps + protocolBps + creatorRate;
   const feeBasis = exactIn ? arg1 * 10000n / (10000n + totalBps) : gross;
   const feeTotal = lp + protocol + creator;
   const excess = feeBasis + feeTotal > arg1 ? feeBasis + feeTotal - arg1 : 0n;
   assert(gross > 0n && base > 0n && userAmount > 0n && buyback <= protocol && totalBps < 10000n &&
-    lp === ceilFee(feeBasis, lpBps) && protocol === ceilFee(feeBasis, protocolBps) && creator === ceilFee(feeBasis, creatorBps) &&
+    lp === ceilFee(feeBasis, lpBps) && protocol === ceilFee(feeBasis, protocolBps) && creator === ceilFee(feeBasis, creatorRate) &&
     eventVault === (buy ? gross + lp : gross - lp) &&
     userAmount === (buy ? gross + feeTotal : gross - feeTotal) &&
     (exactIn ? gross === feeBasis - excess && userAmount <= arg1 && base >= arg2 :
       base === arg1 && (buy ? userAmount <= arg2 : userAmount >= arg2)) &&
     [...expected.values()].every(row => row.amount === 0n), "swap-cpi-amount-mismatch");
-  return { base, quote: gross, instruction: trade.name, userQuote: String(userAmount), buyback: String(buyback) };
+  const vaultQuote = buy ? poolAmount :
+    retained ? userAmount + buyback : eventVault;
+  return { base, quote: gross, instruction: trade.name, userQuote: String(userAmount),
+    vaultQuote: String(vaultQuote), buyback: String(buyback) };
 }
 
 function swapEvent(payload, side, market, user, target, receiptSlot, revision) {
@@ -201,7 +206,14 @@ function swapEvent(payload, side, market, user, target, receiptSlot, revision) {
   let base = payload.readBigUInt64LE(8), quote = payload.readBigUInt64LE(56), evidence;
   if (reconciled) {
     assert(!target.ambiguous, "ambiguous-swap-cpi");
-    evidence = reconciledAmounts(payload, tail, target);
+    try { evidence = reconciledAmounts(payload, tail, target); }
+    catch (error) {
+      error.swapInstruction = target.trade.name;
+      error.amountProof = Object.fromEntries([["base", 8], ["eventQuote", 56], ["lpFee", 72], ["protocolFee", 88],
+        ["eventVault", 96], ["eventUser", 104], ["creatorFee", 344],
+        ...(extra >= 32 ? [["buyback", tail + 24]] : [])].map(([field, offset]) => [field, String(payload.readBigUInt64LE(offset))]));
+      throw error;
+    }
     ({ base, quote } = evidence);
   }
   assert(base > 0n && quote > 0n, "zero-swap");
@@ -209,7 +221,7 @@ function swapEvent(payload, side, market, user, target, receiptSlot, revision) {
   assert(price > 0n, "swap-below-price-resolution");
   return { base: String(base), quote: String(quote), price: String(price), side,
     ...(evidence && { amountProof: "spl-cpi", instruction: evidence.instruction,
-      userQuote: evidence.userQuote, buyback: evidence.buyback }) };
+      userQuote: evidence.userQuote, vaultQuote: evidence.vaultQuote, buyback: evidence.buyback }) };
 }
 
 export function decodeSwaps(tx, signature, market, order, revision) {

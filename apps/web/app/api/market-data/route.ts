@@ -14,14 +14,19 @@ export async function GET(request: NextRequest) {
   if (params.toString() === "status=1") {
     return Response.json({ required: workerRequired, open: await exposureAvailable() }, { headers });
   }
-  if ([...params.keys()].some(name => !["mint", "interval", "stream", "q", "resolve"].includes(name) ||
+  if ([...params.keys()].some(name => !["mint", "interval", "stream", "q", "resolve", "offset", "history", "through"].includes(name) ||
       params.getAll(name).length !== 1)) return Response.json({ error: "invalid_query" }, { status: 400, headers });
   const isCatalog = params.has("q");
   const query = params.get("q") ?? "";
   const mint = params.get("mint");
   const interval = params.get("interval");
+  const history = params.get("history") === "1";
+  const offset = params.get("offset"), through = params.get("through");
   if ((mint !== null && !key.test(mint)) || (interval !== null && !intervals.has(interval)) || query.length > 44 ||
-      (isCatalog && (mint !== null || interval !== null || params.has("stream"))) ||
+      (isCatalog && (mint !== null || interval !== null || params.has("stream") || params.has("history"))) ||
+      (offset !== null && (!isCatalog || !/^\d{1,7}$/.test(offset))) ||
+      (through !== null && (!history || !/^\d{1,14}$/.test(through))) ||
+      (params.has("history") && (!history || !mint || params.has("stream"))) ||
       (params.has("resolve") && (!isCatalog || params.get("resolve") !== "1" || !key.test(query)))) {
     return Response.json({ error: "invalid_query" }, { status: 400, headers });
   }
@@ -31,11 +36,11 @@ export async function GET(request: NextRequest) {
   const stream = params.get("stream") === "1";
   if (!workerRequired) {
     if (stream) return new Response(null, { status: 204, headers });
-    return Response.json(isCatalog ? { markets: [], state: "stale" } :
+    return Response.json(isCatalog ? { markets: [], state: "stale" } : history ? { mint, coverage: null, trades: [] } :
       { mint, timeframe: interval, state: "stale", candles: [], spot: null, coverage: null, metrics: null }, { headers });
   }
   try {
-    const upstream = await workerRequest(isCatalog ? "/catalog" : stream ? "/stream" : "/snapshot", params,
+    const upstream = await workerRequest(isCatalog ? "/catalog" : history ? "/trades" : stream ? "/stream" : "/snapshot", params,
       stream ? request.signal : AbortSignal.any([request.signal, AbortSignal.timeout(params.has("resolve") ? 12_000 : 2500)]));
     const type = upstream.headers.get("content-type") ?? "";
     if (!type.startsWith("application/json") && !type.startsWith("text/event-stream")) throw new Error("bad_feed_type");
