@@ -94,7 +94,17 @@ function tokenAmount(info, mint, pool, native, program = TOKEN) {
   return amount;
 }
 
-export function decodeSnapshot(expected, [poolInfo, baseInfo, quoteInfo, baseVault, quoteVault, configInfo]) {
+export function decodeSnapshot(expected, values) {
+  return decodePoolSnapshot(expected, values, false);
+}
+
+// Observation only: sourceEngine must verify the exact reviewed AMM revision.
+// Never use this entry point for the signed price relay or risk admission.
+export function decodeObservationSnapshot(expected, values) {
+  return decodePoolSnapshot(expected, values, true);
+}
+
+function decodePoolSnapshot(expected, [poolInfo, baseInfo, quoteInfo, baseVault, quoteVault, configInfo], observationOnly) {
   const data = account(poolInfo, AMM, 243);
   const config = account(configInfo, AMM, 57);
   const baseProgram = expected.baseProgram ?? TOKEN;
@@ -113,7 +123,9 @@ export function decodeSnapshot(expected, [poolInfo, baseInfo, quoteInfo, baseVau
   data.copy(extended, 0, 0, 287);
   const virtual = (extended.readBigInt64LE(253) << 64n) | extended.readBigUInt64LE(245);
   const accrued = extended.readBigUInt64LE(271) + extended.readBigUInt64LE(279);
-  check(virtual <= 0n && extended.subarray(243, 245).every(byte => byte === 0)
+  const boosted = virtual + accrued > 0n;
+  check((virtual <= 0n || (observationOnly && boosted && data.length >= 287))
+    && extended.subarray(243, 245).every(byte => byte === 0)
     && extended.subarray(261, 271).every(byte => byte === 0), "unsupported-pool-mode");
   check(config.subarray(0, 8).equals(Buffer.from([149,8,156,202,160,252,176,217]))
     && (config[56] & 24) === 0, "swaps-disabled");
@@ -126,12 +138,15 @@ export function decodeSnapshot(expected, [poolInfo, baseInfo, quoteInfo, baseVau
   const effective = sol + virtual;
   const physical = sol - accrued;
   check(effective > 0n && physical > 0n, "unbacked-quote-reserve");
+  if (observationOnly) check(effective <= 0xffffffffffffffffn, "out-of-range-price-or-depth");
   const mark = effective * 10n ** BigInt(9 + mint[44]) / base;
   // Floor of 49 bps of quote reserves is below both fee-free one-percent
   // curve movements. Excludes fee top-ups, flash liquidity and auxiliary pools.
   const depth = (effective < physical ? effective : physical) * 49n / 10_000n;
   check(mark > 0n && mark <= PRICE_MAX && depth > 0n, "out-of-range-price-or-depth");
-  return { mark, depth, base, sol, decimals: mint[44], ...(embeddedMetadata && { embeddedMetadata }) };
+  return { mark, depth, base, sol, decimals: mint[44],
+    ...(observationOnly && { poolMode: boosted ? "boosted-observation" : "standard-observation" }),
+    ...(embeddedMetadata && { embeddedMetadata }) };
 }
 
 export function migrationTime(tx, expected) {
