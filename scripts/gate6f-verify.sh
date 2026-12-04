@@ -29,3 +29,8 @@ node services/deploy/gate6f-preflight.mjs "$DARDO_PREVIOUS_ELF" "$DARDO_CANDIDAT
 echo GATE6F_UPGRADE_PREFLIGHT_COMPLETE
 node services/market-data/troll-pilot-source.mjs
 echo GATE6F_STRICT_SOURCE_PREFLIGHT_COMPLETE
+test -z "$(git status --porcelain)"
+jq -n --arg commit "$(git rev-parse HEAD)" --arg sha256 "$DARDO_PILOT_ELF_SHA" \
+  --arg idlSha "$(sha256sum "$DARDO_PILOT_IDL" | awk '{print $1}')" \
+  '{commit:$commit,sha256:$sha256,idlSha:$idlSha,localAcceptance:"GATE6F_DEVNET_PILOT_LOCAL_PASS",sourcePreflight:"TROLL_STRICT_SOURCE_PASS"}' > "$OUT/review.json"
+echo GATE6F_READY_FOR_OWNER_UPGRADE
