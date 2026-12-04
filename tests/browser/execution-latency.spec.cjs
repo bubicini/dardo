@@ -112,7 +112,7 @@ test("a renewed review never silently widens the approved entry limit", async ({
   await page.getByRole("dialog", { name: "Connect wallet" }).getByRole("button", { name: "Phantom", exact: true }).click();
   await expect(page.locator("#connect")).toHaveText("Phantom");
   await page.getByLabel("Margin in SOL", { exact: true }).fill("0.5");
-  const dialog = await review(page, "Review long");
+  const dialog = await review(page, "Open Long");
   for (let i = 0; i < 4; i++) {
     fixture.advanceSlots(20);
     await fixture.publish(1_000_000_000_100n);
