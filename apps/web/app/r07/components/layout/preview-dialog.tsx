@@ -7,6 +7,7 @@ export type DialogContent = {
   details?: readonly (readonly [string, string])[];
   detailNote?: string;
   compact?: boolean;
+  isTrade?: boolean;
   onConfirm?: () => void;
   confirmLabel?: string;
   actions?: readonly { label: string; disabled?: boolean; icon?: string; note?: string; run: () => void }[];
@@ -26,6 +27,7 @@ export function PreviewDialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const open = content !== null;
+  const direction = content?.isTrade ? (/\bSHORT\b/.test(content.title) ? "short" : "long") : undefined;
   useEffect(() => {
     const dialog = ref.current;
     if (open && dialog && !dialog.open) dialog.showModal();
@@ -37,11 +39,13 @@ export function PreviewDialog({
       id="dialog"
       className={content?.actions ? "wallet-chooser" : content?.compact ? "compact-review" : undefined}
       ref={ref}
+      data-trade-side={direction}
       aria-labelledby="dialogTitle"
       aria-describedby="dialogText"
       onClose={(event) => { if (!event.currentTarget.open) onClose(); }}
       onCancel={(event) => { if (content?.busy) event.preventDefault(); }}
     >
+      {direction && <div className="review-market"><span>TROLL / SOL</span><span>Devnet</span></div>}
       <h2 id="dialogTitle">{content?.title}</h2>
       <p className="muted" id="dialogText">
         {content?.description}
@@ -53,14 +57,14 @@ export function PreviewDialog({
         hidden={!content?.rows}
       >
         {content?.rows?.map(([label, value]) => (
-          <div className="row between" key={label}>
+          <div className="row between" key={label} data-total={label === "Maximum total debit" || undefined}>
             <span>{label}</span>
             <b>{value}</b>
           </div>
         ))}
       </div>
       {content?.details && <details key={`details:${content.title}`} className="review-advanced">
-        <summary>Review details</summary>
+        <summary>Fees &amp; execution details</summary>
         {content.details.map(([label, value]) => <div className="row between" key={label}><span>{label}</span><b>{value}</b></div>)}
         {content.detailNote && <p>{content.detailNote}</p>}
       </details>}
