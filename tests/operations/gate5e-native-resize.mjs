@@ -88,6 +88,16 @@ try {
     ["upgrade", next.key, previous, candidate], ["rollback", recovery.key, candidate, previous],
   ]) {
     const before = await read(from);
+    // A genesis deployment or a just-finalized upgrade cannot be upgraded
+    // in its own slot. Wait for a strictly newer finalized bank before
+    // quoting the blockhash and simulating either direction.
+    let executionSlot = await connection.getSlot("finalized");
+    for (let i = 0; executionSlot <= before.slot && i < 120; i++) {
+      await sleep(500);
+      executionSlot = await connection.getSlot("finalized");
+    }
+    assert.ok(executionSlot > before.slot, "No newer finalized bank after deployment");
+    console.log(JSON.stringify({ stage: stage + "-ready", deploymentSlot: before.slot, finalizedSlot: executionSlot }));
     const bufferInfo = await connection.getAccountInfo(buffer);
     verifyBuffer(bufferInfo, to, authority.publicKey);
     const payerBefore = await connection.getBalance(payer.publicKey);
