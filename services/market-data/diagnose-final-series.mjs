@@ -129,7 +129,13 @@ function inspect(tx, candidatePools) {
       // Only short instruction arguments, never raw full transactions.
       ...(event === null && ix.data.length <= 64 ? { argsHex: ix.data.subarray(8).toString("hex") } : {}),
       ...(["BoostBuyAndBurnEvent", "InitBoostEvent"].includes(eventNames[event]) && ix.data.length <= 256 ?
-        { eventPayloadHex: ix.data.subarray(16).toString("hex") } : {}) }];
+        { eventPayloadHex: ix.data.subarray(16).toString("hex") } : {}),
+      ...(eventNames[event] === "BuyEvent" && ix.data.length === 520 ? {
+        buyFields: Object.fromEntries([["timestamp",0],["base",8],["quote",56],["lpFee",72],["protocolFee",88],
+          ["vaultQuote",96],["userQuote",104],["creatorFee",344],["cashback",423],["buyback",439],["holder",480]]
+          .map(([field,offset]) => [field,String(ix.data.readBigUInt64LE(16+offset))])),
+        buyName: ix.data.subarray(16+397,16+415).toString("utf8"),
+      } : {}) }];
   });
 }
 function capture(mint) {
@@ -185,6 +191,9 @@ try {
       if (item.pool === originalPool && blockerCandidates.includes(item.pool)) {
         try {
           const decoded = decodeSwaps(tx, blocker.signature, item, 0, checked.revisions[1]);
+          assert(decoded.length === 1 && decoded[0].kind === "boost-buy-burn" &&
+            decoded[0].amountProof === "spl-cpi-burn" && decoded[0].base === "3231843657" &&
+            decoded[0].quote === "766048280" && decoded[0].side === "buy", "boost-evidence-mismatch");
           emit("ORIGINAL_RECEIPT_DECODED", { mint: item.mint, pool: item.pool, count: decoded.length, evidence: decoded });
           originalResolved = true;
         } catch (error) {
