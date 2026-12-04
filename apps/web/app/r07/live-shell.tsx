@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { PRICE_MAX, type Side } from "@adaptive-perps/sdk/quote";
 import { useNavigation } from "./use-navigation";
 import { Header, Footer } from "./components/layout/chrome";
@@ -94,17 +94,27 @@ export function LiveShell() {
     <a href={`https://explorer.solana.com/tx/${terminal.receipt}?cluster=devnet`}
       target="_blank" rel="noopener">View confirmed transaction ↗</a>
   );
-  const controls = { state, disabled, review: terminal.startReview };
+  const controls = { state, disabled, review: terminal.startReview, receipt: terminal.receipt };
   const status = wallet.error || terminal.feedback?.text ||
     (terminal.pending ? "Checking the previous transaction…" : terminal.readError);
+  const canDismissNotice = !wallet.error && !terminal.pending && !terminal.busy && terminal.feedback?.tone === "success";
+  const noticeKey = `${owner ?? ""}:${terminal.receipt ?? ""}:${status ?? ""}`;
+  const [dismissedNotice, setDismissedNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!canDismissNotice || !status) return;
+    const timer = setTimeout(() => setDismissedNotice(noticeKey), 10_000);
+    return () => clearTimeout(timer);
+  }, [canDismissNotice, noticeKey, status]);
+  useEffect(() => { if (terminal.receipt) setInput(""); }, [terminal.receipt]);
 
   return (
     <div className="r07 r07-live">
       <Header view={view} navigate={navigate} onWallet={() => setPicking(true)}
         wallet={{ owner, name: wallet.session?.wallet.name, busy: wallet.switching }} />
-      {status && !terminal.reviewDialog && (
+      {status && !terminal.reviewDialog && (!canDismissNotice || dismissedNotice !== noticeKey) && (
         <div className="transaction-notice" data-tone={wallet.error ? "error" : terminal.feedback?.tone} role="status">
           <span>{status}</span>
+          {canDismissNotice && <button type="button" className="notice-close" aria-label="Dismiss notification" onClick={() => setDismissedNotice(noticeKey)}>×</button>}
           {receipt}
           {terminal.retryReview && <button type="button" onClick={terminal.retryReview}>Review again</button>}
         </div>
@@ -145,7 +155,11 @@ export function LiveShell() {
       </main>
       <Footer navigate={navigate} />
       <PreviewDialog content={picking ? walletPicker(wallet, () => setPicking(false)) :
-        terminal.reviewDialog && { ...terminal.reviewDialog, onSwitchWallet: () => {
+        terminal.reviewDialog && { ...terminal.reviewDialog,
+          compactReview: !terminal.reviewDialog.description.startsWith("Compute Budget diagnostic only"),
+          description: terminal.reviewDialog.description.startsWith("Compute Budget diagnostic only") ? terminal.reviewDialog.description :
+            "Review the amounts below before signing on Solana Devnet. Your wallet may adjust priority within the displayed maximum and append up to four verified Lighthouse balance checks.",
+          onSwitchWallet: () => {
           terminal.closeReview();
           setPicking(true);
         } }} onClose={() => { setPicking(false); terminal.closeReview(); }} />
