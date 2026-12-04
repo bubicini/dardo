@@ -57,7 +57,7 @@ for (const [width, height, wallet] of [[1440, 900, "Phantom"], [390, 844, "Solfl
     await page.locator("#connect").click();
     await page.getByRole("button", { name: wallet, exact: true }).click();
     await page.getByLabel("Margin in SOL", { exact: true }).fill("0.5");
-    await page.getByRole("button", { name: "Review long", exact: true }).click();
+    await page.getByRole("button", { name: "Open Long", exact: true }).click();
     await page.getByRole("button", { name: `Sign with ${wallet}` }).click();
     await expect(page.getByRole("cell", { name: "LONG", exact: true })).toBeVisible({ timeout: 10_000 });
     expect(fixture.signed).toBe(1);
