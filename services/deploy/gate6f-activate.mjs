@@ -24,7 +24,34 @@ const limits={maxPositionReserve:800000000n,maxTotalReserved:800000000n,maxPosit
   maxSkew:10n*SOL,minDepth:10n*SOL,minAge:2592000n,maxVolatility:25n,maxLeverage:100,utilization:4000n};
 const target=2n*SOL;
 const expectedHash="c7eeb44700fc4fc00d54e37a9bba7ef1f7a56ae06cb1c902a34a1e5f880c344b";
-let phase="configuration",governor;
+let phase="configuration",governor,readStage="none";
+function category(e){
+  const m=String(e?.message??"");
+  if(/minimum context slot|minContextSlot|context slot/i.test(m))return "rpc-context";
+  if(/429|rate.limit|too many requests/i.test(m))return "rpc-rate-limit";
+  if(/timeout|timed out|abort|fetch failed|socket|ECONNRESET|ETIMEDOUT|502|503|504/i.test(m))return "rpc-transient";
+  if(/The Devnet market or account identity could not be verified/i.test(m))return "terminal-identity-check";
+  if(/credit_budget|cycle_budget|budget|rate_limit/i.test(m))return "rpc-budget";
+  if(/Unexpected genesis hash|not connected to Solana Devnet/i.test(m))return "wrong-genesis";
+  return /^[a-zA-Z0-9 -]{1,100}$/.test(m)?m:"read-or-activation-check-failed";
+}
+function rpcCode(e){return Number.isSafeInteger(e?.code)?e.code:null;}
+// Retry reads only; never retry a transaction, failed simulation, governance
+// assertion or policy change. A terminal identity failure remains fail-closed.
+async function stableSnapshot(read){
+  let last;
+  for(let attempt=1;attempt<=6;attempt++){
+    try{return await read();}
+    catch(e){
+      last=e;const reason=category(e);
+      const retryable=["rpc-context","rpc-rate-limit","rpc-transient","terminal-identity-check"].includes(reason);
+      emit("PILOT_READ_BLOCKED",{stage:readStage,reason,rpcCode:rpcCode(e),attempt,retryable});
+      if(!retryable||attempt===6)throw e;
+      await pause(Math.min(10000,2000*attempt));
+    }
+  }
+  throw last;
+}
 function samePolicy(p){return p&&Object.keys(limits).every(k=>p[k]===limits[k]);}
 function key(role){
   const dir=join(homedir(),".dardo-custody"),d=lstatSync(dir),file=join(dir,"dardo-"+role+"-keypair.json"),s=lstatSync(file);
@@ -49,7 +76,9 @@ try{
   const [exec,data]=await c.getMultipleAccountsInfo([program,programData],"finalized");
   const deployed=verifyDeployment(exec,data,elf,new PublicKey(APPROVED.upgrade));assert.equal(deployed.slot,529520419);
   async function snapshot(){
+    readStage="finalized-market-accounts";
     const {context,value}=await c.getMultipleAccountsInfoAndContext([config,a.book,source,policy,lpPosition,owner,admin,new PublicKey(APPROVED.oracle),new PublicKey(APPROVED.keeper)],"finalized");
+    readStage="finalized-market-validation";
     const decode=(name,i)=>{assert(value[i]?.owner.equals(program),"wrong-account-owner");return coder.decode(name,value[i].data);};
     const cfg=decode("globalConfig",0),book=decode("marketBook",1),src=decode("sourceConfig",2);
     assert(cfg.admin.equals(admin)&&cfg.riskAuthority.equals(riskAuthority)&&cfg.maxLeverage===100,"governance-mismatch");
@@ -58,8 +87,12 @@ try{
     if(lp)assert(lp.owner.equals(owner)&&lp.market.equals(market),"lp-identity");
     for(const w of value.slice(5))assert(!w||(!w.executable&&w.owner.equals(SystemProgram.programId)&&w.data.length===0),"role-not-system-wallet");
     const p=decodeProfitPolicy(market,value[3]);
+    readStage="confirmed-terminal-snapshot";
     const terminal=await readTerminal(c,null,context.slot,mint);
+    readStage="cross-context-validation";
     assert.equal(terminal.market,market.toBase58());
+    assert(terminal.capital===u(book.lpCapital)&&terminal.reserved===u(book.reserved)&&terminal.longOi===u(book.longOi)&&terminal.shortOi===u(book.shortOi)&&terminal.active===book.active,"market-state-changed");
+    assert((!p&&!terminal.profitPolicy)||(p&&terminal.profitPolicy&&Object.keys(limits).every(k=>p[k]===terminal.profitPolicy[k])),"policy-state-changed");
     return {book,p,lp,terminal,balances:{deployer:value[5]?.lamports??0,admin:value[6]?.lamports??0,oracle:value[7]?.lamports??0,keeper:value[8]?.lamports??0}};
   }
   const flat=s=>assert(u(s.book.reserved)===0n&&u(s.book.totalLocked)===0n&&u(s.book.longOi)===0n&&u(s.book.shortOi)===0n,"market-not-flat");
@@ -86,7 +119,7 @@ try{
     }
     throw Error("confirmation-pending-do-not-retry");
   }
-  phase="snapshot";let s=await snapshot();report(s);
+  phase="snapshot";let s=await stableSnapshot(snapshot);report(s);
   if(mode==="status")process.exitCode=0;
   else if(mode==="prepare"){
     flat(s);assert(!s.p&&s.book.terms.cap!==0&&s.book.maxLeverage<=10,"already-converted-or-unexpected-policy");
@@ -110,7 +143,7 @@ try{
     emit("PREPARE_QUOTE",{deposit,topups,lpRent,policyRentPaidByAdmin:rent,limits,afterCapital:target,warning:"V1 rollback unsafe after this transaction"});
     await consent("PREPARE_TROLL_100X_DEVNET");
     phase="prepare";await send("pause-fund-convert",instructions,["deployer","admin","risk"]);
-    s=await snapshot();report(s);assert(samePolicy(s.p)&&!s.book.active&&s.book.terms.cap===0&&s.book.maxLeverage===100&&s.terminal.capital===target,"conversion-readback");
+    s=await stableSnapshot(snapshot);report(s);assert(samePolicy(s.p)&&!s.book.active&&s.book.terms.cap===0&&s.book.maxLeverage===100&&s.terminal.capital===target,"conversion-readback");
     emit("GATE6F_TROLL_POLICY_PREPARED");
   }else{
     flat(s);assert(samePolicy(s.p)&&s.terminal.pilot&&s.terminal.capital>=target&&!s.book.active,"unexpected-activation-state");
@@ -118,14 +151,16 @@ try{
     phase="live-warmup";
     const deadline=Date.now()+900000;
     for(;;){
-      s=await snapshot();report(s);
+      s=await stableSnapshot(snapshot);report(s);
       assert(samePolicy(s.p)&&!s.book.active&&s.terminal.capital>=target,"activation-state-changed");flat(s);
       if(s.terminal.oracle.status==="Active"&&s.terminal.cap===100&&s.terminal.oracle.depth>=limits.minDepth&&s.terminal.oracle.age>=limits.minAge)break;
-      assert(Date.now()<deadline,"warmup-or-100x-coherence-not-reached");await pause(10000);
+      assert(Date.now()<deadline,"warmup-or-100x-coherence-not-reached");
+      emit("WARMUP_WAIT",{status:s.terminal.oracle.status,cap:s.terminal.cap,sequence:s.terminal.oracle.sequence,observed:s.terminal.oracle.observed,remainingSeconds:Math.max(0,Math.floor((deadline-Date.now())/1000))});
+      await pause(10000);
     }
     phase="activate";await send("activate-troll", [await ix("activateMarket",[],{config,book:a.book,lpVault:a.lpVault,feed:a.feed,admin})],["deployer","admin"]);
-    s=await snapshot();report(s);assert(s.book.active&&samePolicy(s.p),"activation-readback");
+    s=await stableSnapshot(snapshot);report(s);assert(s.book.active&&samePolicy(s.p),"activation-readback");
     emit("GATE6F_TROLL_MARKET_ACTIVE",{currentCap:s.terminal.cap,oracleStatus:s.terminal.oracle.status,requiresWalletRoundTrip:true});
   }
-}catch(e){emit("ACTIVATION_BLOCKED",{phase,reason:/^[a-zA-Z0-9 -]{1,100}$/.test(e.message)?e.message:"activation-check-failed"});process.exitCode=1;}
+}catch(e){emit("ACTIVATION_BLOCKED",{phase,stage:readStage,reason:category(e),rpcCode:rpcCode(e)});process.exitCode=1;}
 finally{if(governor){emit("USAGE_ESTIMATE",{remaining:governor.status().remaining});governor.close();}}
