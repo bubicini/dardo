@@ -126,15 +126,23 @@ try{
   }
   if(mode==="prepare"){
     phase="source-recheck";
+    readStage="mainnet-web3-genesis";
     const main=helius("mainnet");await requireCluster(main);
-    const guard=compatibility(mainnetRead(process.env.HELIUS_API_KEY,governor),JSON.parse(readFileSync(process.env.DARDO_SOURCE_PINS,"utf8")));
+    // mainnetRead has its own per-client genesis guard; the web3 check does not initialize it.
+    readStage="mainnet-metered-genesis";
+    const sourceRpc=mainnetRead(process.env.HELIUS_API_KEY,governor);
+    await sourceRpc("getGenesisHash",[],1);
+    readStage="source-fingerprint-before";
+    const guard=compatibility(sourceRpc,JSON.parse(readFileSync(process.env.DARDO_SOURCE_PINS,"utf8")));
     await guard.check();
+    readStage="canonical-mint-and-migration";
     const ownerInfo=await main.connection.getAccountInfo(mint,"finalized");
     assert(ownerInfo?.owner.equals(TOKEN_2022),"wrong-mint-program");
     const {expected,createdAt,sample}=await discover(sourceReader(main.connection),mint,TCG_MIGRATION,{standardOnly:true,baseProgram:TOKEN_2022});
     assert(expected.pool.equals(pool)&&createdAt===TCG_CREATED_AT&&sample.depth>=limits.minDepth&&sample.timestamp-createdAt>=limits.minAge,"source-screen");
+    readStage="source-fingerprint-after";
     await guard.check();
-    phase="fresh-registration-quote";
+    phase="fresh-registration-quote";readStage="market-absence-and-budget";
     const keys=[market,source,...Object.values(a),lpPosition,policy];
     const values=await c.getMultipleAccountsInfo(keys,"finalized");assert(values.every(x=>!x),"market-accounts-exist-use-status");
     const cfg=await c.getAccountInfo(config,"finalized");assert(cfg?.owner.equals(program),"config-owner");
