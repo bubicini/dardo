@@ -42,7 +42,7 @@ export async function statusOf(connection: Connection, pending: Pending) {
 
 
 // Confirmation and balance reconciliation can complete even when transaction history is unavailable.
-export async function confirmedNetworkFee(connection: Connection, pending: Pending, owner: string, slot: number) {
+export async function confirmedReceipt(connection: Connection, pending: Pending, owner: string, slot: number) {
   if (pending.feeLamports === undefined) return null;
   try {
     const receipt = await connection.getTransaction(pending.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 });
@@ -51,8 +51,13 @@ export async function confirmedNetworkFee(connection: Connection, pending: Pendi
         receipt.transaction.signatures[0] !== pending.signature ||
         receipt.transaction.message.staticAccountKeys[0]?.toBase58() !== owner ||
         !Number.isSafeInteger(meta.fee) || meta.fee <= 0 || meta.fee !== pending.feeLamports) return null;
-    return BigInt(meta.fee);
+    return receipt;
   } catch {
     return null;
   }
+}
+
+export async function confirmedNetworkFee(connection: Connection, pending: Pending, owner: string, slot: number) {
+  const receipt = await confirmedReceipt(connection, pending, owner, slot);
+  return receipt?.meta ? BigInt(receipt.meta.fee) : null;
 }
