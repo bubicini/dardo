@@ -30,3 +30,26 @@ bash scripts/gate6c-verify.sh
 )
 ```
 Return sanitized console output. Raw public receipts saved locally; need exact data for subsequent empirical analysis. No secrets copied. New deployment requires exact verified production ELF, regenerated committed IDL, review of source pins, rollback rehearsal, verified funding, no pending positions or transactions, and separately authorized Devnet signing. No live 100x claim. Deadline Dec8 noon Monterrey; conserve Codex for indispensable build/debug and audit.
+
+## Owner exact881ecf3 — partial PASS; focused resume
+Owner terminal: history blocked mainnet-rpc-rejected after19 calls, remaining9950330; no RPC method/code printed, no pair/receipt evidence, cause unknown. Node5/5, SDK/web typecheck, Rust9/9, SBF fixture compile and generated IDL passed. Extended integration failed line127, expected SessionError Limit for reserve21SOL versus20SOL owner permit, got Anchor InstructionDidNotDeserialize102, before handler. Prior statements in the same test including existing reserve settlements, SDK/IDL parity, policy tightening and stale/relaxation rejection, permit creation reached; whole integration not accepted; dual tests and production build not reached.
+c662e26 candidate correction: remove redundant outer #[instruction(...)] deserialization from OpenReservedDelegated Accounts (nested OpenPosition already decodes nonce prefix); canonical permit seed uses stored permit.generation, with user margin identity and handler generation equality to signed generation AND current SessionGrant unchanged. This is a targeted likely macro prefix issue, not yet verified against exact generated expansion or runtime. No economics or consent relaxed, no test expectations changed. History diagnostic emits RPC_READ_BLOCKED phase, method, numeric rpcCode, public address/signature and numeric slice/context; no credentials, no blind pin approval; align receipt version request with existing sourceEngine maxSupportedTransactionVersion1. No known root cause of provider rejection yet.
+Executable resume HEAD 1f5770713431c735232efa9f8eae0c4242bda033, script scripts/gate6c-resume.sh rebuilds changed candidate fixture and generated IDL only, reruns failed integration then outstanding consolidated regressions, production ELF build/hash and optional exact legacy deployed ELF Gate6B regression, web build. Prior 5 Node/9 Rust/typechecks not explicitly rerun. History diagnostic separate, not a new data claim. Owner:
+```bash
+(
+set -euo pipefail
+set +x
+cd /workspaces/dardo-gate5e
+test -z "$(git status --porcelain)"
+git fetch origin review/gate6c-consolidated
+git switch --detach 1f5770713431c735232efa9f8eae0c4242bda033
+export DARDO_HELIUS_BUDGET_DB="$PWD/.dardo-data/helius.sqlite"
+if NODE_USE_ENV_PROXY=1 node services/market-data/independent-history-cli.mjs; then
+  echo HISTORY_CAPTURE_COMPLETE
+else
+  echo HISTORY_CAPTURE_BLOCKED
+fi
+bash scripts/gate6c-resume.sh
+)
+```
+No deployment, CI, new Codex, paid spend. All original live dual services/empirical calibration blockers remain.
