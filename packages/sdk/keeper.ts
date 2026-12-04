@@ -87,6 +87,7 @@ export async function runKeeper(options: KeeperOptions & (
       const result = quote({
         margin: unsigned(trade.margin), leverage: BigInt(trade.leverage), entry: unsigned(trade.entry),
         mark: source.mark, side: "long" in trade.side ? "long" : "short", permissionless: true,
+        profitReserve: unsigned(trade.reserve),
         terms: {
           cap: BigInt(trade.terms.cap), openBps: BigInt(trade.terms.openBps), closeBps: BigInt(trade.terms.closeBps),
           koBps: BigInt(trade.terms.koBps), rewardCap: unsigned(trade.terms.rewardCap),

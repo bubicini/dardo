@@ -126,7 +126,8 @@ export async function readTerminal(connection: Connection, owner: PublicKey | nu
       address.equals(traderAccounts(MARKET, owner, nonce).position));
     const side: Side = "long" in position.side ? "long" : "short";
     return { nonce, side, margin: integer(position.margin), entry: integer(position.entry),
-      notional: integer(position.notional), leverage: position.leverage, terms: terms(position.terms) };
+      notional: integer(position.notional), leverage: position.leverage, terms: terms(position.terms),
+      profitReserve: integer(position.reserve) };
   });
   const locked = margin ? integer(margin.locked) : 0n;
   requireIdentity(trades.reduce((sum, position) => sum + position.margin, 0n) === locked);

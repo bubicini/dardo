@@ -24,7 +24,42 @@ pub fn open_position(
         ctx.accounts.rent_payer.key(),
         CustodyError::WrongAuthority
     );
-    process_open(ctx.accounts, side, margin, leverage, intent, None)
+    process_open(ctx.accounts, side, margin, leverage, intent, None, None)
+}
+
+// Owner signs the exact absolute profit reserve. Existing risk, price,
+// fees, session and custody rules are not relaxed by this instruction.
+pub fn open_reserved_position(
+    ctx: Context<OpenReservedPosition>,
+    side: TradeSide, margin: u64, leverage: u8, intent: OpenIntent,
+    profit_reserve: u64,
+) -> Result<()> {
+    let accounts = ctx.accounts;
+    require_keys_eq!(accounts.trade.owner.key(), accounts.trade.rent_payer.key(), CustodyError::WrongAuthority);
+    require!(
+        profit_reserve > 0
+            && profit_reserve <= accounts.policy.max_position_reserve
+            && add(accounts.trade.book.reserved, profit_reserve)? <= accounts.policy.max_total_reserved,
+        CustodyError::RiskLimit
+    );
+    process_open(&mut accounts.trade, side, margin, leverage, intent, None, Some(profit_reserve))
+}
+
+pub fn initialize_profit_policy(
+    ctx: Context<InitializeProfitPolicy>,
+    max_position_reserve: u64, max_total_reserved: u64,
+) -> Result<()> {
+    let book = &ctx.accounts.book;
+    require!(
+        !book.active && book.reserved == 0 && book.long_oi == 0 && book.short_oi == 0
+            && max_position_reserve > 0 && max_position_reserve <= max_total_reserved
+            && max_total_reserved <= book.lp_capital,
+        CustodyError::RiskLimit
+    );
+    ctx.accounts.policy.set_inner(ProfitPolicy {
+        market: book.market, max_position_reserve, max_total_reserved,
+    });
+    Ok(())
 }
 
 pub fn open_delegated(
@@ -43,6 +78,7 @@ pub fn open_delegated(
         leverage,
         intent,
         Some((&mut accounts.session, generation, accounts.actor.key())),
+        None,
     )
 }
 
@@ -53,6 +89,7 @@ fn process_open(
     leverage: u8,
     intent: OpenIntent,
     delegated: Option<(&mut SessionGrant, u64, Pubkey)>,
+    profit_reserve: Option<u64>,
 ) -> Result<()> {
     let OpenPosition {
         config,
@@ -93,8 +130,13 @@ fn process_open(
         CustodyError::QuoteLimit
     );
 
-    let quote =
-        Position::new(margin, leverage, mark, side.into(), book.terms.into()).map_err(map_math)?;
+    let mut terms = book.terms;
+    let quote = if let Some(reserve) = profit_reserve {
+        terms.cap = 0;
+        Position::new_reserved(margin, leverage, mark, side.into(), terms.into(), reserve)
+    } else {
+        Position::new(margin, leverage, mark, side.into(), terms.into())
+    }.map_err(map_math)?;
     require!(
         quote.open_fee <= intent.max_open_fee,
         CustodyError::QuoteLimit
@@ -152,7 +194,7 @@ fn process_open(
         entry: mark,
         notional: quote.notional(),
         reserve: quote.reserve(),
-        terms: book.terms,
+        terms,
     });
     emit!(TradeOpened {
         market: book.market,
@@ -246,12 +288,13 @@ fn finish(
     } = accounts;
     priced.require_independent_actor(actor.key())?;
     verify_vaults(book, lp_vault, margin_vault, fee_vault)?;
-    let original = Position::new(
+    let original = Position::restore(
         position.margin,
         position.leverage,
         position.entry,
         position.side.into(),
         position.terms.into(),
+        position.reserve,
     )
     .map_err(map_math)?;
     require!(
@@ -397,6 +440,27 @@ pub struct FinishPosition<'info> {
     pub owner: UncheckedAccount<'info>,
     #[account(mut)]
     pub actor: Signer<'info>,
+}
+
+#[derive(Accounts)]
+pub struct InitializeProfitPolicy<'info> {
+    #[account(seeds = [CONFIG_SEED], bump = config.bump, has_one = admin, has_one = risk_authority)]
+    pub config: Box<Account<'info, GlobalConfig>>,
+    #[account(seeds = [BOOK, book.market.as_ref()], bump, has_one = config)]
+    pub book: Box<Account<'info, MarketBook>>,
+    #[account(init, payer = admin, space = 8 + ProfitPolicy::INIT_SPACE, seeds = [PROFIT_POLICY, book.market.as_ref()], bump)]
+    pub policy: Account<'info, ProfitPolicy>,
+    #[account(mut)]
+    pub admin: Signer<'info>,
+    pub risk_authority: Signer<'info>,
+    pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct OpenReservedPosition<'info> {
+    pub trade: OpenPosition<'info>,
+    #[account(seeds = [PROFIT_POLICY, trade.book.market.as_ref()], bump, constraint = policy.market == trade.book.market)]
+    pub policy: Account<'info, ProfitPolicy>,
 }
 
 #[derive(Accounts)]

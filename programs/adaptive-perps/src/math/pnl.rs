@@ -59,9 +59,44 @@ impl Position {
         side: Side,
         terms: Terms,
     ) -> MathResult<Self> {
+        if !(1..=4).contains(&terms.cap) {
+            return Err(MathError::InvalidInput);
+        }
+        let reserve = margin.checked_mul(u64::from(terms.cap)).ok_or(MathError::Overflow)?;
+        Self::with_reserve(margin, leverage, entry, side, terms, reserve)
+    }
+
+    // cap=0 marks the explicit, immutable SOL reserve model. It is never
+    // interpreted as an unlimited promise or accepted by the legacy open.
+    pub fn new_reserved(
+        margin: u64, leverage: u8, entry: u128, side: Side,
+        terms: Terms, reserve: u64,
+    ) -> MathResult<Self> {
+        if terms.cap != 0 || reserve == 0 {
+            return Err(MathError::InvalidInput);
+        }
+        Self::with_reserve(margin, leverage, entry, side, terms, reserve)
+    }
+
+    pub fn restore(
+        margin: u64, leverage: u8, entry: u128, side: Side,
+        terms: Terms, reserve: u64,
+    ) -> MathResult<Self> {
+        let p = if terms.cap == 0 {
+            Self::new_reserved(margin, leverage, entry, side, terms, reserve)?
+        } else {
+            Self::new(margin, leverage, entry, side, terms)?
+        };
+        if p.reserve != reserve { return Err(MathError::InvalidInput); }
+        Ok(p)
+    }
+
+    fn with_reserve(
+        margin: u64, leverage: u8, entry: u128, side: Side,
+        terms: Terms, reserve: u64,
+    ) -> MathResult<Self> {
         if margin < MIN_MARGIN
             || !(1..=100).contains(&leverage)
-            || !(1..=4).contains(&terms.cap)
             || !valid_price(entry)
             || u128::from(terms.open_bps) > BPS
             || u128::from(terms.close_bps) > BPS
@@ -75,7 +110,10 @@ impl Position {
         if notional > MAX_NOTIONAL {
             return Err(MathError::InvalidInput);
         }
-        let reserve = margin * u64::from(terms.cap);
+        if terms.cap == 0 && side == Side::Short && reserve > notional {
+            return Err(MathError::InvalidInput);
+        }
+        margin.checked_add(reserve).ok_or(MathError::Overflow)?;
         let open_fee = fee(notional, terms.open_bps)?;
         let close_fee = fee(notional, terms.close_bps)?;
         let ko_budget = money(mul_div(
@@ -161,6 +199,28 @@ fn fee(notional: u64, bps: u16) -> MathResult<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_profit_reserve_preserves_legacy_and_handles_gaps() {
+        let mut terms = Terms { cap: 4, open_bps: 6, close_bps: 6, ko_bps: 8500, reward_cap: 10_000_000 };
+        let sol = 1_000_000_000u64;
+        let entry = 1_000_000_000u128;
+        let legacy = Position::new(sol, 100, entry, Side::Long, terms).unwrap();
+        assert_eq!(legacy.settle(entry * 2, false).unwrap().pnl, i128::from(4 * sol));
+        assert!(Position::restore(sol, 100, entry, Side::Long, terms, 5 * sol).is_err());
+        terms.cap = 0;
+        assert!(Position::new(sol, 100, entry, Side::Long, terms).is_err());
+        let p = Position::new_reserved(sol, 100, entry, Side::Long, terms, 200 * sol).unwrap();
+        assert_eq!(p.settle(entry * 2, false).unwrap().pnl, i128::from(100 * sol));
+        assert_eq!(p.settle(entry * 10, true).unwrap().pnl, i128::from(200 * sol));
+        assert_eq!(p.settle(entry * 10, true).unwrap().reason, Reason::Cap);
+        assert_eq!(p.settle(entry / 2, true).unwrap().pnl, -i128::from(sol));
+        assert!(Position::new_reserved(sol, 100, entry, Side::Short, terms, 101 * sol).is_err());
+        assert!(Position::new_reserved(sol, 100, entry, Side::Long, terms, u64::MAX).is_err());
+        assert!(Position::new_reserved(sol, 100, entry, Side::Long, terms, 0).is_err());
+        let restored = Position::restore(sol, 100, entry, Side::Long, terms, 200 * sol).unwrap();
+        assert_eq!(restored.settle(entry * 2, false), p.settle(entry * 2, false));
+    }
 
     #[test]
     fn settlements_conserve_lamports_and_release_fully_funded_reserves() {

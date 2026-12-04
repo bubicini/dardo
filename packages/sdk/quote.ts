@@ -25,6 +25,8 @@ export interface QuoteInput {
   side: Side;
   permissionless: boolean;
   terms: Terms;
+  // Only cap=0 positions may use an absolute immutable reserve.
+  profitReserve?: bigint;
 }
 
 function min(a: bigint, b: bigint): bigint {
@@ -39,7 +41,7 @@ export function quote(input: QuoteInput) {
   const { margin, leverage, entry, mark, side, permissionless, terms } = input;
   const { cap, openBps, closeBps, koBps, rewardCap } = terms;
   if (margin < 10_000n || margin > U64_MAX || leverage < 1n || leverage > 100n ||
-      cap < 1n || cap > 4n || entry < 1n || entry > PRICE_MAX ||
+      cap < 0n || cap > 4n || entry < 1n || entry > PRICE_MAX ||
       openBps < 0n || openBps > BPS || closeBps < 0n ||
       closeBps > BPS || koBps < 1n || koBps >= BPS || rewardCap < 0n ||
       rewardCap > U64_MAX || (side !== "long" && side !== "short")) {
@@ -48,7 +50,11 @@ export function quote(input: QuoteInput) {
   const notional = margin * leverage;
   if (notional > U64_MAX) throw new Error("Overflow");
   if (notional > MAX_NOTIONAL) throw new Error("InvalidInput");
-  const reserve = margin * cap;
+  const reserve = cap === 0n ? input.profitReserve : margin * cap;
+  if (typeof reserve !== "bigint" || reserve <= 0n ||
+      (cap !== 0n && input.profitReserve !== undefined && input.profitReserve !== reserve) ||
+      (cap === 0n && side === "short" && reserve > notional)) throw new Error("InvalidInput");
+  if (margin + reserve > U64_MAX) throw new Error("Overflow");
   const openFee = ceilDiv(notional * openBps, BPS);
   const quotedCloseFee = ceilDiv(notional * closeBps, BPS);
   const koBudget = margin * koBps / BPS;

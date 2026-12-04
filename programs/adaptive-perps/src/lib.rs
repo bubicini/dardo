@@ -117,6 +117,25 @@ pub mod adaptive_perps {
         instructions::trade::open_position(ctx, side, margin, leverage, intent)
     }
 
+    pub fn initialize_profit_policy(
+        ctx: Context<InitializeProfitPolicy>,
+        max_position_reserve: u64,
+        max_total_reserved: u64,
+    ) -> Result<()> {
+        instructions::trade::initialize_profit_policy(ctx, max_position_reserve, max_total_reserved)
+    }
+
+    pub fn open_reserved_position(
+        ctx: Context<OpenReservedPosition>,
+        side: TradeSide,
+        margin: u64,
+        leverage: u8,
+        intent: OpenIntent,
+        profit_reserve: u64,
+    ) -> Result<()> {
+        instructions::trade::open_reserved_position(ctx, side, margin, leverage, intent, profit_reserve)
+    }
+
     pub fn close_position(
         ctx: Context<FinishPosition>,
         nonce: u64,

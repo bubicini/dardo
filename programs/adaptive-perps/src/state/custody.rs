@@ -3,6 +3,16 @@ use anchor_lang::prelude::*;
 use crate::math::pnl::{Side, Terms};
 
 pub const BOOK: &[u8] = b"market-book";
+pub const PROFIT_POLICY: &[u8] = b"profit-policy";
+
+// Separate account: no reallocation or migration of existing books/positions.
+#[account]
+#[derive(InitSpace)]
+pub struct ProfitPolicy {
+    pub market: Pubkey,
+    pub max_position_reserve: u64,
+    pub max_total_reserved: u64,
+}
 pub const LP_VAULT: &[u8] = b"lp-vault";
 pub const MARGIN_VAULT: &[u8] = b"margin-vault";
 pub const FEE_VAULT: &[u8] = b"fee-vault";
