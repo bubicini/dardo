@@ -260,11 +260,21 @@ function decodeBoost(target, market, receiptSlot, revision) {
     // legacy BuyEvent user/vault fields are not a proof of user funding.
     [72,88,344,415+8,415+24,415+65].every(offset => buy.readBigUInt64LE(offset) === 0n),
     "boost-event-amount-mismatch");
-  // Both movements must be direct children of this exact invocation, with
-  // canonical accounts, exact integer amounts, no transfer fee or extra CPI.
-  assert(target.tokenCalls.length === 2, "unsupported-boost-token-cpi");
-  const transfer = target.tokenCalls.find(ix => ix.program === tokenProgram && ix.data[0] === 12);
-  const burn = target.tokenCalls.find(ix => ix.program === baseProgram && ix.data[0] === 8);
+  // Both economic movements must be direct children of this invocation.
+  // A drained native boost vault may also be closed, which refunds rent
+  // without changing either pool reserve. No other extra token CPI is allowed.
+  const transfers = target.tokenCalls.filter(ix => ix.program === tokenProgram && ix.data[0] === 12);
+  const burns = target.tokenCalls.filter(ix => ix.program === baseProgram && ix.data[0] === 8);
+  assert(transfers.length === 1 && burns.length === 1, "unsupported-boost-token-cpi");
+  const [transfer] = transfers, [burn] = burns;
+  const extra = target.tokenCalls.filter(ix => ix !== transfer && ix !== burn);
+  const protectedAccounts = new Set([pool, mint, wsol, poolBase, poolQuote, boostVault]);
+  assert(extra.length <= 1 && extra.every(ix =>
+    ix.program === tokenProgram && ix.data.length === 1 && ix.data[0] === 9 &&
+    ix.accounts.length === 3 && ix.accounts[0] === boostVault &&
+    ix.accounts[2] === vaultAuthority && !protectedAccounts.has(ix.accounts[1]) &&
+    event.readBigUInt64LE(192) === 0n && ix.inner > transfer.inner && ix.inner > burn.inner),
+    "unsupported-boost-token-cpi");
   const sameAccounts = (ix, expected) => ix?.accounts.length === expected.length &&
     expected.every((account, i) => ix.accounts[i] === account);
   assert(transfer?.data.length === 10 && transfer.data[9] === 9 &&
@@ -277,7 +287,8 @@ function decodeBoost(target, market, receiptSlot, revision) {
   assert(price > 0n, "swap-below-price-resolution");
   return { base: String(base), quote: String(quote), price: String(price), side: "buy",
     instruction: "boost_buy_and_burn", amountProof: "spl-cpi-burn", kind: "boost-buy-burn",
-    fundingSource: "boost-vault", vaultQuote: String(quote), buyback: "0" };
+    fundingSource: "boost-vault", vaultQuote: String(quote), buyback: "0",
+    ...(extra.length && { boostVaultClosed: true }) };
 }
 
 export function decodeSwaps(tx, signature, market, order, revision) {
