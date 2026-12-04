@@ -8,7 +8,7 @@ const {TransactionMetadata,FailedTransactionMetadata}=require("litesvm");
 const {createSvm}=require("../support/litesvm.cjs");
 const {readFileSync}=require("node:fs");
 const SOL=1000000000n,bn=n=>new BN(n.toString());
-test("explicit SOL reserve: dual authorization, >4x payoff, gap cap and isolated vault conservation",async()=>{
+test("explicit SOL reserve: dual authorization, >4x payoff, gap cap and isolated vault conservation", {skip:!process.env.DARDO_PROFIT_IDL||!process.env.DARDO_PROFIT_FIXTURE_ELF}, async()=>{
   const idl=JSON.parse(readFileSync(process.env.DARDO_PROFIT_IDL??"target/profit-review/adaptive_perps.json","utf8"));
   const svm=createSvm();svm.warpToSlot(1n);
   const program=new Program(idl,{});
