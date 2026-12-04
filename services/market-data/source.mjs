@@ -332,7 +332,8 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
     const revision = checked.revisions[1];
     assert(observation.slot >= revision.slot, "historical-program-revision-unverified");
     const order = await getOrder(observation.slot, signature, priority);
-    return { order, events: decodeSwaps(observation, signature, market, order, revision) };
+    try { return { order, events: decodeSwaps(observation, signature, market, order, revision) }; }
+    catch (error) { error.receiptSignature = signature; error.receiptSlot = observation.slot; throw error; }
   }
 
   async function page(address, key, checked, consume) {
