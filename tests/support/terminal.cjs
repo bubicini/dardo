@@ -111,7 +111,7 @@ async function createTerminalFixture() {
   const { book, lpVault, marginVault, feeVault, feed } = marketAccounts(MARKET, "live");
   signAndSend(admin, [await sdk.initializeLp(MARKET, admin.publicKey),
     await sdk.changeLp(MARKET, admin.publicKey, "deposit", 80n * SOL, 80n * SOL)]);
-  async function publish() {
+  async function publish(mark = 1_000_000_000_000n, sourceValid = true) {
     now += 5n;
     const clock = local.getClock();
     clock.unixTimestamp = now;
@@ -119,8 +119,8 @@ async function createTerminalFixture() {
     sequence++;
     signAndSend(publisher, [await sdk.updatePrice(MARKET, publisher.publicKey, {
       pool: SOURCE_POOL, sourceProgram: SOURCE_PROGRAM, network: "mainnet", version: 1,
-      sourceSlot: 1000n + sequence, timestamp: now, sequence, mark: 1_000_000_000_000n,
-      depth: 50n * SOL, volatilityBps: 0, sourceValid: true,
+      sourceSlot: 1000n + sequence, timestamp: now, sequence, mark,
+      depth: 50n * SOL, volatilityBps: 0, sourceValid,
     })], [], false);
   }
   for (let i = 0; i < 63; i++) await publish();
@@ -240,7 +240,7 @@ async function createTerminalFixture() {
     Response.json(handle(JSON.parse(options.body), false)));
   const state = (address = owner.publicKey, minContextSlot) => readTerminal(connection, address, minContextSlot);
   Object.assign(fixture, {
-    owner, other, handle, state, publish, local, book, market: MARKET, connection,
+    owner, other, handle, state, publish, local, book, market: MARKET, connection, submit,
     advanceSlots(offset) {
       const clock = local.getClock();
       clock.slot += BigInt(offset);
@@ -269,8 +269,7 @@ async function createTerminalFixture() {
       signAndSend(owner, [await sdk.initializeMargin(MARKET, owner.publicKey)]);
       if (deposit) signAndSend(owner, [await sdk.changeMargin(MARKET, owner.publicKey, "deposit", deposit)]);
     },
-    async authorizeSession() {
-      const delegate = Keypair.generate().publicKey;
+    async authorizeSession(delegate = Keypair.generate().publicKey) {
       signAndSend(owner, [await sdk.initializeSession(MARKET, owner.publicKey)]);
       signAndSend(owner, [await sdk.authorizeSession(MARKET, owner.publicKey, 0n, delegate, {
         expiresAtSlot: 1000n, maxMargin: SOL, maxNotional: SOL, budget: 2n * SOL,
@@ -289,8 +288,9 @@ async function attachTerminal(page, fixture, { names = ["Phantom", "Solflare"], 
     if (fixture.feeUnavailableOnSign) fixture.feeUnavailable = true;
     if (fixture.rentChangedOnSign) fixture.rentChanged = true;
     if (fixture.publishOnSign) {
+      const updates = Number(fixture.publishOnSign);
       fixture.publishOnSign = false;
-      await fixture.publish();
+      for (let i = 0; i < updates; i++) await fixture.publish();
     }
     if (fixture.advanceOnSign) {
       fixture.advanceSlots(fixture.advanceOnSign);
@@ -310,6 +310,11 @@ async function attachTerminal(page, fixture, { names = ["Phantom", "Solflare"], 
     if (mutate === "data") {
       const instruction = tx.instructions.at(-1);
       instruction.data = Buffer.concat([instruction.data, Buffer.from([99])]);
+    }
+    if (mutate === "quote-limit") {
+      const { data } = tx.instructions.at(-1);
+      const limitOffset = data.length - 8;
+      data.writeBigUInt64LE(data.readBigUInt64LE(limitOffset) ^ 1n, limitOffset);
     }
     if (mutate === "budget-price" || mutate === "budget-with-guard") {
       tx.instructions[0] = ComputeBudgetProgram.setComputeUnitLimit({ units: 200_000 });

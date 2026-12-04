@@ -3,8 +3,21 @@ import { test } from "node:test";
 import { amount, availableLeverage, marginRange, openQuote } from "../../apps/web/app/r07/live/admission.ts";
 import { statusOf } from "../../apps/web/app/r07/live/wallet.ts";
 import { assertReviewCurrent, reviewWindow } from "../../apps/web/app/r07/live/transaction.ts";
+import { U64_MAX, quoteSequenceAllowed } from "../../packages/sdk/quote.ts";
 
 const sol = 1_000_000_000n;
+
+test("the SDK agrees with the program at the signed sequence boundaries", () => {
+  for (const sequence of [1n, U64_MAX - 3n]) {
+    for (let advance = 0n; advance <= 3n; advance++) {
+      assert.equal(quoteSequenceAllowed(sequence, sequence + advance), true);
+    }
+    assert.equal(quoteSequenceAllowed(sequence, sequence - 1n), false);
+  }
+  assert.equal(quoteSequenceAllowed(1n, 5n), false);
+  assert.equal(quoteSequenceAllowed(-1n, 0n), false);
+  assert.equal(quoteSequenceAllowed(U64_MAX, U64_MAX + 1n), false);
+});
 
 test("custody, trade and revocation preserve their own inclusive review deadlines", () => {
   for (const kind of ["initializeMargin", "depositMargin", "withdrawMargin", "depositLp", "withdrawLp", "open", "close", "revoke"]) {

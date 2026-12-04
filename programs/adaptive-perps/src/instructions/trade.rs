@@ -315,6 +315,14 @@ fn directional_oi(book: &mut MarketBook, side: Side) -> &mut u64 {
     }
 }
 
+// With the terminal's 32-slot review, the five-second publishing cadence
+// can advance up to three observations across review and final preflight.
+const MAX_QUOTE_SEQUENCE_ADVANCE: u64 = 3;
+
+fn quote_sequence_allowed(signed: u64, current: u64) -> bool {
+    current.checked_sub(signed).is_some_and(|advance| advance <= MAX_QUOTE_SEQUENCE_ADVANCE)
+}
+
 fn signed_mark(
     feed: &AccountInfo,
     market: Pubkey,
@@ -325,7 +333,7 @@ fn signed_mark(
     let clock = Clock::get()?;
     require!(clock.slot <= deadline, CustodyError::QuoteExpired);
     let priced = read_mark(feed, market, &clock, opening)?;
-    require!(priced.sequence == sequence, CustodyError::WrongSequence);
+    require!(quote_sequence_allowed(sequence, priced.sequence), CustodyError::WrongSequence);
     Ok(priced)
 }
 
@@ -404,4 +412,20 @@ pub struct CloseDelegated<'info> {
     pub trade: FinishPosition<'info>,
     #[account(mut, seeds = [SESSION, trade.user_margin.key().as_ref()], bump, constraint = session.user_margin == trade.user_margin.key())]
     pub session: Account<'info, SessionGrant>,
+}
+
+
+#[cfg(test)]
+mod quote_sequence_tests {
+    use super::quote_sequence_allowed;
+
+    #[test]
+    fn accepts_monotonic_bounded_advance_without_overflow() {
+        assert!(quote_sequence_allowed(10, 10));
+        assert!(quote_sequence_allowed(10, 13));
+        assert!(!quote_sequence_allowed(10, 14));
+        assert!(!quote_sequence_allowed(11, 10));
+        assert!(quote_sequence_allowed(u64::MAX - 3, u64::MAX));
+        assert!(!quote_sequence_allowed(u64::MAX, 0));
+    }
 }

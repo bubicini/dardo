@@ -3,7 +3,7 @@ import {
   type TransactionInstruction,
 } from "@solana/web3.js";
 import { decodeDardoError, dardoInstructions } from "@adaptive-perps/sdk/instructions";
-import { U64_MAX, type Side } from "@adaptive-perps/sdk/quote";
+import { U64_MAX, quoteSequenceAllowed, type Side, type Terms } from "@adaptive-perps/sdk/quote";
 import { MARKET, verifyDevnet } from "./devnet.ts";
 import { openQuote, poolLocked, positionQuote, price, sol } from "./admission.ts";
 import type { TerminalState } from "./state.ts";
@@ -16,6 +16,11 @@ export type Action =
   | { kind: "open"; side: Side; margin: bigint; leverage: number }
   | { kind: "close"; nonce: bigint };
 
+type ReviewedTrade = { sequence: bigint } & (
+  { kind: "open"; nonce: bigint; limitPrice: bigint; maxOpenFee: bigint; terms: Terms } |
+  { kind: "close"; minPayout: bigint }
+);
+
 export type Plan = {
   action: Action;
   slot: bigint;
@@ -25,6 +30,7 @@ export type Plan = {
   instructions: TransactionInstruction[];
   debit: bigint;
   rentSize: number;
+  trade?: ReviewedTrade;
 };
 
 const TRADE_REVIEW_SLOTS = 32n;
@@ -76,18 +82,18 @@ export async function planAction(connection: Connection, state: TerminalState, a
         ["Maximum open fee", sol(values.openFee)], ["Estimated close fee", sol(values.closeFee)],
         ["Reserved profit cap", sol(values.reserve)]);
       plan.rentSize = 137;
-      plan.instructions.push(await sdk.open(MARKET, owner, action.side, action.margin, action.leverage, {
-        nonce: state.margin!.nonce, sequence, expiresAtSlot: deadline, limitPrice: mark, maxOpenFee: values.openFee,
-      }, "live"));
+      const intent = { nonce: state.margin!.nonce, sequence, expiresAtSlot: deadline, limitPrice: mark, maxOpenFee: values.openFee };
+      plan.trade = { kind: "open", sequence, nonce: intent.nonce, limitPrice: mark, maxOpenFee: values.openFee, terms: { ...state.terms } };
+      plan.instructions.push(await sdk.open(MARKET, owner, action.side, action.margin, action.leverage, intent, "live"));
     } else {
       const position = state.trades.find(item => item.nonce === action.nonce);
       if (!position) throw new ReviewError("This position is no longer open.");
       const values = positionQuote(state, position);
       plan.title = `Close ${position.side.toUpperCase()} · #${position.nonce}`;
-      plan.rows.push(["Execution mark · SOL", price(mark)], ["Close fee", sol(values.closeFee)], ["Minimum payout", sol(values.payout)]);
-      plan.instructions.push(await sdk.close(MARKET, owner, position.nonce, {
-        sequence, expiresAtSlot: deadline, minPayout: values.payout,
-      }, "live"));
+      plan.rows.push(["Quoted mark · SOL", price(mark)], ["Estimated close fee", sol(values.closeFee)], ["Minimum payout", sol(values.payout)]);
+      const intent = { sequence, expiresAtSlot: deadline, minPayout: values.payout };
+      plan.trade = { kind: "close", sequence, minPayout: intent.minPayout };
+      plan.instructions.push(await sdk.close(MARKET, owner, position.nonce, intent, "live"));
     }
   } else if (kind === "revoke") {
     if (!state.session?.active) throw new ReviewError("There is no active session to revoke.");
@@ -132,6 +138,36 @@ export async function planAction(connection: Connection, state: TerminalState, a
 }
 
 export async function recheckPlan(connection: Connection, plan: Plan, state: TerminalState) {
+  const { action, trade } = plan;
+  if (trade) {
+    assertReviewCurrent(action, plan.slot, state.slot);
+    const changed = () => new ReviewError("Account or quote changed. Review the transaction again.");
+    if (state.owner !== plan.owner || state.oraclePublisher === plan.owner) throw changed();
+    if (!quoteSequenceAllowed(trade.sequence, state.oracle.sequence)) {
+      throw new ReviewError("The price sequence does not match the reviewed window. Review the trade again.");
+    }
+    if (trade.kind === "open" && action.kind === "open") {
+      const { terms } = trade;
+      if (state.margin?.nonce !== trade.nonce ||
+          (Object.keys(terms) as (keyof Terms)[]).some(key => state.terms[key] !== terms[key])) throw changed();
+      const mark = state.oracle.mark;
+      if (action.side === "long" ? mark > trade.limitPrice : mark < trade.limitPrice) {
+        throw new ReviewError("The entry price is outside the reviewed limit.");
+      }
+      const current = openQuote(state, action.side, action.margin, action.leverage);
+      if (current.openFee > trade.maxOpenFee) throw new ReviewError("The opening fee exceeds the reviewed maximum.");
+    } else if (trade.kind === "close" && action.kind === "close") {
+      const position = state.trades.find(item => item.nonce === action.nonce);
+      if (!position) throw changed();
+      if (positionQuote(state, position).payout < trade.minPayout) {
+        throw new ReviewError("The payout is below the reviewed minimum.");
+      }
+    } else {
+      throw changed();
+    }
+    // Check admissibility with current state, but keep the reviewed intent and its instruction bytes.
+    return plan;
+  }
   const fresh = await planAction(connection, state, plan.action, plan.slot);
   function contents(plan: Plan) {
     return JSON.stringify([plan.title, plan.rows, plan.instructions.map(ix => ({
@@ -182,6 +218,7 @@ export async function simulate(connection: Connection, wire: VersionedTransactio
     }
     const error = decodeDardoError(value.logs ?? []);
     if (error?.name === "WrongSequence") throw new ReviewError("The price sequence does not match. Review the trade again.");
+    if (error?.name === "QuoteLimit") throw new ReviewError("The price, fee or payout is outside the reviewed limits.");
     if (error?.name === "QuoteExpired") throw new ReviewError("The quote expired. Review it again.");
     throw new ReviewError("Devnet simulation rejected this transaction. Check the current balances and limits, then review again.");
   }

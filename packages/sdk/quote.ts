@@ -1,6 +1,12 @@
 const BPS = 10_000n;
 export const U64_MAX = (1n << 64n) - 1n;
 export const PRICE_MAX = 100_000_000_000_000_000_000_000n;
+export const MAX_QUOTE_SEQUENCE_ADVANCE = 3n;
+
+export function quoteSequenceAllowed(signed: bigint, current: bigint) {
+  return signed >= 0n && current <= U64_MAX && current >= signed && current - signed <= MAX_QUOTE_SEQUENCE_ADVANCE;
+}
+
 const MAX_NOTIONAL = 1_000_000_000_000_000n;
 
 export type Side = "long" | "short";

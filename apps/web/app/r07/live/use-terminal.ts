@@ -349,7 +349,7 @@ export function useTerminal() {
     title: review.plan.title,
     description: review.diagnostic
       ? "Compute Budget diagnostic only. The wallet will ask for one signature. Dardo will discard the signed transaction without submitting it."
-      : `Review this Solana Devnet transaction. ${review.session.wallet.name} will ask you to sign it. Your wallet may adjust the priority fee within the maximum shown. It may append up to four verified Lighthouse balance checks on reviewed accounts.`,
+      : `Review this Solana Devnet transaction. ${review.session.wallet.name} will ask you to sign it. Your wallet may adjust the priority fee within the maximum shown.${review.plan.trade ? " The trade may use a newer oracle mark within the reviewed entry or payout limits." : ""} It may append up to four verified Lighthouse balance checks on reviewed accounts.`,
     confirmLabel: feedback?.tone === "error" ? "Review again" : `Sign with ${review.session.wallet.name}`,
     rows: [
       ...review.plan.rows,

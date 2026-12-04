@@ -35,19 +35,38 @@ test(`R07 ${walletName} signs both sides, native SOL, LP shares and a revoked se
   const fixture = await createTerminalFixture();
   await attachTerminal(page, fixture);
   fixture.conditionalFee = true;
-  async function exercise(label, verifyReview) {
+  async function exercise(label, verifyReview, advanceOracle = false) {
     let approval = await review(page, label);
     if (verifyReview) await verifyReview(approval);
     const sent = fixture.sent;
-    await page.evaluate(() => { window.terminalTest.mutate = "data"; });
+    await page.evaluate(mutation => { window.terminalTest.mutate = mutation; }, advanceOracle ? "quote-limit" : "data");
     await approval.getByRole("button", { name: `Sign with ${walletName}` }).click();
     await expect(page.getByRole("status")).toContainText("reviewed instruction program, order, data, or accounts changed");
     expect(fixture.sent).toBe(sent);
     await page.evaluate(() => { window.terminalTest.mutate = false; });
 
     approval = await review(page, label);
+    let publishDuringRpc = advanceOracle;
+    if (advanceOracle) {
+      await fixture.publish();
+      fixture.publishOnSign = true;
+      fixture.beforeRpc = async ({ method, params }) => {
+        const stage = label === "Review close" ? method === "sendTransaction" :
+          method === "simulateTransaction" && params[1].sigVerify;
+        if (!publishDuringRpc || !stage) return;
+        publishDuringRpc = false;
+        await fixture.publish();
+      };
+      if (label === "Review long" && process.env.DARDO_LIGHTHOUSE_ELF) {
+        await page.evaluate(() => { window.terminalTest.mutate = "guard-valid"; });
+      }
+    }
     await sign(page, approval);
+    fixture.beforeRpc = undefined;
+    expect(publishDuringRpc).toBe(false);
+    await page.evaluate(() => { window.terminalTest.mutate = false; });
     expect(fixture.sent).toBe(sent + 1);
+    expect(fixture.sentWire).toBe(fixture.walletWire);
   }
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -90,7 +109,7 @@ test(`R07 ${walletName} signs both sides, native SOL, LP shares and a revoked se
     await page.getByRole("button", { name: side, exact: true }).click();
     await margin.fill("0.5");
     await expect(page.locator("#limitText")).toHaveText("10× max");
-    await exercise(`Review ${side.toLowerCase()}`, quote => expect(quote.getByText("0.0003 SOL", { exact: true }).first()).toBeVisible());
+    await exercise(`Review ${side.toLowerCase()}`, quote => expect(quote.getByText("0.0003 SOL", { exact: true }).first()).toBeVisible(), true);
     let state = await fixture.state();
     expect(state.trades).toHaveLength(1);
     expect(state.trades[0].side).toBe(side.toLowerCase());
@@ -102,7 +121,7 @@ test(`R07 ${walletName} signs both sides, native SOL, LP shares and a revoked se
     await page.getByLabel("Shares to withdraw").fill("1000000000");
     await expect(page.getByRole("button", { name: "Withdraw liquidity" })).toBeDisabled();
     await market.getByRole("button", { name: "Trade" }).click();
-    await exercise("Review close");
+    await exercise("Review close", undefined, true);
     state = await fixture.state();
     expect(state.reserved).toBe(0n);
     expect(state.margin.locked).toBe(0n);
@@ -367,7 +386,7 @@ test(`${walletName} fails closed on wrong cluster, declined signature, account c
   await expect(page.locator("#submit")).toHaveText("Market risk limit");
   await expect(page.locator("#submit")).toBeDisabled();
   await page.getByLabel("Margin in SOL", { exact: true }).fill("0.5");
-  fixture.publishOnSign = true;
+  fixture.publishOnSign = 4;
   const stale = await review(page, "Review long");
   await stale.getByRole("button", { name: /^Sign with / }).click();
   await expect(page.getByRole("status")).toContainText("price sequence does not match");

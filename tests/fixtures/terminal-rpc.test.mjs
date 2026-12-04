@@ -5,6 +5,7 @@ import { dardoInstructions } from "../../packages/sdk/instructions.ts";
 import { MARKET, DEVNET_GENESIS } from "../../apps/web/app/r07/live/devnet.ts";
 import { withReviewedBudget } from "../../apps/web/app/r07/live/reviewed-wire.ts";
 import { createGateway } from "../../apps/web/app/api/terminal/gateway.ts";
+import { validatePacket } from "../../apps/web/app/api/terminal/packet.ts";
 import { boundedJson, budgetCounter, heliusTransport, isPrivateRequest, privateRpcConfig } from "../../apps/web/app/api/terminal/upstream.ts";
 
 test("RPC configuration requires an explicit private deployment and uses only the designated Developer key", () => {
@@ -151,6 +152,36 @@ test("gateway rejects unscoped reads, malformed packets and duplicate submission
   await assert.rejects(call("sendTransaction", [wire, options]), /submission_already_attempted/);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].params[0], wire);
+});
+
+test("gateway keeps signed opening and closing intents and rejects a substituted oracle", async () => {
+  const connection = new Connection("http://127.0.0.1:1");
+  const owner = Keypair.generate();
+  const sdk = dardoInstructions({ connection });
+  const nonce = 2n;
+  const reviewed = { sequence: 889n, expiresAtSlot: 529269503n };
+  const canonical = [await sdk.open(MARKET, owner.publicKey, "long", 100_000_000n, 2, {
+    ...reviewed, nonce, limitPrice: 1_000_000_000_000n, maxOpenFee: 120_000n,
+  }, "live"), await sdk.close(MARKET, owner.publicKey, nonce, {
+    ...reviewed, minPayout: 100_000_000n,
+  }, "live")];
+  const { marketAccounts } = await import("../../packages/sdk/instructions.ts");
+  const { feed } = marketAccounts(MARKET, "live");
+  const signedWire = ix => {
+    const tx = withReviewedBudget(new Transaction({ feePayer: owner.publicKey,
+      recentBlockhash: Keypair.generate().publicKey.toBase58() }).add(ix));
+    tx.sign(owner);
+    return tx.serialize();
+  };
+  for (const ix of canonical) {
+    const wire = signedWire(ix);
+    const checked = await validatePacket(connection, wire.toString("base64"), true);
+    assert.deepEqual(Buffer.from(checked.wire), wire);
+    const oracle = ix.keys.find(key => key.pubkey.equals(feed));
+    assert.ok(oracle);
+    oracle.pubkey = Keypair.generate().publicKey;
+    await assert.rejects(validatePacket(connection, signedWire(ix).toString("base64"), true), /account keys|instruction/);
+  }
 });
 
 
