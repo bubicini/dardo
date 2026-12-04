@@ -13,6 +13,7 @@ import { NativeChart } from "./components/trade/native-chart";
 import { Vaults } from "./components/vaults/vaults";
 import { amount, availableLeverage, formatUnits, liquidationLevel, marginRange, openQuote, poolLocked, positionQuote, price, sol } from "./live/admission";
 import { LpControls, MarginControls } from "./live/controls";
+import { walletOpeningBudget } from "./live/wallet-opening-budget";
 import { useTerminal } from "./live/use-terminal";
 import { closedPositions } from "./live/activity";
 import { walletPicker } from "./live/wallet-picker";
@@ -45,7 +46,8 @@ export function LiveShell() {
      state.reserved * 10_000n >= state.capital * state.profitPolicy.utilization));
   const limit = state ? availableLeverage(state, side, margin) : 0;
   const leverage = Math.min(requestedLeverage, Math.max(1, limit));
-  const maxRange = state ? marginRange(state, side, leverage) : null;
+  const budget = state && owner && !stale ? walletOpeningBudget(state.walletSol, state.margin?.free ?? 0n, Boolean(state.margin), terminal.openingCosts) : null;
+  const maxRange = state && budget?.canPayOverhead ? marginRange({ ...state, walletSol: budget.walletSpendable }, side, leverage) : null;
   const marketCapacity = state ? {
     ...state, margin: { free: (1n << 64n) - 1n, locked: 0n, nonce: 0n },
   } : null;
@@ -107,8 +109,9 @@ export function LiveShell() {
       if (owner === state.oraclePublisher) throw new Error("Oracle publisher cannot trade");
       const values = openQuote(state, side, margin, leverage);
       quote = {
-        disabled: disabled || !state.walletSol, action: stale ? "Reconnecting…" : !state.walletSol ? "Insufficient wallet SOL" :
-          terminal.pending ? "Transaction pending" : `Review ${side}`,
+        disabled: disabled || !state.walletSol || (budget !== null && (!budget.canPayOverhead || values.shortfall > budget.walletSpendable)),
+        action: stale ? "Reconnecting…" : !state.walletSol || (budget !== null && (!budget.canPayOverhead || values.shortfall > budget.walletSpendable)) ? "Insufficient wallet SOL" :
+          terminal.pending ? "Transaction pending" : `Open ${side === "long" ? "Long" : "Short"}`,
         notional: sol(values.notional), loss: sol(margin + values.openFee), profit: sol(values.reserve),
         liquidation: values.liquidation > 0n && values.liquidation <= PRICE_MAX ? price(values.liquidation) : "Unreachable",
         capPrice: values.capPrice > 0n && values.capPrice <= PRICE_MAX ? price(values.capPrice) : "Unreachable",
@@ -127,6 +130,10 @@ export function LiveShell() {
   if (state && !sourceOpen) {
     quote.disabled = true;
     quote.action = "New positions temporarily unavailable";
+  }
+  if (!owner && !watchOnly) {
+    quote.disabled = wallet.switching || terminal.busy || terminal.pending;
+    quote.action = wallet.switching ? "Connecting…" : "Connect wallet";
   }
   const overlays = !watchOnly && !stale && owner && state ? state.trades.slice(0, 8).flatMap(position => {
     const { closeFee } = protocolQuote({ ...position, leverage: BigInt(position.leverage), mark: position.entry, permissionless: false });
@@ -253,14 +260,15 @@ export function LiveShell() {
             latestReceipt: latestActivity ? <a className="latest-receipt" href={`https://explorer.solana.com/tx/${latestActivity.signature}?cluster=devnet`}
               target="_blank" rel="noopener noreferrer">Latest receipt ↗</a> : undefined } }}
           ticket={{
-            side, margin: input, available: state && owner ? sol(state.margin?.free ?? 0n) : "—",
+            side, margin: input, available: budget ? sol(budget.available) : "—",
+            availableLabel: "Available", availableHint: "Wallet SOL and any free trading balance, after estimated account rent and maximum network fee. Opening fees apply.",
             leverage, limit, quote, onSide: setSide, onMargin: setInput, onLeverage: setLeverage,
             capacityReserved: reserveExhausted && !stale && state?.active && state.oracle.status === "Active",
-            maxEnabled: !stale && Boolean(maxRange),
+            maxEnabled: !disabled && Boolean(maxRange) && sourceOpen,
             onMax: () => { if (maxRange) setInput(formatUnits(maxRange.upper, 9)); },
-            onReview: () => { if (!watchOnly && sourceOpen) void terminal.startReview({ kind: "open", side, margin, leverage }); },
+            onReview: () => { if (!owner) { setPicking(true); return; } if (!watchOnly && sourceOpen) void terminal.startReview({ kind: "open", side, margin, leverage }); },
             session: state?.pilot ? "Devnet 100× pilot · test SOL only" : state?.secondaryPilot ? "Devnet pilot · test SOL only" : state?.session?.active && state.session.expires > state.slot ? "Active grant · wallet signing" : "Wallet signing",
-            walletActions: <MarginControls key={`${terminal.mint}:${owner}`} {...controls} />,
+            walletActions: owner && (state?.margin || state?.session) ? <MarginControls key={`${terminal.mint}:${owner}`} {...controls} /> : undefined,
           }} />
         <Landing active={view === "landing"} navigate={navigate} live />
         <Markets active={view === "markets"} navigate={navigate} markets={markets} onTrade={selectMarket} />
