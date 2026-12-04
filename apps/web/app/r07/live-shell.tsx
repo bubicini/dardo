@@ -96,17 +96,18 @@ export function LiveShell() {
   const status = wallet.error || terminal.feedback?.text || (terminal.pending ? "Checking the previous transaction…" : "");
   const canDismiss = !wallet.error && !terminal.pending && !terminal.busy && terminal.feedback?.tone === "success";
   const [dismissed, setDismissed] = useState<string | null>(null);
-  const [noticePaused, setNoticePaused] = useState(false);
+  const [noticeHovered, setNoticeHovered] = useState(false);
+  const [noticeFocused, setNoticeFocused] = useState(false);
   const latestActivity = terminal.activity[0];
   const currentActivity = terminal.activity.find(row => row.signature === terminal.receipt);
   const successTitle = currentActivity?.label === "Open position" ? "Position opened" :
     currentActivity?.label === "Close position" ? "Position closed" : "Transaction confirmed";
   useEffect(() => {
-    if (!canDismiss || !terminal.receipt || noticePaused) return;
+    if (!canDismiss || !terminal.receipt || noticeHovered || noticeFocused) return;
     const timer = setTimeout(() => setDismissed(terminal.receipt), 10_000);
     return () => clearTimeout(timer);
-  }, [canDismiss, terminal.receipt, noticePaused]);
-  useEffect(() => { setNoticePaused(false); }, [owner, terminal.receipt]);
+  }, [canDismiss, terminal.receipt, noticeHovered, noticeFocused]);
+  useEffect(() => { setNoticeHovered(false); setNoticeFocused(false); }, [owner, terminal.receipt]);
   const history = terminal.activity.map(row => (
     <li key={row.signature}>
       <div><b>{row.label}</b><time dateTime={new Date(row.confirmedAt).toISOString()}>{new Date(row.confirmedAt).toLocaleString(undefined,
@@ -121,9 +122,9 @@ export function LiveShell() {
         wallet={{ owner, name: wallet.session?.wallet.name, busy: wallet.switching }} />
       {status && !terminal.reviewDialog && (!canDismiss || dismissed !== terminal.receipt) && (
         <div className="transaction-notice" data-tone={wallet.error ? "error" : terminal.feedback?.tone} role="status"
-          onMouseEnter={() => setNoticePaused(true)} onMouseLeave={() => setNoticePaused(false)}
-          onFocusCapture={() => setNoticePaused(true)}
-          onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setNoticePaused(false); }}>
+          onMouseEnter={() => setNoticeHovered(true)} onMouseLeave={() => setNoticeHovered(false)}
+          onFocusCapture={() => setNoticeFocused(true)}
+          onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setNoticeFocused(false); }}>
           {canDismiss ? <>
             <span className="toast-symbol" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none"><path d="m5 10 3.2 3.2L15 6.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg></span>
             <div className="toast-content">
