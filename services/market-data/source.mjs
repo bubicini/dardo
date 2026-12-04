@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { PublicKey } from "@solana/web3.js";
-import { AMM, PUMP, WSOL, TOKEN, TOKEN_2022, canonicalPool, decodeSnapshot } from "../live/pumpswap.mjs";
+import { AMM, PUMP, WSOL, TOKEN, TOKEN_2022, canonicalPool, decodeSnapshot, decodeObservationSnapshot } from "../live/pumpswap.mjs";
 import { assert, decodeSwaps, metadataAddress, migrationProof, tokenMetadata, TROLL, TROLL_MIGRATION, IDL_REVISION } from "./wire.mjs";
 
 const loader = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
@@ -9,7 +9,7 @@ const programs = [PUMP, AMM];
 const dataAddresses = programs.map(program => PublicKey.findProgramAddressSync([program.toBuffer()], loader)[0]);
 const global = PublicKey.findProgramAddressSync([Buffer.from("global")], PUMP)[0];
 const finalized = { commitment: "finalized" };
-const methods = new Set(["getGenesisHash", "getMultipleAccounts", "getAccountInfo", "getSignaturesForAddress", "getTransaction", "getBlock", "getSlot", "getBlockTime"]);
+const methods = new Set(["getGenesisHash", "getMultipleAccounts", "getAccountInfo", "getSignaturesForAddress", "getTransactionsForAddress", "getTransaction", "getBlock", "getSlot", "getBlockTime"]);
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 // Solana accounts can be up to 10 MiB; base64 for a full account can
 // exceed the bounded RPC response size. Read immutable finalized revisions
@@ -215,7 +215,9 @@ export function compatibility(rpc, pins, clock = Date.now) {
   return { check: () => checking ??= source().finally(() => { checking = undefined; }), fingerprint: () => source(true) };
 }
 
-export function sourceEngine(rpc, store, guard, changed = () => {}) {
+export function sourceEngine(rpc, store, guard, changed = () => {}, {
+  oldestLookup = process.env.DARDO_ARCHIVAL_LOOKUP === "1",
+} = {}) {
   const blockOrder = new Map();
   const resolving = new Map();
   const receipts = new Map();
@@ -268,7 +270,13 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
     if (includeMetadata && values[1] && ![TOKEN, TOKEN_2022].some(program => values[1].owner.equals(program)))
       throw new UnsupportedDiscoveryCandidate("unsupported-mint-program");
     let snapshotValues;
-    try { snapshotValues = decodeSnapshot(expected, values); }
+    try {
+      const revision = checked.revisions[1];
+      const observationReviewed = revision.program === String(AMM) && revision.idl === IDL_REVISION &&
+        revision.slot === 471854493 &&
+        revision.payloadSha === "c75b6c042e6111965915ebafaba02fd4b241ff508326f6d7c83873910bba1722";
+      snapshotValues = observationReviewed ? decodeObservationSnapshot(expected, values) : decodeSnapshot(expected, values);
+    }
     catch (error) {
       if (includeMetadata && (unsupportedLayouts.has(error.message) || /^unsupported-token-2022-(mint|vault)-extension-\d+$/.test(error.message)))
         throw new UnsupportedDiscoveryCandidate(error.message);
@@ -277,7 +285,7 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
     const { decimals, mark, depth, base: reserve, sol, embeddedMetadata } = snapshotValues;
     assert(includeMetadata || decimals === market.decimals, "market-decimals-changed");
     return { ...market, ...(includeMetadata ? tokenMetadata(values[6], market.mint, embeddedMetadata) : {}), decimals,
-      tokenProgram: String(expected.baseProgram),
+      tokenProgram: String(expected.baseProgram), poolMode: snapshotValues.poolMode ?? "standard-observation",
       reference: { price: String(mark), depth: String(depth), base: String(reserve), quote: String(sol), slot: snapshot.context.slot } };
   }
 
@@ -317,8 +325,38 @@ export function sourceEngine(rpc, store, guard, changed = () => {}) {
         assert(match, "missing-reference-migration");
         return (await register(match, checked)).market ?? null;
       }
-      // The Pump pool authority is mint-specific and is an explicit account in
-      // both migration layouts. Ordinary swaps do not touch this address.
+      // The mint-specific authority can have a long history (as TROLL does).
+      // Optional metered archival lookup starts at the beginning of the canonical
+      // pool's own history; every candidate still needs a finalized native proof.
+      if (oldestLookup) {
+        const archiveKey = `lookup-archive:${mint}`;
+        const prior = store.get(archiveKey);
+        if (!prior?.retryAfter || prior.retryAfter <= Date.now()) {
+          const paginationToken = prior?.paginationToken;
+          const result = await rpc("getTransactionsForAddress", [String(expected.pool), {
+            ...finalized, transactionDetails: "signatures", sortOrder: "asc", limit: historyPage,
+            filters: { status: "succeeded", tokenAccounts: "none" },
+            ...(paginationToken ? { paginationToken } : {}),
+          }], 3);
+          const rows = result?.data, next = result?.paginationToken;
+          assert(Array.isArray(rows) && rows.length <= historyPage &&
+            rows.every((row, i) => signaturePattern.test(row.signature) && Number.isSafeInteger(row.slot) &&
+              row.slot > 0 && row.slot <= checked.context && (!i || rows[i - 1].slot <= row.slot)) &&
+            new Set(rows.map(row => row.signature)).size === rows.length &&
+            (next == null || (typeof next === "string" && /^\\d+:\\d+$/.test(next) && next !== paginationToken)),
+          "invalid-archival-history");
+          for (const row of rows) {
+            if (row.err) continue;
+            const proof = migrationProof(await receipt(row, 3), row.signature)
+              .find(item => item.mint === mint && item.pool === String(expected.pool));
+            if (proof) return (await register(proof, checked)).market ?? null;
+          }
+          store.set(archiveKey, next ? { paginationToken: next, retryAfter: Date.now() + 60_000 } :
+            { retryAfter: Date.now() + 600_000 });
+          if (next) return null;
+        } else return null;
+      }
+      // Standard RPC fallback when archival lookup is disabled or exhausted.
       // Persist progress for unusually long histories across lookups/restarts.
       const key = `lookup:${mint}`;
       let cursor = store.get(key)?.before;
