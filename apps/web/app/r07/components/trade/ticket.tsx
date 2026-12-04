@@ -55,18 +55,21 @@ export function Ticket({
           Short
         </button>
       </div>
-      <div className="field">
+      <div className="field trade-amount">
         <div className="row between">
           <label htmlFor="margin" className="muted">
-            Margin
+            Amount
           </label>
           <button id="max" disabled={!maxEnabled} onClick={onMax}>
             Max
           </button>
         </div>
-        <div className="row">
+        <div className="row trade-amount-input">
           <input
             id="margin"
+            placeholder="0.00"
+            autoComplete="off"
+            spellCheck={false}
             inputMode="decimal"
             value={margin}
             aria-label="Margin in SOL"
@@ -75,7 +78,7 @@ export function Ticket({
           <b className="muted">SOL</b>
         </div>
         <div className="row between tiny muted">
-          <span>Available</span>
+          <span>Free margin</span>
           <span>{available}</span>
         </div>
       </div>
