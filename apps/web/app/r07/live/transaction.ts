@@ -19,7 +19,7 @@ export type Action =
 
 type ReviewedTrade = { sequence: bigint } & (
   { kind: "open"; nonce: bigint; limitPrice: bigint; maxOpenFee: bigint; terms: Terms; initializeMargin: boolean; profitReserve?: bigint } |
-  { kind: "close"; minPayout: bigint }
+  { kind: "close"; minPayout: bigint; toWallet: boolean }
 );
 
 export type Plan = {
@@ -120,8 +120,10 @@ export async function planAction(connection: Connection, state: TerminalState, a
       plan.rows.push(["Position size", sol(position.notional)], ["Margin", sol(position.margin)], ["Minimum payout", sol(values.payout)],
         ["Position", `#${position.nonce}`], ["Quoted mark · SOL", price(mark)], ["Estimated close fee", sol(values.closeFee)]);
       const intent = { sequence, expiresAtSlot: deadline, minPayout: values.payout };
-      plan.trade = { kind: "close", sequence, minPayout: intent.minPayout };
-      plan.instructions.push(await sdk.close(market, owner, position.nonce, intent, "live"));
+      const toWallet = state.walletClose === true;
+      plan.rows.push(["Payout destination", toWallet ? "Connected wallet" : "Dardo trading balance"]);
+      plan.trade = { kind: "close", sequence, minPayout: intent.minPayout, toWallet };
+      plan.instructions.push(await (toWallet ? sdk.closeToWallet : sdk.close)(market, owner, position.nonce, intent, "live"));
     }
   } else if (kind === "revoke") {
     if (!state.session?.active) throw new ReviewError("There is no active session to revoke.");
@@ -189,7 +191,7 @@ export async function recheckPlan(connection: Connection, plan: Plan, state: Ter
       if (current.openFee > trade.maxOpenFee) throw new ReviewError("The opening fee exceeds the reviewed maximum.");
     } else if (trade.kind === "close" && action.kind === "close") {
       const position = state.trades.find(item => item.nonce === action.nonce);
-      if (!position) throw changed();
+      if (!position || trade.toWallet !== (state.walletClose === true)) throw changed();
       if (positionQuote(state, position).payout < trade.minPayout) {
         throw new ReviewError("The payout is below the reviewed minimum.");
       }
@@ -235,7 +237,7 @@ export async function refreshTradePlan(connection: Connection, reviewed: Plan, s
         nonce: trade.nonce, sequence, expiresAtSlot: deadline, limitPrice: trade.limitPrice, maxOpenFee: trade.maxOpenFee,
       }, "live"))
     : trade.kind === "close" && action.kind === "close"
-      ? await sdk.close(market, owner, action.nonce, {
+      ? await (trade.toWallet ? sdk.closeToWallet : sdk.close)(market, owner, action.nonce, {
           sequence, expiresAtSlot: deadline, minPayout: trade.minPayout,
         }, "live")
       : null;
