@@ -76,7 +76,7 @@ test(`R07 ${walletName} signs both sides, native SOL, LP shares and a revoked se
   await expect(page.getByText("Historical candles unavailable")).toBeVisible();
   await connect(page, walletName);
 
-  const marginTools = page.locator(".ticket").getByText("Margin & session", { exact: true });
+  const marginTools = page.locator(".ticket").locator(".account-tools > summary");
   await marginTools.click();
   await exercise("Initialize margin");
   await expect(page.getByRole("button", { name: "Deposit margin" })).toBeVisible();
@@ -190,7 +190,7 @@ test(`${walletName} opens from new, partially funded and fully funded accounts i
     await expect(leverage).toHaveValue(newMargin ? "2" : "1");
     const approval = await review(page, `Review ${side.toLowerCase()}`);
     const rent = positionRent + (newMargin ? marginRent : 0n);
-    await expect(approval.getByText("Margin deposit from wallet")).toHaveCount(shortfall > 0n ? 1 : 0);
+    await expect(approval.getByText("Auto funding from wallet")).toHaveCount(shortfall > 0n ? 1 : 0);
     if (shortfall > 0n) await expect(approval.getByText(sol(shortfall), { exact: true }).first()).toBeVisible();
     if (newMargin) {
       await approval.locator("summary").click();
@@ -435,7 +435,7 @@ test(`${walletName} fails closed on wrong cluster, declined signature, account c
   await expect(page.getByRole("status")).toContainText(`${walletName} · The RPC is not connected to Solana Devnet`);
   fixture.wrongGenesis = false;
   await connect(page, walletName);
-  await page.locator(".ticket").getByText("Margin & session", { exact: true }).click();
+  await page.locator(".ticket").locator(".account-tools > summary").click();
 
   const initialization = await review(page, "Initialize margin");
   await page.evaluate(() => { window.terminalTest.reject = true; });
@@ -453,7 +453,7 @@ test(`${walletName} fails closed on wrong cluster, declined signature, account c
     window.terminalTest.connected[name].change();
   }, walletName);
   await expect(headerWallet(page)).toHaveAttribute("title", fixture.owner.publicKey.toBase58());
-  await page.locator(".ticket").getByText("Margin & session", { exact: true }).click();
+  await page.locator(".ticket").locator(".account-tools > summary").click();
 
   await page.evaluate(() => { window.terminalTest.mutate = true; });
   await (await review(page, "Initialize margin")).getByRole("button", { name: /^Sign with / }).click();
@@ -592,7 +592,7 @@ for (const first of ["Phantom", "Solflare"]) {
     await choose(page, first);
     await expect(page.getByRole("status")).toContainText(`${first} signature or connection was declined`);
     await connect(page, first);
-    const marginTools = page.locator(".ticket").getByText("Margin & session", { exact: true });
+    const marginTools = page.locator(".ticket").locator(".account-tools > summary");
     await marginTools.click();
 
     const initialReview = await review(page, "Initialize margin");
