@@ -9,8 +9,8 @@ import { verifyLighthouseDeployment } from "./lighthouse";
 import { terminalProtocol } from "./protocol";
 import type { TerminalState } from "./state";
 import { assertReviewCurrent, assertWalletFunds, recheckPlan, ReviewError, simulate, type Action, type Plan } from "./transaction";
-import { clearPending, pendingFor, statusOf, storePending } from "./wallet";
-import { computeLimit, messageFee, unsignedWire } from "./reviewed-wire";
+import { clearPending, confirmedNetworkFee, pendingFor, statusOf, storePending } from "./wallet";
+import { computeLimit, unsignedWire, verifiedDevnetFee } from "./reviewed-wire";
 import { decodeTerminal } from "./wire";
 import { useWalletSession } from "./use-wallet-session";
 import { signReviewedTransaction, WalletSignatureError, type WalletName, type WalletSession } from "./wallet-provider";
@@ -31,6 +31,8 @@ type Review = {
   plan: Plan;
   fee: bigint;
   rent: bigint;
+  maxFee: bigint;
+  maxDebit: bigint;
   session: WalletSession;
   diagnostic: boolean;
 };
@@ -100,7 +102,10 @@ export function useTerminal() {
               if (!current()) return;
               if (outcome.kind !== "pending") {
                 setFeedback({ text: "Reconciling the transaction with confirmed account balances…", tone: "working" });
-                const fresh = await terminalProtocol.read(rpc, new PublicKey(owner), "slot" in outcome ? outcome.slot : undefined);
+                const [fresh, paidFee] = await Promise.all([
+                  terminalProtocol.read(rpc, new PublicKey(owner), "slot" in outcome ? outcome.slot : undefined),
+                  outcome.kind === "confirmed" ? confirmedNetworkFee(rpc, record, owner, outcome.slot) : null,
+                ]);
                 if (!current()) return;
                 revision.current = fresh.context;
                 setState(fresh);
@@ -110,7 +115,9 @@ export function useTerminal() {
                 const status = outcome.kind === "confirmed" ? "Confirmed on Devnet." :
                   outcome.kind === "failed" ? "Devnet rejected the transaction. Account state refreshed." :
                     "Blockhash expired. Account state refreshed. Review a new transaction to retry.";
-                setFeedback({ text: record.signedWith ? `${status} Signed with ${record.signedWith}.` : status,
+                const signer = record.signedWith ? ` Signed with ${record.signedWith}.` : "";
+                const paid = paidFee === null ? "" : ` Network fee paid ${sol(paidFee)}.`;
+                setFeedback({ text: status + signer + paid,
                   tone: outcome.kind === "confirmed" ? "success" : "error" });
               }
             } catch {
@@ -162,10 +169,10 @@ export function useTerminal() {
       const fresh = await terminalProtocol.read(rpc, new PublicKey(address), revision.current);
       stage = "review";
       const plan = await terminalProtocol.review(rpc, fresh, action);
-      const { fee, rent } = await terminalProtocol.prepare(rpc, plan, fresh);
+      const { fee, rent, maxFee, maxDebit } = await terminalProtocol.prepare(rpc, plan, fresh);
       wallet.assertCurrent(session);
       setFeedback(null);
-      setReview({ plan, fee, rent, session, diagnostic });
+      setReview({ plan, fee, rent, maxFee, maxDebit, session, diagnostic });
     } catch (error) {
       if (wallet.sessionRef.current === session) {
         setFeedback({ text: reviewFailure(error, session.wallet.name, stage), tone: "error" });
@@ -195,7 +202,10 @@ export function useTerminal() {
         const fresh = await terminalProtocol.read(rpc, new PublicKey(plan.owner), revision.current);
         stage = "review";
         const prepared = await terminalProtocol.prepare(rpc, plan, fresh);
-        if (prepared.fee !== review.fee || prepared.rent !== review.rent) throw new ReviewError("Network costs changed. Review again.");
+        if (prepared.fee !== review.fee || prepared.rent !== review.rent ||
+            prepared.maxFee !== review.maxFee || prepared.maxDebit !== review.maxDebit) {
+          throw new ReviewError("Network costs changed. Review again.");
+        }
         stage = "unsigned";
         setFeedback({ text: "Simulating transaction before requesting a signature…", tone: "working" });
         await simulate(rpc, unsignedWire(prepared.transaction), false);
@@ -217,12 +227,15 @@ export function useTerminal() {
         await simulate(rpc, packet.transaction, true, packet.firstGuard);
         const [confirmed, fee, rent] = await Promise.all([
           terminalProtocol.read(rpc, new PublicKey(plan.owner), fresh.context),
-          messageFee(rpc, packet.message),
+          verifiedDevnetFee(rpc, packet.message),
           plan.rentSize ? rpc.getMinimumBalanceForRentExemption(plan.rentSize, "confirmed") : 0,
         ]);
         await recheckPlan(rpc, plan, confirmed);
-        if (fee !== review.fee || !Number.isSafeInteger(rent) || BigInt(rent) !== review.rent) {
-          throw new ReviewError("Final network costs changed. Review again.");
+        if (!Number.isSafeInteger(rent) || BigInt(rent) !== review.rent) {
+          throw new ReviewError("Account rent changed. Review again.");
+        }
+        if (fee > review.maxFee || plan.debit + review.rent + fee > review.maxDebit) {
+          throw new ReviewError("The signed transaction exceeds the reviewed maximum debit. Review again.");
         }
         assertWalletFunds(confirmed.walletSol, plan.debit, review.rent, fee);
         if (await rpc.getBlockHeight("confirmed") > prepared.lastValidBlockHeight) throw new ReviewError("Blockhash expired. Review again.");
@@ -237,7 +250,8 @@ export function useTerminal() {
         wallet.assertCurrent(session);
         if (pendingFor(plan.owner)) throw new ReviewError("Wait for the previous transaction to reconcile.");
         stage = "broadcast";
-        storePending(plan.owner, { signature: transactionId, lastValidBlockHeight: prepared.lastValidBlockHeight, signedWith: session.wallet.name });
+        storePending(plan.owner, { signature: transactionId, lastValidBlockHeight: prepared.lastValidBlockHeight,
+          signedWith: session.wallet.name, feeLamports: Number(fee) });
         setPending(true);
         const confirming: Feedback = { text: `Confirming Devnet transaction signed with ${session.wallet.name}…`, tone: "working" };
         setFeedback(confirming);
@@ -270,9 +284,16 @@ export function useTerminal() {
     title: review.plan.title,
     description: review.diagnostic
       ? "Compute Budget diagnostic only. The wallet will ask for one signature. Dardo will discard the signed transaction without submitting it."
-      : `Review this Solana Devnet transaction. ${review.session.wallet.name} will ask you to sign it. The wallet may append up to four verified Lighthouse balance checks on reviewed accounts at the same fee.`,
+      : `Review this Solana Devnet transaction. ${review.session.wallet.name} will ask you to sign it. Your wallet may adjust the priority fee within the maximum shown. It may append up to four verified Lighthouse balance checks on reviewed accounts.`,
     confirmLabel: feedback?.tone === "error" ? "Review again" : `Sign with ${review.session.wallet.name}`,
-    rows: [...review.plan.rows, ["Compute limit", `${computeLimit.toLocaleString("en-US")} CU`], ["Priority fee", "0 SOL"], ["Network fee", sol(review.fee)], ["Account rent", sol(review.rent)]] as [string, string][],
+    rows: [
+      ...review.plan.rows,
+      ["Compute limit", `${computeLimit.toLocaleString("en-US")} CU`],
+      ["Estimated network fee", sol(review.fee)],
+      ["Maximum network fee", sol(review.maxFee)],
+      ...(review.rent > 0n ? [["Account rent", sol(review.rent)]] : []),
+      ["Maximum total debit", sol(review.maxDebit)],
+    ] as [string, string][],
     feedback,
     busy,
     confirmDisabled: busy || (feedback?.tone === "error" && !retryReview),

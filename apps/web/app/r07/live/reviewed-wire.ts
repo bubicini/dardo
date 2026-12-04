@@ -10,6 +10,10 @@ export class WalletSignatureError extends Error {}
 
 export const computeLimit = 180_000;
 export const priorityPrice = 0;
+const maximumPriorityPrice = 100_000n;
+const baseFee = 5_000n;
+const priorityFee = (units: number, microLamports: bigint) => (BigInt(units) * microLamports + 999_999n) / 1_000_000n;
+export const maximumNetworkFee = baseFee + priorityFee(computeLimit, maximumPriorityPrice);
 const lighthouse = lighthouseProgram.toBase58();
 const computeBudget = ComputeBudgetProgram.programId.toBase58();
 
@@ -59,10 +63,13 @@ function sameInstruction(a: Instruction, b: Instruction) {
     a.accounts.every((account, index) => account === b.accounts[index]);
 }
 
-function validateChanges(original: Message, returned: Message, devnet: boolean) {
-  const mismatch = (category: string) => new WalletSignatureError(
+function mismatch(category: string) {
+  return new WalletSignatureError(
     `Wallet returned a different or invalid transaction (${category}). Review again and report this category if it persists.`,
   );
+}
+
+function validateChanges(original: Message, returned: Message, priceChanged: boolean, devnet: boolean) {
   if (!original.accountKeys[0].equals(returned.accountKeys[0])) throw mismatch("fee payer changed");
   if (original.recentBlockhash !== returned.recentBlockhash) throw mismatch("blockhash changed");
   const approved = keys(original);
@@ -76,7 +83,7 @@ function validateChanges(original: Message, returned: Message, devnet: boolean) 
   const after = instructions(returned);
   const oldBudget = before.filter(ix => ix.program === computeBudget);
   const newBudget = after.filter(ix => ix.program === computeBudget);
-  if (oldBudget.length !== newBudget.length || oldBudget.some((ix, index) => !sameInstruction(ix, newBudget[index]))) {
+  if (!devnet && (oldBudget.length !== newBudget.length || oldBudget.some((ix, index) => !sameInstruction(ix, newBudget[index])))) {
     throw mismatch("compute budget changed");
   }
   const extras = after.slice(before.length);
@@ -87,7 +94,8 @@ function validateChanges(original: Message, returned: Message, devnet: boolean) 
       (key !== lighthouse || next.writable || next.signer || !extras.some(ix => ix.program === key)))) {
     throw mismatch("account keys or privileges changed");
   }
-  if (before.some((ix, index) => !after[index] || !sameInstruction(ix, after[index]))) {
+  // Both Devnet prefixes were validated. Only the price data may differ.
+  if (before.some((ix, index) => !(priceChanged && index === 1) && (!after[index] || !sameInstruction(ix, after[index])))) {
     throw mismatch("reviewed instruction program, order, data, or accounts changed");
   }
   if (extras.length && extras.every(ix => ix.program === lighthouse)) {
@@ -117,6 +125,7 @@ function validateChanges(original: Message, returned: Message, devnet: boolean) 
     return before.length;
   }
   if (extras.length) throw mismatch("unexpected extra instructions");
+  if (priceChanged && original.accountKeys.every((key, index) => key.equals(returned.accountKeys[index]))) return;
   throw mismatch("unexplained legacy message change");
 }
 
@@ -160,13 +169,13 @@ export function verifyWalletWire(approved: Message, returned: Uint8Array, owner:
   if (!signature || !signature.some(Boolean)) throw new WalletSignatureError("Wallet returned a transaction with a missing signature.");
   const approvedBytes = approved.serialize();
   const returnedBytes = message.serialize();
-  const firstGuard = sameBytes(approvedBytes, returnedBytes) ? undefined : validateChanges(approved, message, devnet);
+  const priceChanged = devnet && devnetPrice(approved) !== devnetPrice(message);
+  const firstGuard = sameBytes(approvedBytes, returnedBytes) ? undefined : validateChanges(approved, message, priceChanged, devnet);
   if (!verifiesOwner(transaction, message, owner)) {
     throw new WalletSignatureError("Wallet returned a transaction with an invalid owner signature.");
   }
   return { transaction, message, signature, wire, firstGuard };
 }
-
 
 function budgetEntries(message: Message) {
   return message.compiledInstructions.flatMap(({ programIdIndex, accountKeyIndexes, data }, position) => {
@@ -191,9 +200,27 @@ function budgetPair(entries: BudgetEntry[]) {
   return entries.length === 2 && limit != null && price != null ? { limit, price } : null;
 }
 
+function devnetPrice(message: Message) {
+  const entries = budgetEntries(message);
+  const pair = budgetPair(entries);
+  if (entries[0]?.position !== 0 || entries[1]?.position !== 1 || entries[0].limit === null ||
+      pair?.limit !== computeLimit || pair.price > maximumPriorityPrice) {
+    throw mismatch("compute budget changed");
+  }
+  return pair.price;
+}
+
+export async function verifiedDevnetFee(connection: Connection, message: Message) {
+  if (message.header.numRequiredSignatures !== 1) throw new ReviewError("The network fee requires one reviewed signer.");
+  const expected = baseFee + priorityFee(computeLimit, devnetPrice(message));
+  const quoted = await messageFee(connection, message);
+  if (quoted !== expected) throw new ReviewError("Final network costs changed. The RPC fee did not match the reviewed fee policy.");
+  return quoted;
+}
+
 function budgetText(entries: BudgetEntry[]) {
   const pair = budgetPair(entries);
-  const priority = pair ? `${(BigInt(pair.limit) * pair.price + 999_999n) / 1_000_000n} lamports` : "unavailable";
+  const priority = pair ? `${priorityFee(pair.limit, pair.price)} lamports` : "unavailable";
   const listed = entries.slice(0, 6).map(entry => `#${entry.position + 1} ${entry.label}`);
   if (entries.length > listed.length) listed.push("…");
   return `${entries.length} instructions [${listed.join(", ")}] with calculated priority ${priority}`;

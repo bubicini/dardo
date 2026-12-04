@@ -7,7 +7,7 @@ import { U64_MAX, type Side } from "@adaptive-perps/sdk/quote";
 import { MARKET, verifyDevnet } from "./devnet.ts";
 import { openQuote, poolLocked, positionQuote, price, sol } from "./admission.ts";
 import type { TerminalState } from "./state.ts";
-import { computeLimit, messageFee, ReviewError, withReviewedBudget } from "./reviewed-wire.ts";
+import { computeLimit, maximumNetworkFee, ReviewError, verifiedDevnetFee, withReviewedBudget } from "./reviewed-wire.ts";
 export { ReviewError } from "./reviewed-wire.ts";
 
 export type Action =
@@ -156,14 +156,16 @@ export async function prepareTransaction(connection: Connection, plan: Plan, sta
   const block = await connection.getLatestBlockhash({ commitment: "confirmed", minContextSlot: state.context });
   const transaction = withReviewedBudget(new Transaction({ ...block, feePayer: new PublicKey(plan.owner) }).add(...fresh.instructions));
   const [fee, rent] = await Promise.all([
-    messageFee(connection, transaction.compileMessage()),
+    verifiedDevnetFee(connection, transaction.compileMessage()),
     fresh.rentSize ? connection.getMinimumBalanceForRentExemption(fresh.rentSize, "confirmed") : 0,
   ]);
   if (!Number.isSafeInteger(rent) || (fresh.rentSize > 0 && rent <= 0)) {
     throw new ReviewError("The account rent could not be verified.");
   }
-  assertWalletFunds(state.walletSol, fresh.debit, BigInt(rent), fee);
-  return { transaction, lastValidBlockHeight: block.lastValidBlockHeight, fee, rent: BigInt(rent) };
+  const accountRent = BigInt(rent);
+  assertWalletFunds(state.walletSol, fresh.debit, accountRent, maximumNetworkFee);
+  return { transaction, lastValidBlockHeight: block.lastValidBlockHeight, fee, rent: accountRent,
+    maxFee: maximumNetworkFee, maxDebit: fresh.debit + accountRent + maximumNetworkFee };
 }
 
 export async function simulate(connection: Connection, wire: VersionedTransaction, signed: boolean, firstGuard?: number) {

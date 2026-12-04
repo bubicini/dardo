@@ -19,7 +19,7 @@ async function review(page, name) {
   await page.getByRole("button", { name, exact: true }).click();
   const dialog = page.getByRole("dialog").filter({ has: page.getByRole("button", { name: /^Sign with / }) });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByText("Network fee")).toBeVisible();
+  await expect(dialog.getByText("Estimated network fee")).toBeVisible();
   return dialog;
 }
 
@@ -66,6 +66,7 @@ test(`R07 ${walletName} signs both sides, native SOL, LP shares and a revoked se
 
   await page.getByLabel("Margin amount in SOL").fill("2");
   await exercise("Deposit margin");
+  await expect(page.getByRole("status")).toContainText("Network fee paid 0.000005 SOL.");
   const funded = await fixture.state();
   expect(funded.margin.free).toBe(2_000_000_000n);
   expect(initialized.walletSol - funded.walletSol).toBe(2_000_005_000n);
@@ -147,6 +148,7 @@ test(`${walletName} records Compute Budget diagnostics and discards exact and mo
   const original = await fixture.state();
   for (const [mutate, expected] of [
     [false, /Message passed the verifier.*RPC fee for returned message 5000 lamports/],
+    ["physical-price", /Message passed the verifier.*price 100000.*23000 lamports/],
     ["budget-price", /compute budget changed.*price 90000.*23000 lamports/],
     ["budget-with-guard", /compute budget changed.*Lighthouse instructions 1, decoded Lamports assertions 1/],
   ]) {
@@ -162,7 +164,7 @@ test(`${walletName} records Compute Budget diagnostics and discards exact and mo
     expect(state.walletSol).toBe(original.walletSol);
     expect(state.capital).toBe(original.capital);
   }
-  expect(fixture.signed).toBe(3);
+  expect(fixture.signed).toBe(4);
 
   await page.goto("/#vaults");
   await choose(page, walletName);
@@ -177,6 +179,77 @@ test(`${walletName} records Compute Budget diagnostics and discards exact and mo
   expect(fixture.sent).toBe(0);
   expect(fixture.simulations.some(sample => sample.signed)).toBe(false);
   expect(await page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith("dardo:devnet:pending:")))).toBe(false);
+});
+
+test(`${walletName} enforces the authorized priority fee and reconciles the amount paid`, async ({ page }) => {
+  test.setTimeout(60_000);
+  const fixture = await createTerminalFixture();
+  await attachTerminal(page, fixture);
+  await page.goto("/#vaults");
+  await choose(page, walletName);
+  await expect(headerWallet(page)).toHaveText(walletName);
+  await page.getByLabel("Deposit amount in SOL").fill("0.05");
+  const rent = fixture.local.minimumBalanceForRentExemption(80n);
+  const original = await fixture.state();
+  const maxDebit = 50_000_000n + rent + 23_000n;
+  const setMutation = mutate => page.evaluate(value => { window.terminalTest.mutate = value; }, mutate);
+  const confirm = dialog => dialog.getByRole("button", { name: `Sign with ${walletName}` }).click();
+
+  const consent = await review(page, "Deposit liquidity");
+  await expect(consent).toContainText("Your wallet may adjust the priority fee within the maximum shown.");
+  for (const [label, amount] of [["Estimated network fee", 5_000n], ["Maximum network fee", 23_000n],
+    ["Account rent", rent], ["Maximum total debit", maxDebit]]) {
+    const sol = (Number(amount) / 1_000_000_000).toFixed(9).replace(/0+$/, "");
+    await expect(consent.getByText(label, { exact: true }).locator("..").locator("b")).toContainText(`${sol} SOL`);
+  }
+
+  fixture.setWalletLamports(Number(maxDebit - 1n));
+  await confirm(consent);
+  await expect(page.getByRole("status")).toContainText("Insufficient wallet SOL");
+  expect(fixture.signed).toBe(0);
+  expect(fixture.sent).toBe(0);
+  await page.keyboard.press("Escape");
+  fixture.setWalletLamports(Number(original.walletSol));
+
+  await setMutation("over-cap-price");
+  await confirm(await review(page, "Deposit liquidity"));
+  await expect(page.getByRole("status")).toContainText("compute budget changed");
+  expect(fixture.sent).toBe(0);
+  expect(fixture.simulations.some(sample => sample.signed)).toBe(false);
+
+  await setMutation("physical-price");
+  for (const [set, reset, error] of [
+    ["repriceOnSign", "feeChanged", "RPC fee did not match"],
+    ["feeUnavailableOnSign", "feeUnavailable", "The network fee could not be verified"],
+    ["rentChangedOnSign", "rentChanged", "Account rent changed"],
+  ]) {
+    fixture[set] = true;
+    await confirm(await review(page, "Deposit liquidity"));
+    await expect(page.getByRole("status")).toContainText(error);
+    expect(fixture.sent).toBe(0);
+    fixture[set] = false;
+    fixture[reset] = false;
+  }
+
+  expect(await page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith("dardo:devnet:pending:")))).toBe(false);
+  await sign(page, await review(page, "Deposit liquidity"));
+  await expect(page.getByRole("status")).toContainText("Network fee paid 0.000023 SOL.");
+  const deposited = await fixture.state();
+  expect(deposited.lpShares).toBe(50_000_000n);
+  expect(original.walletSol - deposited.walletSol).toBe(maxDebit);
+  expect(fixture.walletWire).toBe(fixture.sentWire);
+  expect(fixture.sent).toBe(1);
+  expect(fixture.feeMessages.some(({ units, price, fee }) => units === 180_000 && price === 100_000 && fee === 23_000)).toBe(true);
+
+  await setMutation(false);
+  fixture.wrongReceiptFee = true;
+  await page.getByLabel("Shares to withdraw").fill("50000000");
+  await sign(page, await review(page, "Withdraw liquidity"));
+  await expect(page.getByRole("status")).not.toContainText("Network fee paid");
+  const withdrawn = await fixture.state();
+  expect(withdrawn.lpShares).toBe(0n);
+  expect(withdrawn.walletSol - deposited.walletSol).toBe(49_995_000n);
+  expect(fixture.sent).toBe(2);
 });
 
 test(`${walletName} executes pinned Lighthouse guards and blocks failed assertions and changed deployments`, async ({ page }) => {
@@ -195,7 +268,7 @@ test(`${walletName} executes pinned Lighthouse guards and blocks failed assertio
   expect(fixture.sent).toBe(0);
   expect(fixture.guardSimulations[0].failedIndex).toBe(fixture.guardSimulations[0].guardIndex);
 
-  await setGuard("guard");
+  await setGuard("physical-guard");
   fixture.changedLighthouse = true;
   await (await review(page, "Deposit liquidity")).getByRole("button", { name: `Sign with ${walletName}` }).click();
   await expect(page.getByRole("status")).toContainText("Lighthouse deployment changed");
@@ -203,6 +276,7 @@ test(`${walletName} executes pinned Lighthouse guards and blocks failed assertio
 
   fixture.changedLighthouse = false;
   await sign(page, await review(page, "Deposit liquidity"));
+  await expect(page.getByRole("status")).toContainText("Network fee paid 0.000023 SOL.");
   expect((await fixture.state()).lpShares).toBe(1_000_000_000n);
   await setGuard("guard-multi");
   await page.getByLabel("Shares to withdraw").fill("1000000000");

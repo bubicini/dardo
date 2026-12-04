@@ -5,7 +5,7 @@ import {
   TransactionMessage, VersionedTransaction,
 } from "@solana/web3.js";
 import { signReviewedTransaction } from "../../apps/web/app/r07/live/wallet-provider.ts";
-import { computeLimit, withReviewedBudget } from "../../apps/web/app/r07/live/reviewed-wire.ts";
+import { computeLimit, maximumNetworkFee, verifiedDevnetFee, withReviewedBudget } from "../../apps/web/app/r07/live/reviewed-wire.ts";
 
 const lighthouse = new PublicKey("L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95");
 
@@ -59,6 +59,46 @@ for (const name of ["Phantom", "Solflare"]) {
       /account keys or privileges changed/);
   });
 
+  for (const [price, expectedFee] of [[0, 5000n], [1, 5001n], [100_000, 23_000n]]) {
+    test(`${name} accepts price ${price} and verifies the exact RPC fee`, async () => {
+      let returned;
+      const { session, original } = setup((tx, owner) => {
+        tx.instructions[1] = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: price });
+        return returned = sign(tx, owner);
+      }, name);
+      const packet = await signReviewedTransaction(session, withReviewedBudget(original), "solana:devnet");
+      assert.deepEqual(packet.wire, Uint8Array.from(returned));
+      const rpc = { async getFeeForMessage(message) {
+        assert.deepEqual(message.serialize(), packet.message.serialize());
+        return { value: Number(expectedFee) };
+      } };
+      assert.equal(await verifiedDevnetFee(rpc, packet.message), expectedFee);
+      assert.equal(maximumNetworkFee, 23_000n);
+      await assert.rejects(verifiedDevnetFee({ getFeeForMessage: async () => ({ value: Number(expectedFee) + 1 }) }, packet.message),
+        /RPC fee did not match/);
+      await assert.rejects(verifiedDevnetFee({ getFeeForMessage: async () => ({ value: null }) }, packet.message),
+        /network fee could not be verified/);
+    });
+  }
+
+  test(`${name} accepts the bounded price change with a verified-format Lighthouse assertion`, async () => {
+    const { session, original } = setup((tx, owner) => {
+      tx.instructions[1] = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 100_000 });
+      return appendGuard(tx, owner, single);
+    }, name);
+    withReviewedBudget(original);
+    const signed = await signReviewedTransaction(session, original, "solana:devnet");
+    assert.equal(signed.firstGuard, original.instructions.length);
+  });
+
+  test(`${name} rejects the same price replacement on Localnet`, async () => {
+    const { session, original } = setup((tx, owner) => {
+      tx.instructions[1] = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 100_000 });
+      return sign(tx, owner);
+    }, name, "solana:localnet");
+    await assert.rejects(signReviewedTransaction(session, withReviewedBudget(original), "solana:localnet"), /compute budget changed/);
+  });
+
   const negatives = [
     ["fee payer", (tx, owner, other) => { tx.feePayer = other.publicKey; return sign(tx, other, owner); }, /fee payer changed/],
     ["blockhash", (tx, owner, other) => { tx.recentBlockhash = other.publicKey.toBase58(); return sign(tx, owner); }, /blockhash changed/],
@@ -74,7 +114,8 @@ for (const name of ["Phantom", "Solflare"]) {
       tx.instructions.at(-1).keys.reverse();
       return sign(tx, owner);
     }, /reviewed instruction/],
-    ["amount", (tx, owner) => {
+    ["amount with an authorized budget price", (tx, owner) => {
+      tx.instructions[1] = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 100_000 });
       tx.instructions.at(-1).data.writeBigUInt64LE(10000n, 4);
       return sign(tx, owner);
     }, /reviewed instruction/],
@@ -82,8 +123,8 @@ for (const name of ["Phantom", "Solflare"]) {
       tx.instructions[0] = ComputeBudgetProgram.setComputeUnitLimit({ units: computeLimit + 1 });
       return sign(tx, owner);
     }, /compute budget changed/],
-    ["priority fee", (tx, owner) => {
-      tx.instructions[1] = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 25_000 });
+    ["above-cap priority fee", (tx, owner) => {
+      tx.instructions[1] = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 100_001 });
       return sign(tx, owner);
     }, /compute budget changed/],
     ["duplicate Compute Budget opcode", (tx, owner) => {
@@ -100,12 +141,24 @@ for (const name of ["Phantom", "Solflare"]) {
       tx.instructions[0].data = Buffer.of(2, 0);
       return sign(tx, owner);
     }, /compute budget changed/],
+    ["budget instruction with an account", (tx, owner) => {
+      tx.instructions[1].keys.push({ pubkey: owner.publicKey, isSigner: false, isWritable: false });
+      return sign(tx, owner);
+    }, /compute budget changed/],
+    ["removed budget instruction", (tx, owner) => {
+      tx.instructions.splice(1, 1);
+      return sign(tx, owner);
+    }, /compute budget changed/],
+    ["budget prefix displaced", (tx, owner) => {
+      tx.instructions.push(tx.instructions.splice(1, 1)[0]);
+      return sign(tx, owner);
+    }, /compute budget changed/],
     ["budget-only reorder", (tx, owner) => {
       [tx.instructions[0], tx.instructions[1]] = [tx.instructions[1], tx.instructions[0]];
       return sign(tx, owner);
     }, /compute budget changed/],
-    ["priority fee increase with a valid Lighthouse assertion", (tx, owner) => {
-      tx.instructions[1] = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 100_000 });
+    ["above-cap priority fee with a valid Lighthouse assertion", (tx, owner) => {
+      tx.instructions[1] = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 100_001 });
       return appendGuard(tx, owner, single);
     }, /compute budget changed/],
     ["business order", (tx, owner) => {
@@ -144,6 +197,7 @@ for (const name of ["Phantom", "Solflare"]) {
     }, /account keys or privileges changed/],
     ["Lighthouse invalid signature on the altered message", (tx, owner) => {
       const exact = sign(tx, owner);
+      tx.instructions[1] = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 100_000 });
       const changed = appendGuard(tx, owner, single);
       exact.copy(changed, 1, 1, 65);
       return changed;
@@ -247,15 +301,15 @@ for (const name of ["Phantom", "Solflare"]) {
   });
 }
 
-function setup(mutate, name) {
+function setup(mutate, name, signingChain = "solana:devnet") {
   const owner = Keypair.generate();
   const other = Keypair.generate();
   const original = new Transaction({ feePayer: owner.publicKey, recentBlockhash: Keypair.generate().publicKey.toBase58() })
     .add(SystemProgram.transfer({ fromPubkey: owner.publicKey, toPubkey: Keypair.generate().publicKey, lamports: 99 }));
-  const account = { address: owner.publicKey.toBase58(), publicKey: owner.publicKey.toBytes(), chains: ["solana:devnet"] };
+  const account = { address: owner.publicKey.toBase58(), publicKey: owner.publicKey.toBytes(), chains: [signingChain] };
   const wallet = { name, features: { "solana:signTransaction": {
     async signTransaction({ chain, transaction, account: requestAccount }) {
-      assert.equal(chain, "solana:devnet");
+      assert.equal(chain, signingChain);
       assert.equal(requestAccount, account);
       const tx = Transaction.from(transaction);
       return [{ signedTransaction: Uint8Array.from(mutate(tx, owner, other)) }];

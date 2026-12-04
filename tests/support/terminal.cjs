@@ -50,6 +50,7 @@ async function createTerminalFixture() {
 
   const connectionFor = (fetch) => new Connection("http://127.0.0.1:1", { commitment: "confirmed", fetch });
   const statuses = new Map();
+  const receipts = new Map();
   const keys = new Map();
   const slot = () => Number(local.getClock().slot);
   const context = value => ({ context: { slot: slot() }, value });
@@ -66,6 +67,9 @@ async function createTerminalFixture() {
     lamports: local.minimumBalanceForRentExemption(BigInt(data.length)) });
   function submit(tx) {
     assert.ok(tx.verifySignatures(), "LiteSVM must receive the exact signed wallet transaction");
+    const message = tx.compileMessage();
+    const balances = () => message.accountKeys.map(key => local.getAccount(key)?.lamports ?? 0);
+    const preBalances = balances();
     const result = local.sendTransaction(tx);
     const failed = result instanceof FailedTransactionMetadata;
     const signature = utils.bytes.bs58.encode(tx.signature);
@@ -75,6 +79,14 @@ async function createTerminalFixture() {
     for (const { publicKey } of tx.signatures) keys.set(publicKey.toBase58(), publicKey);
     for (const ix of tx.instructions) for (const { pubkey } of ix.keys) keys.set(pubkey.toBase58(), pubkey);
     assert.ok(!failed, result.meta?.().logs().join("\n"));
+    const postBalances = balances();
+    const fee = preBalances.reduce((total, balance, index) => total + balance - postBalances[index], 0);
+    receipts.set(signature, { slot: slot(), version: "legacy",
+      transaction: {
+        signatures: tx.signatures.map(({ signature }) => utils.bytes.bs58.encode(signature)),
+        message: { ...message, accountKeys: message.accountKeys.map(key => key.toBase58()) },
+      },
+      meta: { err: null, fee, preBalances, postBalances } });
     return signature;
   }
   function signAndSend(actor, instructions, extra = [], renewBlockhash = true) {
@@ -154,7 +166,8 @@ async function createTerminalFixture() {
         break;
       }
       case "getMinimumBalanceForRentExemption":
-        result = Number(local.minimumBalanceForRentExemption(BigInt(params[0]))); break;
+        result = Number(local.minimumBalanceForRentExemption(BigInt(params[0]))) +
+          (publicTransport && fixture.rentChanged && params[0] === 80 ? 1 : 0); break;
       case "getLatestBlockhash":
         local.expireBlockhash();
         result = context({ blockhash: local.latestBlockhash(), lastValidBlockHeight: 150 });
@@ -169,7 +182,13 @@ async function createTerminalFixture() {
         }
         const fee = 5000 * message.header.numRequiredSignatures + Number((units * price + 999999n) / 1000000n);
         fixture.feeMessages.push({ units: Number(units), price: Number(price), fee });
-        result = context(fee + (fixture.feeChanged ? 1 : 0));
+        result = context(fixture.feeUnavailable ? null : fee + (fixture.feeChanged ? 1 : 0));
+        break;
+      }
+      case "getTransaction": {
+        const receipt = receipts.get(params[0]);
+        result = !receipt || fixture.missingTransaction ? null : fixture.wrongReceiptFee ?
+          { ...receipt, meta: { ...receipt.meta, fee: receipt.meta.fee + 1 } } : receipt;
         break;
       }
       case "getBalance": result = context(local.getAccount(new PublicKey(params[0]))?.lamports ?? 0); break;
@@ -202,6 +221,7 @@ async function createTerminalFixture() {
       case "sendTransaction":
         fixture.sent++;
         {
+          fixture.sentWire = params[0];
           const tx = Transaction.from(Buffer.from(params[0], "base64"));
           if (tx.instructions.some(ix => ix.programId.toBase58() === lighthouse)) fixture.guardSends.push(params[0]);
           result = submit(tx);
@@ -225,6 +245,9 @@ async function createTerminalFixture() {
       const clock = local.getClock();
       clock.slot += BigInt(offset);
       local.setClock(clock);
+    },
+    setWalletLamports(lamports) {
+      local.setAccount(owner.publicKey, { ...local.getAccount(owner.publicKey), lamports });
     },
     async updateBook(fields) {
       const account = local.getAccount(book);
@@ -263,6 +286,8 @@ async function attachTerminal(page, fixture, { names = ["Phantom", "Solflare"], 
   await page.exposeBinding("signTerminalTestTransaction", async (_source, packet, address, mutate) => {
     fixture.signed++;
     if (fixture.repriceOnSign) fixture.feeChanged = true;
+    if (fixture.feeUnavailableOnSign) fixture.feeUnavailable = true;
+    if (fixture.rentChangedOnSign) fixture.rentChanged = true;
     if (fixture.publishOnSign) {
       fixture.publishOnSign = false;
       await fixture.publish();
@@ -290,7 +315,10 @@ async function attachTerminal(page, fixture, { names = ["Phantom", "Solflare"], 
       tx.instructions[0] = ComputeBudgetProgram.setComputeUnitLimit({ units: 200_000 });
       tx.instructions[1] = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 90_000 });
     }
-    if (typeof mutate === "string" && (mutate.startsWith("guard") || mutate === "budget-with-guard")) {
+    if (["physical-price", "physical-guard", "over-cap-price"].includes(mutate)) {
+      tx.instructions[1] = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: mutate === "over-cap-price" ? 100_001 : 100_000 });
+    }
+    if (typeof mutate === "string" && (mutate.startsWith("guard") || ["budget-with-guard", "physical-guard"].includes(mutate))) {
       const amount = Buffer.alloc(8);
       amount.writeBigUInt64LE(mutate === "guard-fail" ? 2n ** 64n - 1n : 1n);
       const assertion = Buffer.concat([Buffer.of(0), amount, Buffer.of(4)]);
@@ -310,7 +338,9 @@ async function attachTerminal(page, fixture, { names = ["Phantom", "Solflare"], 
     }
     tx.sign(signer);
     assert.ok(tx.verifySignatures());
-    return [...tx.serialize()];
+    const wire = tx.serialize();
+    fixture.walletWire = wire.toString("base64");
+    return [...wire];
   });
   await page.addInitScript(installStandardWallets, {
     owner: accountFixture(fixture.owner.publicKey), other: accountFixture(fixture.other.publicKey),

@@ -46,11 +46,13 @@ for (const name of ["Phantom", "Solflare"]) test(`localhost inspector broadcasts
     await expect(page.getByText("Authorized", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Connect wallet" }).click();
     await page.getByRole("dialog").getByRole("button", { name, exact: true }).click();
-    await page.getByRole("button", { name: "Revoke session" }).click();
-    await page.evaluate(() => { window.terminalTest.mutate = "data"; });
-    await page.getByRole("button", { name: `Sign with ${name}` }).click();
-    await expect(page.getByRole("status")).toContainText("reviewed instruction");
-    expect(fixture.sent).toBe(0);
+    for (const [mutate, error] of [["data", "reviewed instruction"], ["physical-price", "compute budget changed"]]) {
+      await page.getByRole("button", { name: "Revoke session" }).click();
+      await page.evaluate(value => { window.terminalTest.mutate = value; }, mutate);
+      await page.getByRole("button", { name: `Sign with ${name}` }).click();
+      await expect(page.getByRole("status")).toContainText(error);
+      expect(fixture.sent).toBe(0);
+    }
     await page.evaluate(() => { window.terminalTest.mutate = false; });
     await page.getByRole("button", { name: "Revoke session" }).click();
     await page.getByRole("button", { name: `Sign with ${name}` }).click();
