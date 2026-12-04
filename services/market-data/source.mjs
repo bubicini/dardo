@@ -18,7 +18,7 @@ const programChunk = 2 * 1024 * 1024;
 const maxProgramData = 10 * 1024 * 1024;
 const signaturePattern = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
 const historyPage = 12;
-const known = new Map([[TROLL, TROLL_MIGRATION]]);
+const known = new Map([[TROLL, TROLL_MIGRATION],["DLGRpmkMGr7J4KD1xR5x2XjaGeQH64PLFQkyxNNSpump","3YVjsQYBiCMhLkKXmdML8zEYNpD21QXF3E9c2nGYNkP7qmeoW8duwKLz68KmZKaJTbs3DNv2uQVGfPLtniffRc37"]]);
 class UnsupportedDiscoveryCandidate extends Error {}
 const unsupportedLayouts = new Set(["unsupported-mint", "unsupported-pool-layout", "unsupported-pool-mode", "invalid-token-2022-layout", "invalid-token-2022-metadata", "empty-or-dust-reserves", "swaps-disabled", "unbacked-quote-reserve", "out-of-range-price-or-depth", "invalid-vault", "unbacked-wsol", "noncanonical-pool"]);
 class ProviderError extends Error {

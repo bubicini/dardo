@@ -8,6 +8,7 @@ import { marketIdentity } from "@adaptive-perps/sdk/market";
 import { MINT, SOURCE_PROGRAM, verifyDevnet } from "./devnet.ts";
 import { assessOracle, integer } from "./oracle.ts";
 import { oracleMarkSeries } from "./oracle-mark-series.ts";
+import { TCG_MINT, TCG_CREATED_AT, TCG_PUBLISHER, isTcgPolicy } from "./tcg-pilot.ts";
 
 const [configKey, configBump] = PublicKey.findProgramAddressSync([Buffer.from("config")], DARDO_PROGRAM_ID);
 const sysvarOwner = new PublicKey("Sysvar1111111111111111111111111111111111111");
@@ -103,15 +104,17 @@ export async function readTerminal(connection: Connection, owner: PublicKey | nu
     requireIdentity(info && exactLamports(info.lamports) >= rent + liability);
   }
   requireIdentity(reserved <= capital);
+  const profitPolicy=explicitProfit ? decodeProfitPolicy(marketKey,value.at(-1)) : null;
+  const secondaryPilot=explicitProfit && process.env.DARDO_PRIVATE_RPC==="1" && process.env.DARDO_DEVNET_TCG_PILOT==="1" && mint.toBase58()===TCG_MINT && book.maxLeverage===10 && book.terms.cap===0 && source.publisher.toBase58()===TCG_PUBLISHER && integer(source.createdAt)===TCG_CREATED_AT && isTcgPolicy(profitPolicy);
   const base = {
     mint: mint.toBase58(), market: marketKey.toBase58(), slot, clockTime: now, context: context.slot, oracle, oraclePublisher: source.publisher.toBase58(),
     owner: owner?.toBase58() ?? null, capital, reserved,
     shares: integer(book.totalShares), longOi: integer(book.longOi), shortOi: integer(book.shortOi),
     active: book.active, cap: Math.min(config.maxLeverage, book.maxLeverage, sourceCap),
-    pilot,
+    pilot, secondaryPilot,
     oracleMarks: oracleMarkSeries(feed,now,PRICE_MAX),
     terms: terms(book.terms),
-    ...(explicitProfit && {profitPolicy: decodeProfitPolicy(marketKey,value.at(-1))}),
+    ...(explicitProfit && {profitPolicy}),
   };
 
   const margin = marginInfo ? decode("userMargin", marginInfo) : null;

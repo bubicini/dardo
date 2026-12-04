@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+source "$(dirname "${BASH_SOURCE[0]}")/gate6f-pilot-env.sh"
+export DARDO_DEVNET_TCG_PILOT=1
+export DARDO_EXECUTION_MINTS="DLGRpmkMGr7J4KD1xR5x2XjaGeQH64PLFQkyxNNSpump"
+export DARDO_TCG_MINT="DLGRpmkMGr7J4KD1xR5x2XjaGeQH64PLFQkyxNNSpump"
+export DARDO_TCG_MIGRATION="3YVjsQYBiCMhLkKXmdML8zEYNpD21QXF3E9c2nGYNkP7qmeoW8duwKLz68KmZKaJTbs3DNv2uQVGfPLtniffRc37"

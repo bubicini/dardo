@@ -1,6 +1,7 @@
 import { MarketNotRegistered, readTerminal } from "../../r07/live/state";
 import { executionMints } from "@adaptive-perps/sdk/market";
 import { DEFAULT_MINT } from "../../r07/live/devnet";
+import { TCG_MINT, TCG_LIMITS } from "../../r07/live/tcg-pilot";
 import { type NextRequest } from "next/server";
 import { PublicKey } from "@solana/web3.js";
 import { terminalProtocol } from "../../r07/live/protocol";
@@ -18,20 +19,21 @@ const config = privateRpcConfig(process.env);
 const upstream = config && heliusTransport(config.endpoint);
 const pilotMode = process.env.DARDO_DEVNET_100X_PILOT === "1" &&
   process.env.DARDO_EXPLICIT_PROFIT_REVIEW === "1";
-// ONLY the explicitly opted-in private Devnet TROLL demonstration can
-// use its authenticated execution feed independently of candle coverage.
-// All other markets retain the worker coverage gate. No fake candles.
-const gateway = upstream && createGateway(upstream, workerRequired || pilotMode ? async mint => {
-  if (pilotMode && mint === DEFAULT_MINT) {
+// Explicit private Devnet pilots only. Candle coverage is not an oracle.
+const secondaryMode=process.env.DARDO_PRIVATE_RPC==="1" && process.env.DARDO_EXPLICIT_PROFIT_REVIEW==="1" && process.env.DARDO_DEVNET_TCG_PILOT==="1";
+const configuredMints = executionMints(process.env.DARDO_EXECUTION_MINTS);
+const gateway = upstream && createGateway(upstream, workerRequired || pilotMode || secondaryMode ? async mint => {
+  if ((pilotMode && mint === DEFAULT_MINT) || (secondaryMode && mint === TCG_MINT && configuredMints.includes(mint))) {
     try {
       const state = await readTerminal(upstream.connection(AbortSignal.timeout(5000)),null,undefined,new PublicKey(mint));
       if (state.pilot) return state.active && state.oracle.status === "Active" &&
         state.cap >= 1 && Boolean(state.profitPolicy) && state.capital > 0n;
+      if (state.secondaryPilot) return state.active && state.oracle.status==="Active" && state.cap<=10 && state.cap>=1 && state.capital>0n && state.oracle.depth>=TCG_LIMITS.minDepth && state.oracle.age>=TCG_LIMITS.minAge && state.oracle.volatility<=TCG_LIMITS.maxVolatility;
+      return false;
     } catch { return false; }
   }
   return exposureAvailable(mint);
 } : undefined);
-const configuredMints = executionMints(process.env.DARDO_EXECUTION_MINTS);
 function requestedMint(params: URLSearchParams) {
   const mint = params.get("mint") ?? DEFAULT_MINT;
   if (params.getAll("mint").length > 1 || !configuredMints.includes(mint)) throw new Error("Market not configured");

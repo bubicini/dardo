@@ -120,7 +120,7 @@ export function LiveShell() {
     quote.disabled = true;
     quote.action = "Capacity reserved";
   }
-  const pilotOpen = state?.pilot === true && !stale && state.active && state.oracle.status === "Active";
+  const pilotOpen = (state?.pilot === true || state?.secondaryPilot === true) && !stale && state.active && state.oracle.status === "Active";
   const sourceOpen = pilotOpen || catalog.openingAllowed === true ||
     (terminal.mint === executionMint && catalog.openingAllowed === null);
   if (state && !sourceOpen) {
@@ -258,7 +258,7 @@ export function LiveShell() {
             maxEnabled: !stale && Boolean(maxRange),
             onMax: () => { if (maxRange) setInput(formatUnits(maxRange.upper, 9)); },
             onReview: () => { if (!watchOnly && sourceOpen) void terminal.startReview({ kind: "open", side, margin, leverage }); },
-            session: state?.pilot ? "Devnet 100× pilot · test SOL only" : state?.session?.active && state.session.expires > state.slot ? "Active grant · wallet signing" : "Wallet signing",
+            session: state?.pilot ? "Devnet 100× pilot · test SOL only" : state?.secondaryPilot ? "Devnet pilot · test SOL only" : state?.session?.active && state.session.expires > state.slot ? "Active grant · wallet signing" : "Wallet signing",
             walletActions: <MarginControls key={`${terminal.mint}:${owner}`} {...controls} />,
           }} />
         <Landing active={view === "landing"} navigate={navigate} live />

@@ -71,7 +71,7 @@ function explicitReserve(state: TerminalState, side: Side, margin: bigint, lever
   // Devnet pilot only: do not allocate the entire pool to a small order.
   // Default target is 20% of nominal, with a 10x-margin target for lower
   // leverage longs. All limits and the reviewed explicit amount still bind.
-  const target=state.pilot ? pilotReserveTarget(n,margin) : ceiling;
+  const target=state.pilot || state.secondaryPilot ? pilotReserveTarget(n,margin) : ceiling;
   const reserve=requested??min(ceiling,target);
   if (reserve<=0n || reserve>ceiling) throw new Error("Profit reserve no longer available");
   return reserve;
