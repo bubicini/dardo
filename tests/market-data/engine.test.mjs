@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PublicKey } from "@solana/web3.js";
 import { utils } from "@coral-xyz/anchor";
-import { AMM, PUMP, TOKEN, TOKEN_2022, WSOL, associatedToken, canonicalPool } from "../../services/live/pumpswap.mjs";
+import { AMM, PUMP, TOKEN, TOKEN_2022, WSOL, associatedToken, canonicalPool, decodeSnapshot, decodeObservationSnapshot } from "../../services/live/pumpswap.mjs";
 import { decodeSwaps, IDL_REVISION, INTERVALS, migrationProof, TROLL, TROLL_MIGRATION } from "../../services/market-data/wire.mjs";
 import { storeAt } from "../../services/market-data/store.mjs";
 import { governorAt } from "../../services/market-data/governor.mjs";
@@ -33,7 +33,7 @@ const retainedEvidence = { base: 3270700000n, gross: 1033626064n, lp: 2067253n,
   protocol: 516814n, creator: 516814n, buyback: 258407n };
 
 function receipt({ swaps = ["buy", "sell"], nested = false, multi = false, mutate, extra = 0,
-  variant = "buy", sellVariant = "sell", canonical = expected, amounts } = {}) {
+  variant = "buy", sellVariant = "sell", canonical = expected, amounts, argumentLength } = {}) {
   const accountKeys = [];
   const index = address => {
     const name = String(address);
@@ -62,7 +62,7 @@ function receipt({ swaps = ["buy", "sell"], nested = false, multi = false, mutat
       Object.assign(accounts, { 9: feeWallet, 10: feeVault, 11: canonical.baseProgram, 12: TOKEN, 17: creatorVault, 18: creatorAuthority });
       accounts.push(buybackWallet, buybackVault);
     }
-    const data = Buffer.alloc(side === "buy" && !retained ? 25 : 24);
+    const data = Buffer.alloc(argumentLength ?? (side === "buy" && !retained ? 25 : 24));
     data.set(tag(`global:${name}`));
     data.writeBigUInt64LE(exact ? user : base, 8);
     data.writeBigUInt64LE(exact ? 1n : user, 16);
@@ -567,4 +567,62 @@ test("old-mint authority lookup and historical migration catalog survive a resta
   assert.ok(store.search(newMint).some(row => row.mint === newMint));
   assert.equal(authorityReads.length, 1);
   assert.equal(calls.filter(signature => signature === second).length, 2);
+});
+
+test("observed 24-byte exact-input legacy wire preserves strict CPI and argument validation", () => {
+  const evidence = { ...exactEvidence, buyback: 1924905n };
+  const opts = { swaps: ["buy"], variant: "buy_exact_quote_in", extra: 89, amounts: evidence, nested: true };
+  const [event] = decodeSwaps(receipt({ ...opts, argumentLength: 24 }), second, market, 0, observedAmm);
+  assert.deepEqual([event.base, event.quote, event.userQuote, event.vaultQuote, event.buyback],
+    ["24386686712", "7699619037", "7722717896", "7715018276", "1924905"]);
+  assert.throws(() => decodeSwaps(receipt({ ...opts, argumentLength: 26 }), second, market, 0, observedAmm), /unsupported-swap-arguments/);
+  assert.throws(() => decodeSwaps(receipt({ ...opts, argumentLength: 24, mutate: "quote-cpi" }), second, market, 0, observedAmm), /swap-cpi-amount-mismatch/);
+  assert.throws(() => decodeSwaps(receipt({ swaps: ["buy"], extra: 89, argumentLength: 24 }), second, market, 0, observedAmm), /unsupported-swap-arguments/);
+});
+
+test("positive virtual reserves are observation-only and physical depth excludes accrued fees", () => {
+  const raw = fixtureAccounts();
+  const bytes = Buffer.alloc(301);
+  Buffer.from(raw[0].data[0], "base64").copy(bytes);
+  bytes.writeBigUInt64LE(17_354_677_094n, 245);
+  bytes.writeBigUInt64LE(5_893_081n, 271);
+  bytes.writeBigUInt64LE(223_935_159n, 279);
+  const values = () => raw.slice(0, 6).map(item => ({ ...item,
+    owner: new PublicKey(item.owner), data: Buffer.from(item.data[0], "base64") }));
+  const setPool = () => { raw[0].data[0] = bytes.toString("base64"); };
+  setPool();
+  assert.throws(() => decodeSnapshot(expected, values()), /unsupported-pool-mode/);
+  const observed = decodeObservationSnapshot(expected, values());
+  assert.equal(observed.poolMode, "boosted-observation");
+  assert.equal(observed.mark, (9_000_000_000n + 17_354_677_094n) * 10n ** 15n / 900_000_000n);
+  assert.equal(observed.depth, (9_000_000_000n - 5_893_081n - 223_935_159n) * 49n / 10000n);
+  for (const flag of [243,244,269,270]) {
+    bytes[flag] = 1; setPool();
+    assert.throws(() => decodeObservationSnapshot(expected, values()), /unsupported-pool-mode/);
+    bytes[flag] = 0;
+  }
+  bytes.writeBigUInt64LE(9_000_000_000n, 279); setPool();
+  assert.throws(() => decodeObservationSnapshot(expected, values()), /unbacked-quote-reserve/);
+});
+
+test("optional oldest-first archival lookup still requires a native migration proof", async t => {
+  const store = storeAt(":memory:"); t.after(() => store.close());
+  const old = key(89).toBase58(), canonical = canonicalPool(new PublicKey(old));
+  const row = { signature: second, slot: 20, blockTime: now - 5000 };
+  let archives = 0;
+  const read = async (method, [address, options]) => {
+    if (method === "getTransactionsForAddress") {
+      archives++; assert.equal(address, String(canonical.pool));
+      assert.equal(options.sortOrder, "asc"); assert.equal(options.limit, 12);
+      return { data: [row], paginationToken: null };
+    }
+    if (method === "getTransaction") { assert.equal(address, second); return migration(second, old); }
+    assert.equal(method, "getMultipleAccounts");
+    return { context: { slot: 100 }, value: fixtureAccounts(canonical) };
+  };
+  const guard = { check: async () => ({ checkedAt: Date.now(), context: 95, revisions: [{ slot: 1 }, { slot: 80 }] }) };
+  const source = sourceEngine(read, store, guard, () => {}, { oldestLookup: true });
+  assert.equal((await source.resolve(old, { referenceSeed: false })).pool, String(canonical.pool));
+  assert.equal((await source.resolve(old)).signature, second);
+  assert.equal(archives, 1);
 });
