@@ -89,8 +89,11 @@ function reconciledAmounts(payload, tail, target) {
   const [pool, user, userBase, userQuote, poolBase, poolQuote] = [0, 1, 5, 6, 7, 8].map(i => accounts[i]);
   const tokenIndex = retained ? 9 : 11;
   assert(retained ? accounts.length === 17 : accounts.length >= (buy ? 23 : 21), "unsupported-swap-accounts");
-  assert(data.length === (buy && !retained ? 25 : 24) &&
-    (!buy || retained || data[24] <= 1), "unsupported-swap-arguments");
+  // The reviewed AMM revision also accepted a 24-byte legacy exact-input
+  // invocation (finalized slot 477338976). Other lengths remain unsupported.
+  const exactLegacyWithoutFlag = exactIn && !retained && data.length === 24;
+  assert(exactLegacyWithoutFlag || (data.length === (buy && !retained ? 25 : 24) &&
+    (!buy || retained || data[24] <= 1)), "unsupported-swap-arguments");
   const base = payload.readBigUInt64LE(8);
   const eventQuote = payload.readBigUInt64LE(56);
   const eventVault = payload.readBigUInt64LE(96);
