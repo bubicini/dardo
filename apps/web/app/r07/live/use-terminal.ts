@@ -13,7 +13,8 @@ import { terminalProtocol } from "./protocol";
 import type { TerminalState } from "./state";
 import { accountRents, assertReviewCurrent, assertTradeConsent, assertWalletFunds, refreshTradePlan, recheckPlan, ReviewError, simulate, type Action, type Plan } from "./transaction";
 import { clearPending, confirmedReceipt, pendingFor, statusOf, storePending } from "./wallet";
-import { computeLimit, unsignedWire, verifiedDevnetFee } from "./reviewed-wire";
+import { computeLimit, maximumNetworkFee, unsignedWire, verifiedDevnetFee } from "./reviewed-wire";
+import type { OpeningCosts } from "./wallet-opening-budget";
 import { decodeTerminal } from "./wire";
 import { retryOwnerSnapshot } from "./owner-read-retry";
 import { useWalletSession } from "./use-wallet-session";
@@ -153,6 +154,27 @@ export function useTerminal() {
     if (selection.current.mint !== expected || !selection.current.enabled) throw new ReviewError("The selected market changed. Review again.");
   }
   const owner = wallet.session?.owner ?? null;
+  const costKey = owner && enabled ? `${owner}:${mint}:${wallet.version}` : null;
+  const [openingCostSnapshot, setOpeningCostSnapshot] = useState<{ key: string; costs: OpeningCosts } | null>(null);
+  const openingCosts = costKey && openingCostSnapshot?.key === costKey ? openingCostSnapshot.costs : null;
+  // Rent is a network quote, not a hardcoded deposit requirement. Read once per
+  // wallet/market session; the signed review always rechecks the exact rents.
+  useEffect(() => {
+    if (!costKey) return;
+    let cancelled = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    async function load(attempt: number) {
+      try {
+        await verifyDevnet(rpc);
+        const [marginRent, positionRent] = await accountRents(rpc, [96, 137]);
+        if (!cancelled && costKey) setOpeningCostSnapshot({ key: costKey, costs: { marginRent, positionRent, maxFee: maximumNetworkFee } });
+      } catch {
+        if (!cancelled && attempt < 2) retry = setTimeout(() => void load(attempt + 1), 2000 * (attempt + 1));
+      }
+    }
+    void load(0);
+    return () => { cancelled = true; if (retry !== undefined) clearTimeout(retry); };
+  }, [costKey, rpc]);
 
   function loseConnection() {
     unavailable.current = true;
@@ -514,6 +536,6 @@ export function useTerminal() {
     onConfirm: feedback?.tone === "error" ? retryReview ?? (() => {}) : () => void confirm(review),
   };
 
-  return { mint, selectMarket, owner, state, busy, pending, reading, unregistered, stale, verifiedAt, feedback, receipt, activity, wallet, startReview, reviewDialog, retryReview,
+  return { mint, selectMarket, owner, state, busy, pending, reading, unregistered, stale, verifiedAt, feedback, receipt, activity, wallet, openingCosts, startReview, reviewDialog, retryReview,
     closeReview: () => { if (!locked.current) setReview(null); } };
 }
