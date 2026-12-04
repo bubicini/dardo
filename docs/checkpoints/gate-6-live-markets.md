@@ -92,3 +92,21 @@ NODE_USE_ENV_PROXY=1 node services/market-data/diagnose-mainnet.mjs
 ```
 
 El comando usa un máximo de 240 intentos RPC estándar sobre el medidor existente. Revalida los pines, contrasta los cuatro recibos y rechaza una copia alterada, prueba TROLL por autoridad con la migración fuera de las últimas 37 firmas del pool, avanza el catálogo histórico y verifica velas, reservas, historial y persistencia de tres mercados distintos. Selecciona una graduación reciente y un Token-2022 compatible de la muestra acotada. `DARDO_GATE6_OLD_MINT` permite añadir un segundo mint antiguo. La muestra puede resultar inconclusa si faltan graduaciones, actividad o extensiones compatibles. Revisa `ACCEPTANCE` y `USAGE_ESTIMATE`. El comando conserva el presupuesto compartido, usa SQLite temporal y no requiere tocar los procesos de trading. La prueba WSS queda respaldada por el recibo anterior del owner, con fanout y recuperación verificados localmente. [Evidencia WSS y alcance previo](https://github.com/bubicini/dardo/blob/6fae9ded23ea60e083129ec2c842a828bc7de5c1/DARDO_CONTINUIDAD.md#latest-delta--partial-real-acceptance-owner-requires-actual-reusable-multi-market-support)
+
+## 2026-12-04 — Gate 6A: aceptación acumulada del motor nativo (PASS, alcance acotado)
+
+Esta sección sustituye las afirmaciones anteriores de aceptación real pendiente en este documento. No sustituye los requisitos de ejecución, seguridad o entrega. El árbol de código aceptado es [`86e637d`](https://github.com/bubicini/dardo/commit/86e637d8e0a8cd6ddf00cdf9db4c66dccf24e918). Evidencia de terminal Codespaces del owner; no se consultó independientemente el RPC desde el supervisor.
+
+| Evidencia | Resultado |
+| --- | --- |
+| 29 pruebas focalizadas de market-data y live, incluyendo oráculo y keeper | 29/29 PASS en 2.627 s |
+| Huellas finalizadas Pump/PumpSwap | Estables; contexto 477378471, deployment slots 474715515/471854493 |
+| Búsqueda TROLL sin semilla y descubrimiento reciente/histórico | PASS en 1c39c23; diez pruebas de migración, siete mercados compatibles, tres en cuarentena |
+| Cuatro recibos de swaps Mainnet y negativo manipulado | PASS en 1c39c23; importes CPI exactos |
+| Tres series originales TROLL, MUSK, DOF; dos Token-2022 | PASS en ab4c2e5; sincronización sin fallos, SQLite reopen equality |
+| Recibo boost histórico DOF, reconciliación y mutación real | PASS en 86e637d |
+| Deduplicación del recibo histórico después de reiniciar SQLite | PASS en 86e637d; una operación y una vela, sin afirmar cobertura continua |
+
+Recibo [3gT6w4Xj…](https://explorer.solana.com/tx/3gT6w4XjH297gSohtZ2XnUsUhbCVrwUS8rr79zUJMnzAfn8VwqNwa9TEjYtk5hoVNemEfjNhBr9PDW8bMfYyLxcE), slot 477364763, ordinal 300, outer2/inner2: 766048280 lamports WSOL, 3231843657 unidades base, precio entero 237031354638947. La tercera CPI es CloseAccount de la bóveda boost agotada (inner4, opcode9), no altera reservas del pool. El evento secundario es buy_exact_quote_in; la clasificación sigue boost-buy-burn y no se atribuye a financiación del usuario. Resultado accepted=true, originalResolved=true, mutationRejected=true, persistedOnce=true, historyClaimed=false. El JSON imprime kind=boost-buy-burn porque el payload sobrescribe el nombre del mensaje RECEIPT_ACCEPTANCE; no es un fallo de las comprobaciones. 20 RPC/20 créditos estimados; saldo 9950458 según medidor local, no dashboard.
+
+La aprobación es acumulada de los ensayos indicados, no un único resultado 14/14 de diagnose-mainnet. No se certifica historial completo de 24h, catálogo exhaustivo, modalidades mayhem/cashback/holder no verificadas, multihop nativo de 89 bytes, estabilidad de larga duración, ejecución multimercado ni producción. La aprobación de pines de producción no está concedida por este checkpoint; mantener fail-closed. La siguiente prioridad es Gate 6B, admisión y ejecución aisladas por mercado, seguida de servicio público, indexador de ciclo de vida, QA y entrega. No repetir los diagnósticos anteriores sin regresión específica. Mantener R07 y máximo single-source 10x; 25/50/100x siguen fuera de ejecución real sin evidencia y autorización separadas.
