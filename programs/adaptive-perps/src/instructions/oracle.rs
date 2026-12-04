@@ -83,6 +83,11 @@ pub fn update_price(ctx: Context<UpdatePrice>, update: PriceUpdate) -> Result<()
         ctx.accounts.publisher.key(),
         OracleError::WrongSource
     );
+    if devnet_pilot_market(feed.market) {
+        require!(ctx.accounts.source.pool==pubkey!("4w2cysotX6czaUGmmWg13hDpY4QEMG2CzeKYEQyK9Ama")
+            && ctx.accounts.source.source_program==pubkey!("pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA")
+            && ctx.accounts.source.network==SourceNetwork::Mainnet,OracleError::WrongSource);
+    }
     let assessment = feed.record(&ctx.accounts.source, update, Clock::get()?.unix_timestamp)?;
     emit!(PriceObserved {
         market: feed.market,
