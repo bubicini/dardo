@@ -12,6 +12,10 @@ import { catalogInventoryStep, readPairs, fromMint, reviewedInventoryRevision } 
 const env = process.env;
 const configured = new Set(executionMints(env.DARDO_EXECUTION_MINTS));
 const partialCandidate=env.DARDO_PARTIAL_RECEIPT_CHART==="1" && env.DARDO_PRIVATE_RPC==="1";
+// Catalog hints are never execution permissions. Resolve independently from the on-chain migration proof.
+const browseSeeds=partialCandidate?[...new Set((env.DARDO_CATALOG_MINTS??"").split(",").map(x=>x.trim()).filter(Boolean))]:[];
+if(browseSeeds.length>12||!browseSeeds.every(asAddress))throw Error("invalid-catalog-seeds");
+const browse=new Set(browseSeeds);
 const path = partialCandidate ? ".dardo-data/gate6g-partial-477469907.sqlite" : env.DARDO_MARKET_DB || ".dardo-data/markets.sqlite";
 const port = Number(env.DARDO_MARKET_DATA_PORT || 3180);
 const mode = process.argv[2] ?? "serve";
@@ -104,7 +108,7 @@ async function main() {
   const guard = rpc ? compatibility(rpc,pins) : null;
   const inventoryEnabled = !partialCandidate && env.DARDO_NATIVE_CATALOG === "1";
   const source = rpc ? sourceEngine(rpc, store, guard, mint => server?.change(mint),
-    {oldestLookup: inventoryEnabled || env.DARDO_ARCHIVAL_LOOKUP === "1",partialCandidate}) : null;
+    {oldestLookup: inventoryEnabled || browse.size>0 || env.DARDO_ARCHIVAL_LOOKUP === "1",partialCandidate}) : null;
   const hints = inventoryEnabled ? [...new Set((env.DARDO_TRENDING_MINTS??"").split(/[\s,]+/).filter(Boolean))] : [];
   if(hints.length>1000 || !hints.every(asAddress))throw new Error("invalid-trending-mints");
   if (mode === "once" || shadow) {
@@ -126,8 +130,10 @@ async function main() {
   let streamStop, streamMint, nextSync = 0, nextWatch = 0, nextDiscovery = 0, nextHistory = 0, initialized = false;
   const historyRuns = new Map();
   let nextInventory = 0, nextInventoryScan = 0, nextHints = 0, hintsCursor = 0;
+  let nextBrowse=0,browseCursor=0;
+  if(browseSeeds.length)store.setInventoryPriority(browseSeeds);
   function touch(mint) {
-    if (mint === TROLL || (partialCandidate && !configured.has(mint))) return;
+    if (mint === TROLL || (partialCandidate && !configured.has(mint) && !browse.has(mint))) return;
     const previous = watched.get(mint);
     if (watched.size >= 8 && !previous) watched.delete(watched.keys().next().value);
     watched.delete(mint);
@@ -160,6 +166,14 @@ async function main() {
         if (!initialized) { await rpc("getGenesisHash", [], 1); initialized = true; }
         const now = Date.now();
         if(partialCandidate)for(const mint of configured)touch(mint);
+        if(browseSeeds.length&&now>=nextBrowse&&governor.status().open){
+          nextBrowse=now+60_000;
+          const mint=browseSeeds[browseCursor++%browseSeeds.length];
+          if(!store.market(mint)){
+            try{const market=await source.resolve(mint);console.log(JSON.stringify({mode,state:"browse-seed",mint,discovered:Boolean(market),executionAuthorized:false}));}
+            catch(error){note(error);}
+          }
+        }
         for (const [mint, view] of watched) if (now - view.observed > 120_000) watched.delete(mint);
 
         // Keep one globally metered WSS lease. Select by observed activity
