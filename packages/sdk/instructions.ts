@@ -307,6 +307,15 @@ export function dardoInstructions(provider: Pick<AnchorProvider, "connection">) 
       return program.methods.closePosition(...closeArgs(nonce, intent))
         .accountsStrict(finish(market, owner, nonce, owner, mode)).instruction();
     },
+    // Candidate additive ABI. Do not call against the existing deployed ELF.
+    async closeToWallet(market: PublicKey, owner: PublicKey, nonce: bigint, intent: CloseIntent, mode: SourceMode = "live") {
+      const legacy = await program.methods.closePosition(...closeArgs(nonce, intent))
+        .accountsStrict(finish(market, owner, nonce, owner, mode)).instruction();
+      const oldTag = Buffer.from([123,134,81,0,49,68,98,98]);
+      if (legacy.data.length !== 40 || !legacy.data.subarray(0,8).equals(oldTag)) throw new Error("Unexpected closing ABI");
+      return new TransactionInstruction({programId: legacy.programId, keys: legacy.keys,
+        data: Buffer.concat([Buffer.from([202,56,227,17,91,3,21,87]),legacy.data.subarray(8)])});
+    },
     closeDelegated(market: PublicKey, owner: PublicKey, delegate: PublicKey, generation: bigint,
       nonce: bigint, intent: CloseIntent, mode: SourceMode) {
       const trade = finish(market, owner, nonce, delegate, mode);
