@@ -4562,3 +4562,30 @@ body:has(> .r07) {
   .r07-live #dialog.compact-review[data-trade-side] { padding: 16px; }
   .r07-live .position-tools { gap: 6px; }
 }
+
+
+/* Dark native scrollbars, including modal and history surfaces. */
+.r07-live, .r07-live * { scrollbar-color: #34383a #101112; scrollbar-width: thin; }
+.r07-live ::-webkit-scrollbar { width: 6px; height: 6px; }
+.r07-live ::-webkit-scrollbar-track { background: #101112; border-radius: 8px; }
+.r07-live ::-webkit-scrollbar-thumb { background: #34383a; border-radius: 8px; }
+.r07-live ::-webkit-scrollbar-thumb:hover { background: #53595a; }
+.r07-live .closed-history-scroll { overflow-x: auto; }
+.r07-live .closed-history { min-width: 660px; font-variant-numeric: tabular-nums; }
+.r07-live .closed-history td { padding-top: 12px; padding-bottom: 12px; }
+.r07-live .closed-history [data-side="LONG"], .r07-live .closed-history [data-pnl="positive"] { color: var(--green); }
+.r07-live .closed-history [data-side="SHORT"], .r07-live .closed-history [data-pnl="negative"] { color: var(--red); }
+.r07-live .history-caption { display: none; }
+.r07-live .history-receipts { display: flex; gap: 10px; white-space: nowrap; }
+.r07-live .history-receipts a { color: var(--muted); font-size: 11px; }
+.r07-live .history-receipts a:hover { color: var(--green); }
+.r07-live .history-note { margin: 0; padding: 8px 14px; color: var(--muted); font-size: 10px; }
+.r07-live .history-other > summary { cursor: pointer; padding: 9px 14px; font-size: 12px; color: var(--muted); }
+@media (max-width: 680px) {
+  .r07-live .closed-history { min-width: 0; }
+  .r07-live .closed-history thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .r07-live .closed-history tr { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .r07-live .closed-history td { padding: 0; }
+  .r07-live .closed-history .history-caption { display: block; color: var(--muted); font-size: 10px; }
+  .r07-live .history-receipts { flex-wrap: wrap; gap: 5px 10px; }
+}
