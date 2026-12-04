@@ -4502,3 +4502,63 @@ body:has(> .r07) {
   .r07-live .live-positions td:last-child { align-self: end; }
   .r07-live .live-positions td button { min-height: 38px; width: 100%; white-space: normal; }
 }
+
+
+/* Gate 5 visual polish: visible amount, financial review and durable receipt. */
+.r07-live .ticket .trade-amount { border: 0; background: transparent; padding: 0; border-radius: 0; }
+.r07-live .ticket .trade-amount > .row:first-child { margin-bottom: 7px; }
+.r07-live .ticket .trade-amount-input {
+  min-height: 42px; padding: 0 11px; border: 1px solid #3b3f40;
+  border-radius: 7px; background: #101112; gap: 10px;
+}
+.r07-live .ticket .trade-amount-input:focus-within { border-color: #00FF8D; }
+.r07-live .ticket .trade-amount-input input {
+  flex: 1; min-width: 0; width: 100%; border: 0; background: transparent;
+  color: #F5F5F5; font-size: 17px; line-height: 1.4; padding: 10px 0;
+  font-variant-numeric: tabular-nums; caret-color: #00FF8D;
+}
+.r07-live .ticket .trade-amount-input input::placeholder { color: #85898b; opacity: 1; }
+.r07-live .ticket .trade-amount-input input:focus-visible { outline: none; }
+.r07-live .ticket .trade-amount > .row:last-child { margin-top: 7px; }
+.r07-live .ticket .account-tools > summary { color: var(--muted); }
+.r07-live .ticket .account-tools > summary .tiny { margin-left: auto; }
+.r07-live #dialog.compact-review[data-trade-side] {
+  width: min(392px, calc(100vw - 24px)); padding: 21px;
+  background: #101112; border: 1px solid #303234; border-radius: 14px;
+}
+.r07-live .compact-review .review-market {
+  display: flex; justify-content: space-between; color: var(--muted);
+  font-size: 11px; letter-spacing: .02em; margin-bottom: 10px;
+}
+.r07-live .compact-review[data-trade-side] h2 { font-size: 20px; margin-bottom: 8px; color: var(--green); }
+.r07-live .compact-review[data-trade-side="short"] h2 { color: var(--red); }
+.r07-live .compact-review[data-trade-side] #dialogText { font-size: 12px; line-height: 1.45; }
+.r07-live .compact-review[data-trade-side] .dialog-summary {
+  padding: 10px 0; background: transparent; border-top: 1px solid var(--line); border-radius: 0; gap: 8px;
+}
+.r07-live .compact-review[data-trade-side] .dialog-summary .row span { color: var(--muted); }
+.r07-live .compact-review[data-trade-side] .dialog-summary .row b { font-size: 12px; font-weight: 550; }
+.r07-live .compact-review[data-trade-side] .dialog-summary .row[data-total="true"] { margin-top: 4px; padding-top: 10px; }
+.r07-live .compact-review[data-trade-side] .dialog-summary .row[data-total="true"] b { color: var(--fg); font-weight: 650; font-size: 14px; }
+.r07-live .compact-review[data-trade-side] form > .row { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+.r07-live .compact-review[data-trade-side] form .primary { width: 100%; min-height: 40px; }
+.r07-live .transaction-notice[data-tone="success"] {
+  display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: start;
+  gap: 10px; width: min(340px, calc(100vw - 24px));
+  border: 1px solid #303b35; border-radius: 12px;
+  padding: 13px 32px 13px 13px; background: #111513;
+  box-shadow: 0 12px 36px #0008; pointer-events: auto;
+}
+.r07-live .toast-symbol { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #00ff8d19; color: #00FF8D; }
+.r07-live .toast-symbol svg { width: 19px; height: 19px; }
+.r07-live .toast-content { display: grid; gap: 4px; min-width: 0; }
+.r07-live .toast-content > b { color: var(--fg); font-size: 13px; line-height: 1.4; }
+.r07-live .toast-subtitle { font-size: 11px; line-height: 1.45; color: var(--muted); }
+.r07-live .toast-content a { font-size: 12px; width: fit-content; margin-top: 3px; }
+.r07-live .position-tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
+.r07-live .latest-receipt { color: var(--green); font-size: 11px; white-space: nowrap; }
+.r07-live .latest-receipt:focus-visible, .r07-live .toast-content a:focus-visible { outline: 1px solid var(--green); outline-offset: 3px; }
+@media (max-width: 520px) {
+  .r07-live #dialog.compact-review[data-trade-side] { padding: 16px; }
+  .r07-live .position-tools { gap: 6px; }
+}
