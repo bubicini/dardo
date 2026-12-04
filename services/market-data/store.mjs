@@ -4,6 +4,7 @@ import { INTERVALS, assert } from "./wire.mjs";
 const schema = `
   CREATE TABLE IF NOT EXISTS markets (mint TEXT PRIMARY KEY, pool TEXT UNIQUE, symbol TEXT, name TEXT, data TEXT);
   CREATE TABLE IF NOT EXISTS checkpoints (key TEXT PRIMARY KEY, json TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS discovery_quarantine (mint TEXT PRIMARY KEY, revision TEXT NOT NULL, reason TEXT NOT NULL, checked INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS swaps (
     mint TEXT, signature TEXT, outer_ix INTEGER, inner_ix INTEGER, slot INTEGER, ordinal INTEGER, time INTEGER,
     price TEXT, quote TEXT, base TEXT, side TEXT, PRIMARY KEY (mint, signature, outer_ix, inner_ix)
@@ -38,6 +39,9 @@ export function storeAt(path) {
   const find = db.prepare("SELECT data FROM markets WHERE instr(lower(symbol), ?) > 0 OR instr(lower(name), ?) > 0 OR mint = ? ORDER BY mint = ? DESC, symbol, mint LIMIT 128");
   const saveMarket = db.prepare("INSERT OR REPLACE INTO markets VALUES(?,?,?,?,?)");
   const count = db.prepare("SELECT count(*) AS n FROM markets");
+  const quarantined = db.prepare("SELECT reason FROM discovery_quarantine WHERE mint=? AND revision=? AND checked>=?");
+  const quarantine = db.prepare("INSERT OR REPLACE INTO discovery_quarantine VALUES(?,?,?,?)");
+  const trimQuarantine = db.prepare("DELETE FROM discovery_quarantine WHERE mint IN (SELECT mint FROM discovery_quarantine ORDER BY checked DESC, mint LIMIT -1 OFFSET 128)");
   const insert = db.prepare("INSERT OR IGNORE INTO swaps VALUES(?,?,?,?,?,?,?,?,?,?,?)");
   const getBucket = db.prepare("SELECT * FROM candles WHERE mint=? AND interval=? AND time=?");
   const writeBucket = db.prepare("INSERT OR REPLACE INTO candles VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
@@ -67,6 +71,8 @@ export function storeAt(path) {
 
   return {
     market, get, set, close: () => db.close(),
+    quarantineReason(mint, revision) { return quarantined.get(mint, revision, Date.now() - 600_000)?.reason ?? null; },
+    quarantine(mint, revision, reason) { quarantine.run(mint, revision, reason, Date.now()); trimQuarantine.run(); },
     search(query) { return find.all(query.toLowerCase(), query.toLowerCase(), query, query).map(row => JSON.parse(row.data)); },
     register(item) {
       assert(market(item.mint) || count.get().n < 128, "catalog-capacity");

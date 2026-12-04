@@ -19,7 +19,9 @@ const messages = new Set(["unapproved-program-revision", "source-elf-mismatch", 
   "rpc-circuit-open", "mainnet-rpc-http-401", "mainnet-rpc-http-403", "mainnet-rpc-http-429", "mainnet-rpc-http-503",
   "mainnet-rpc-transport", "wrong-mainnet-genesis", "missing-finalized-receipt", "historical-program-revision-unverified", "history-anchor-unavailable",
   "wrong-source-program", "wrong-source-programdata", "developer-mainnet-unconfigured", "unreviewed-pool-instruction",
-  "unsupported-event-layout", "unmatched-swap-event", "swap-event-missing", "noncanonical-pool"]);
+  "unsupported-event-layout", "unmatched-swap-event", "swap-event-missing", "noncanonical-pool",
+  "swap-cpi-account-mismatch", "unsupported-swap-token-cpi", "swap-cpi-mint-mismatch", "swap-cpi-base-direction",
+  "swap-cpi-quote-direction", "swap-cpi-user-quote-direction", "swap-cpi-amount-mismatch", "ambiguous-swap-cpi"]);
 const note = error => console.log(JSON.stringify({
   mode, state: "degraded", reason: messages.has(error?.message) ? error.message : "native-source-unavailable",
 }));

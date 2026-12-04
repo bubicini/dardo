@@ -7,6 +7,10 @@ export const TROLL = "5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2";
 export const TROLL_MIGRATION = "3LcJn6WuBNwYHyjx6AzntY15q4gKd6ou8qdVRJGLRAhbr4Lrm8AkGJUKiB2hPXUwDNa7EcRuLQJLzn4izxy6H2kJ";
 export const INTERVALS = Object.freeze({ "1m": 60, "5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1D": 86400 });
 export const IDL_REVISION = "e244b35ba70864c029411e81ed1bbd4dee4d2926";
+const reconciledRevision = {
+  slot: 471854493,
+  payloadSha: "c75b6c042e6111965915ebafaba02fd4b241ff508326f6d7c83873910bba1722",
+};
 // Wire constants reviewed against Pump's public IDL at IDL_REVISION.
 const discriminators = new Map([
   [[102,6,61,18,1,218,235,234], "buy"], [[198,46,21,82,180,217,232,112], "buy"],
@@ -26,6 +30,7 @@ const amm = AMM.toBase58();
 const wsol = WSOL.toBase58();
 const tokenProgram = TOKEN.toBase58();
 const tagFor = name => createHash("sha256").update(`global:${name}`).digest("hex").slice(0, 16);
+const directBuyNames = ["buy", "buy_exact_quote_in", "buy_v2", "buy_exact_quote_in_v2"];
 const multiHop = tagFor("multi_hop_swap");
 const nonSwaps = new Set(["create_pool", "deposit", "withdraw", "extend_account", "migrate_pool_coin_creator", "set_coin_creator",
   "admin_cto_pool", "toggle_boost", "toggle_cashback_enabled", "toggle_mayhem_mode", "sweep_creator_fee", "sweep_protocol_fee"].map(tagFor));
@@ -42,8 +47,11 @@ export function asAddress(value) {
 
 function walk(tx) {
   assert(tx?.meta && !tx.meta.err && Array.isArray(tx.meta.innerInstructions), "unsupported-receipt");
+  assert(tx.version === undefined || ["legacy", 0, 1].includes(tx.version), "unsupported-transaction-version");
   const staticKeys = tx.transaction.message.accountKeys;
-  const keys = [...staticKeys, ...(tx.meta.loadedAddresses?.writable ?? []), ...(tx.meta.loadedAddresses?.readonly ?? [])];
+  const loaded = [...(tx.meta.loadedAddresses?.writable ?? []), ...(tx.meta.loadedAddresses?.readonly ?? [])];
+  assert(!loaded.length || tx.version === 0 || tx.version === undefined, "unsupported-transaction-lookup");
+  const keys = [...staticKeys, ...loaded];
   const unpack = ix => {
     assert(keys[ix.programIdIndex] && Array.isArray(ix.accounts) && ix.accounts.every(i => keys[i]), "invalid-instruction-index");
     return { program: keys[ix.programIdIndex], accounts: ix.accounts.map(i => keys[i]), indices: ix.accounts,
@@ -73,27 +81,87 @@ export function migrationProof(tx, signature) {
   });
 }
 
-function swapEvent(payload, side, market, user) {
+function reconciledAmounts(payload, side, target, base, quote) {
+  const accounts = target.parent.accounts;
+  const [user, userBase, userQuote, poolBase, poolQuote] = [1, 5, 6, 7, 8].map(i => accounts[i]);
+  const key = i => new PublicKey(payload.subarray(i, i + 32)).toBase58();
+  assert(new Set([userBase, userQuote, poolBase, poolQuote]).size === 4 && key(176) === userBase && key(208) === userQuote,
+    "swap-cpi-account-mismatch");
+  assert(!target.nestedTokenCalls.some(ix => [poolBase, poolQuote, userQuote].some(account => ix.accounts.includes(account))),
+    "ambiguous-swap-cpi");
+  const flows = [0n, 0n, 0n];
+  for (const ix of target.tokenCalls) {
+    const opcode = ix.data[0];
+    const checked = opcode === 12;
+    const [from, to, signer] = [ix.accounts[0], ix.accounts[checked ? 2 : 1], ix.accounts[checked ? 3 : 2]];
+    const touched = ix.accounts.slice(0, 2 + Number(checked));
+    if (![poolBase, poolQuote, userQuote].some(account => touched.includes(account))) continue;
+    assert((opcode === 3 || checked) && ix.data.length === (checked ? 10 : 9) && ix.accounts.length === (checked ? 4 : 3) &&
+      from !== to, "unsupported-swap-token-cpi");
+    const baseLeg = from === poolBase || to === poolBase;
+    if (checked) assert(ix.accounts[1] === accounts[baseLeg ? 3 : 4] && ix.data[9] === (baseLeg ? target.decimals : 9),
+      "swap-cpi-mint-mismatch");
+    const amount = ix.data.readBigUInt64LE(1);
+    const buy = side === "buy";
+    if (baseLeg) {
+      assert(buy ? from === poolBase && to === userBase && signer === accounts[0] :
+        from === userBase && to === poolBase && signer === user, "swap-cpi-base-direction");
+      flows[0] += amount;
+    } else if (from === poolQuote || to === poolQuote) {
+      assert(buy ? from === userQuote && to === poolQuote && signer === user :
+        from === poolQuote && to !== poolBase && to !== userBase && signer === accounts[0], "swap-cpi-quote-direction");
+      flows[1] += amount;
+    }
+    if (from === userQuote || to === userQuote) {
+      assert(buy ? from === userQuote && signer === user && to !== poolBase && to !== userBase :
+        from === poolQuote && to === userQuote, "swap-cpi-user-quote-direction");
+      flows[2] += amount;
+    }
+  }
+  const [baseMoved, vaultQuoteMoved, userQuoteMoved] = flows;
+  // The published prefix defines LP fees. The unknown suffix is never read.
+  // Pump's SDK rounds the LP fee up and leaves it in the quote vault.
+  const feeBps = payload.readBigUInt64LE(64);
+  const lpFee = payload.readBigUInt64LE(72);
+  const buy = side === "buy";
+  const grossQuote = buy ? vaultQuoteMoved - lpFee : vaultQuoteMoved + lpFee;
+  assert(baseMoved === base && vaultQuoteMoved > 0n && userQuoteMoved > 0n && grossQuote === quote &&
+    payload.readBigUInt64LE(96) === vaultQuoteMoved && payload.readBigUInt64LE(104) === userQuoteMoved &&
+    feeBps < 10000n && (grossQuote * feeBps + 9999n) / 10000n === lpFee, "swap-cpi-amount-mismatch");
+  return { base: baseMoved, quote: grossQuote };
+}
+
+function swapEvent(payload, side, market, user, target, receiptSlot, revision) {
   assert(payload.length >= 352, "short-swap-event");
   const key = i => new PublicKey(payload.subarray(i, i + 32)).toBase58();
   assert(key(112) === market.pool && key(144) === user, "swap-event-identity");
   let tail = 352;
+  let name;
   if (side === "buy") {
     assert(payload.length >= 397 && payload[352] <= 1, "unsupported-buy-layout");
     const size = payload.readUInt32LE(393);
     assert(size > 0 && size <= 32 && 397 + size <= payload.length, "unsupported-buy-layout");
-    assert(["buy", "buy_exact_quote_in", "buy_v2", "buy_exact_quote_in_v2", "multi_hop_swap"].includes(payload.toString("utf8", 397, 397 + size)), "unsupported-buy-event");
+    name = payload.toString("utf8", 397, 397 + size);
+    assert(directBuyNames.includes(name) || name === "multi_hop_swap", "unsupported-buy-event");
     tail = 397 + size;
   }
-  assert(optionalTail.has(payload.length - tail), "unsupported-event-layout");
-  const base = payload.readBigUInt64LE(8), quote = payload.readBigUInt64LE(56);
+  const extra = payload.length - tail;
+  const reconciled = extra === 89 && market.mint === TROLL && !target.multi && revision?.program === amm &&
+    revision.idl === IDL_REVISION && revision.slot === reconciledRevision.slot && revision.payloadSha === reconciledRevision.payloadSha &&
+    receiptSlot >= revision.slot;
+  assert(optionalTail.has(extra) || reconciled, "unsupported-event-layout");
+  let base = payload.readBigUInt64LE(8), quote = payload.readBigUInt64LE(56);
   assert(base > 0n && quote > 0n, "zero-swap");
+  if (reconciled) {
+    assert(!target.ambiguous && (!name || target.parent.data.subarray(0, 8).toString("hex") === tagFor(name)), "ambiguous-swap-cpi");
+    ({ base, quote } = reconciledAmounts(payload, side, target, base, quote));
+  }
   const price = quote * 10n ** BigInt(9 + market.decimals) / base;
   assert(price > 0n, "swap-below-price-resolution");
-  return { base: String(base), quote: String(quote), price: String(price), side };
+  return { base: String(base), quote: String(quote), price: String(price), side, ...(reconciled && { amountProof: "spl-cpi" }) };
 }
 
-export function decodeSwaps(tx, signature, market, order) {
+export function decodeSwaps(tx, signature, market, order, revision) {
   if (tx?.meta?.err) return [];
   assert(tx?.transaction?.signatures?.[0] === signature && Number.isSafeInteger(tx?.slot) &&
     Number.isSafeInteger(tx.blockTime) && tx.blockTime > 0 && Number.isSafeInteger(order) && order >= 0, "invalid-swap-receipt");
@@ -102,16 +170,22 @@ export function decodeSwaps(tx, signature, market, order) {
   assert(expected.pool.toBase58() === market.pool, "noncanonical-market");
   const stack = new Map();
   const swaps = new Map();
+  const ambiguous = new Set();
   for (const ix of walk(tx)) {
     if (ix.inner === -1) stack.clear();
     if (!Number.isSafeInteger(ix.depth) || ix.depth < 1 || ix.depth > 16) {
       if (ix.program === amm && (ix.accounts.includes(market.pool) || ix.data.subarray(0, 8).equals(eventCpi)))
         throw new Error("missing-swap-stack-height");
+      if (ix.program === tokenProgram) ambiguous.add(ix.outer);
       continue;
     }
     const parent = stack.get(ix.depth - 1);
     for (const level of stack.keys()) if (level >= ix.depth) stack.delete(level);
     stack.set(ix.depth, ix);
+    if (ix.program === tokenProgram) for (const invocation of stack.values()) {
+      const target = swaps.get(invocation);
+      if (target && !target.multi) (invocation === parent ? target.tokenCalls : target.nestedTokenCalls).push(ix);
+    }
     if (ix.program !== amm) continue;
     if (ix.data.subarray(0, 8).equals(eventCpi)) {
       const tag = ix.data.subarray(8, 16);
@@ -122,8 +196,7 @@ export function decodeSwaps(tx, signature, market, order) {
       const target = swaps.get(parent);
       assert(target && (!target.side || target.side === side) && (target.multi || !target.events.length) &&
         ix.accounts[0] === eventAuthority, "unmatched-swap-event");
-      target.events.push({ ...swapEvent(ix.data.subarray(16), side, market, parent.accounts[target.multi ? 0 : 1]),
-        signature, slot: tx.slot, order, time: tx.blockTime, outer: ix.outer, inner: ix.inner });
+      target.events.push(ix);
       continue;
     }
     const tag = ix.data.subarray(0, 8).toString("hex");
@@ -143,11 +216,16 @@ export function decodeSwaps(tx, signature, market, order) {
     assert(ix.accounts[3] === market.mint && ix.accounts[4] === wsol &&
       ix.accounts[7] === expected.baseVault.toBase58() && ix.accounts[8] === expected.quoteVault.toBase58() &&
       tokenIndices.every(i => ix.accounts[i] === tokenProgram), "swap-account-identity");
-    swaps.set(ix, { side, events: [] });
+    swaps.set(ix, { side, parent: ix, decimals: market.decimals, tokenCalls: [], nestedTokenCalls: [], events: [] });
   }
-  return [...swaps.values()].flatMap(swap => {
+  return [...swaps].flatMap(([parent, swap]) => {
     assert(swap.events.length, "swap-event-missing");
-    return swap.events;
+    swap.ambiguous = ambiguous.has(parent.outer);
+    return swap.events.map(ix => {
+      const side = ix.data.subarray(8, 16).equals(eventTags.buy) ? "buy" : "sell";
+      return { ...swapEvent(ix.data.subarray(16), side, market, parent.accounts[swap.multi ? 0 : 1], swap, tx.slot, revision),
+        signature, slot: tx.slot, order, time: tx.blockTime, outer: ix.outer, inner: ix.inner };
+    });
   });
 }
 

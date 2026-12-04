@@ -21,8 +21,11 @@ const authority = PublicKey.findProgramAddressSync([Buffer.from("__event_authori
 const now = 1_796_400_000;
 const second = utils.bytes.bs58.encode(Buffer.alloc(64, 2));
 const third = utils.bytes.bs58.encode(Buffer.alloc(64, 3));
+const observedAmm = { program: String(AMM), idl: IDL_REVISION, slot: 471854493,
+  payloadSha: "c75b6c042e6111965915ebafaba02fd4b241ff508326f6d7c83873910bba1722" };
+const userBase = key(64), userQuote = key(65), feeVault = key(66);
 
-function receipt({ swaps = ["buy", "sell"], nested = false, multi = false, mutate } = {}) {
+function receipt({ swaps = ["buy", "sell"], nested = false, multi = false, mutate, extra = 0, variant = "buy" } = {}) {
   const accountKeys = [];
   const index = address => {
     const name = String(address);
@@ -33,19 +36,44 @@ function receipt({ swaps = ["buy", "sell"], nested = false, multi = false, mutat
     data: utils.bytes.bs58.encode(bytes), stackHeight });
   const swap = (side, depth) => {
     const accounts = Array(15).fill(signer);
-    Object.assign(accounts, { 0: expected.pool, 3: expected.base, 4: WSOL, 7: expected.baseVault, 8: expected.quoteVault, 11: TOKEN, 12: TOKEN });
-    return ix(AMM, accounts, tag(`global:${side}`), depth);
+    Object.assign(accounts, { 0: expected.pool, 3: expected.base, 4: WSOL, 5: userBase, 6: userQuote,
+      7: expected.baseVault, 8: expected.quoteVault, 11: TOKEN, 12: TOKEN });
+    return ix(AMM, accounts, tag(`global:${side === "buy" ? variant : side}`), depth);
   };
   const event = (side, depth) => {
-    const instruction = Buffer.from(multi ? "multi_hop_swap" : side);
+    const instruction = Buffer.from(multi ? "multi_hop_swap" : side === "buy" ? variant : side);
     const data = Buffer.alloc(side === "buy" ? 397 + instruction.length : 352);
     data.writeBigUInt64LE(2_000_000n, 8);
-    data.writeBigUInt64LE(side === "buy" ? 2000n : 1800n, 56);
+    data.writeBigUInt64LE(side === "buy" ? (mutate === "gross" ? 2001n : 2000n) : 1800n, 56);
+    data.writeBigUInt64LE(mutate === "fee-bps" ? 1n : 20n, 64);
+    data.writeBigUInt64LE(4n, 72);
+    data.writeBigUInt64LE(side === "buy" ? 2004n : 1796n, 96);
+    data.writeBigUInt64LE(side === "buy" ? 2011n : 1789n, 104);
     data.set(expected.pool.toBuffer(), 112);
     data.set(signer.toBuffer(), 144);
+    data.set(userBase.toBuffer(), 176);
+    data.set(userQuote.toBuffer(), 208);
     if (side === "buy") { data.writeUInt32LE(instruction.length, 393); data.set(instruction, 397); }
     return ix(AMM, [mutate === "authority" ? signer : authority], Buffer.concat([Buffer.from("e445a52e51cb9a1d", "hex"),
-      tag(side === "buy" ? "event:BuyEvent" : "event:SellEvent"), data, Buffer.alloc(mutate === "layout" ? 1 : 0)]), depth);
+      tag(side === "buy" ? "event:BuyEvent" : "event:SellEvent"), data, Buffer.alloc(mutate === "layout" ? 1 : extra, 0x5a)]), depth);
+  };
+  const calls = (side, depth) => {
+    if (!extra || mutate === "missing-cpi") return [];
+    const move = (from, to, signer, mint, amount) => {
+      const checked = mint.equals(expected.base);
+      const bytes = Buffer.alloc(checked ? 10 : 9);
+      bytes[0] = checked ? 12 : 3;
+      bytes.writeBigUInt64LE(amount, 1);
+      if (checked) bytes[9] = mutate === "decimals" ? 7 : 6;
+      return ix(TOKEN, checked ? [from, mint, to, signer] : [from, to, signer], bytes, mutate === "ambiguous" ? null : depth);
+    };
+    const transfers = side === "buy" ? [move(expected.baseVault, userBase, expected.pool, expected.base, 2_000_000n),
+      move(userQuote, expected.quoteVault, signer, WSOL, mutate === "quote-cpi" ? 2003n : 2004n), move(userQuote, feeVault, signer, WSOL, 7n)] :
+      [move(userBase, expected.baseVault, signer, expected.base, 2_000_000n),
+        move(expected.quoteVault, userQuote, expected.pool, WSOL, 1789n), move(expected.quoteVault, feeVault, expected.pool, WSOL, 7n)];
+    if (mutate === "nested-cpi") transfers.push(ix(key(91), [], Buffer.of(0), depth),
+      { ...move(expected.quoteVault, feeVault, expected.pool, WSOL, 6n), stackHeight: depth + 1 });
+    return transfers;
   };
   const instructions = [], innerInstructions = [];
   if (multi) {
@@ -54,18 +82,18 @@ function receipt({ swaps = ["buy", "sell"], nested = false, multi = false, mutat
     innerInstructions.push({ index: 0, instructions: swaps.map(side => event(side, 2)) });
   } else if (nested) {
     instructions.push(ix(key(99), [], Buffer.alloc(0), 1));
-    innerInstructions.push({ index: 0, instructions: swaps.flatMap(side => [swap(side, 2), event(side, 3)]) });
+    innerInstructions.push({ index: 0, instructions: swaps.flatMap(side => [swap(side, 2), ...calls(side, 3), event(side, 3)]) });
   } else for (const side of swaps) {
-    innerInstructions.push({ index: instructions.length, instructions: [event(side, mutate === "stack" ? null : 2)] });
+    innerInstructions.push({ index: instructions.length, instructions: [...calls(side, 2), event(side, mutate === "stack" ? null : 2)] });
     instructions.push(swap(side, 1));
   }
-  return { slot: 96, blockTime: now - 1, meta: { err: null, innerInstructions },
+  return { slot: extra ? observedAmm.slot + 1 : 96, blockTime: now - 1, meta: { err: null, innerInstructions },
     transaction: { signatures: [second], message: { accountKeys, instructions } } };
 }
 
-function migration(signature = TROLL_MIGRATION) {
+function migration(signature = TROLL_MIGRATION, mint = TROLL) {
   const accounts = Array(15).fill(String(signer));
-  Object.assign(accounts, { 2: TROLL, 8: String(AMM), 9: market.pool, 14: String(WSOL) });
+  Object.assign(accounts, { 2: mint, 8: String(AMM), 9: String(canonicalPool(new PublicKey(mint)).pool), 14: String(WSOL) });
   const keys = [String(PUMP), ...accounts];
   const preBalances = keys.map(() => 0);
   const postBalances = [...preBalances];
@@ -99,8 +127,34 @@ test("official PumpSwap layout authenticates outer, inner and multihop events in
   v1.version = 1;
   v1.transaction.message.transactionConfig = { computeUnitLimit: 200000, heapSize: null, loadedAccountsDataSizeLimit: null, priorityFee: null };
   assert.deepEqual(decodeSwaps(v1, second, market, 5).map(event => event.side), ["buy", "sell"]);
+  assert.throws(() => decodeSwaps({ ...v1, version: 2 }, second, market, 5), /unsupported-transaction-version/);
+  v1.meta.loadedAddresses = { writable: [String(feeVault)], readonly: [] };
+  assert.throws(() => decodeSwaps(v1, second, market, 5), /unsupported-transaction-lookup/);
   const failed = receipt(); failed.meta.err = { InstructionError: [0, 1] };
   assert.deepEqual(decodeSwaps(failed, second, market, 0), []);
+});
+
+test("89-byte PumpSwap events require matching per-invocation SPL transfers on the observed revision", () => {
+  for (const version of ["legacy", 0, 1]) {
+    const tx = receipt({ extra: 89, nested: version !== "legacy", variant: "buy_exact_quote_in" });
+    tx.version = version;
+    if (version === 0) tx.meta.loadedAddresses = { writable: tx.transaction.message.accountKeys.splice(-2), readonly: [] };
+    const events = decodeSwaps(tx, second, market, 9, observedAmm);
+    assert.deepEqual(events.map(row => [row.side, row.base, row.quote, row.price, row.amountProof, row.order]), [
+      ["buy", "2000000", "2000", "1000000000000", "spl-cpi", 9], ["sell", "2000000", "1800", "900000000000", "spl-cpi", 9],
+    ]);
+  }
+  for (const mutate of ["gross", "fee-bps", "quote-cpi", "missing-cpi"]) {
+    assert.throws(() => decodeSwaps(receipt({ extra: 89, mutate, nested: true }), second, market, 0, observedAmm), /swap-cpi-amount-mismatch/);
+  }
+  assert.throws(() => decodeSwaps(receipt({ extra: 89, mutate: "decimals" }), second, market, 0, observedAmm), /swap-cpi-mint-mismatch/);
+  assert.throws(() => decodeSwaps(receipt({ extra: 89, mutate: "ambiguous" }), second, market, 0, observedAmm), /ambiguous-swap-cpi/);
+  assert.throws(() => decodeSwaps(receipt({ extra: 89, mutate: "nested-cpi" }), second, market, 0, observedAmm), /ambiguous-swap-cpi/);
+  for (const [tx, pin] of [[receipt({ extra: 89 }), null], [receipt({ extra: 89 }), { ...observedAmm, payloadSha: "0".repeat(64) }],
+    [receipt({ extra: 88 }), observedAmm], [receipt({ extra: 90 }), observedAmm], [receipt({ extra: 89, multi: true }), observedAmm],
+    [{ ...receipt({ extra: 89 }), slot: observedAmm.slot - 1 }, observedAmm]]) {
+    assert.throws(() => decodeSwaps(tx, second, market, 0, pin), /unsupported-event-layout/);
+  }
 });
 
 test("canonical native migration proof rejects non-SOL and pre-existing pools", () => {
@@ -143,21 +197,21 @@ test("SQLite persists duplicate and out-of-order events, all intervals, cursor a
   assert.equal(store.snapshot(TROLL, "1m", now * 1000).metrics, null);
 });
 
-function fixtureAccounts() {
+function fixtureAccounts(expectedPool = expected) {
   const pool = Buffer.alloc(243);
-  pool.set(Buffer.from([241,154,109,4,17,177,109,188])); pool[8] = expected.bump;
-  for (const [offset, address] of [[11, expected.creator], [43, expected.base], [75, WSOL], [139, expected.baseVault], [171, expected.quoteVault]])
+  pool.set(Buffer.from([241,154,109,4,17,177,109,188])); pool[8] = expectedPool.bump;
+  for (const [offset, address] of [[11, expectedPool.creator], [43, expectedPool.base], [75, WSOL], [139, expectedPool.baseVault], [171, expectedPool.quoteVault]])
     pool.set(address.toBuffer(), offset);
   pool.writeBigUInt64LE(999_000n, 203);
   const mint = decimals => { const data = Buffer.alloc(82); data[44] = decimals; data[45] = 1; return data; };
   const vault = (address, amount, native) => {
-    const data = Buffer.alloc(165); data.set(address.toBuffer()); data.set(expected.pool.toBuffer(), 32);
+    const data = Buffer.alloc(165); data.set(address.toBuffer()); data.set(expectedPool.pool.toBuffer(), 32);
     data.writeBigUInt64LE(amount, 64); data[108] = 1; data[109] = Number(native);
     return data;
   };
   const config = Buffer.alloc(57); config.set(Buffer.from([149,8,156,202,160,252,176,217]));
   const raw = (owner, data, lamports = 1) => ({ owner: String(owner), data: [data.toString("base64"), "base64"], lamports, executable: false });
-  return [raw(AMM, pool), raw(TOKEN, mint(6)), raw(TOKEN, mint(9)), raw(TOKEN, vault(expected.base, 900_000_000n, false)),
+  return [raw(AMM, pool), raw(TOKEN, mint(6)), raw(TOKEN, mint(9)), raw(TOKEN, vault(expectedPool.base, 900_000_000n, false)),
     raw(TOKEN, vault(WSOL, 9_000_000_000n, true), 9_001_000_000), raw(AMM, config), null];
 }
 
@@ -168,6 +222,7 @@ test("bounded discovery, finalized cursor recovery and source outages preserve l
   const global = Buffer.alloc(145);
   global.set(Buffer.from([167,232,232,177,200,108,114,127])); global.set(signer.toBuffer(), 113);
   const firstRow = { signature: second, slot: 96, blockTime: now - 1, err: null };
+  const older = utils.bytes.bs58.encode(Buffer.alloc(64, 4));
   let fail = false;
   let history = [firstRow];
   const rpc = async (method, [address, options]) => {
@@ -175,19 +230,21 @@ test("bounded discovery, finalized cursor recovery and source outages preserve l
     if (method === "getBlockTime") return now;
     if (method === "getBlock") {
       assert.equal(options.maxSupportedTransactionVersion, 1);
-      return { signatures: [second, third] };
+      return { signatures: [older, third, second] };
     }
     if (method === "getMultipleAccounts") return { context: { slot: 100 }, value: fixtureAccounts() };
     if (method === "getAccountInfo") return { value: { owner: String(PUMP), executable: false, data: [global.toString("base64"), "base64"] } };
     if (method === "getSignaturesForAddress") {
       if (fail) throw new Error("provider-503");
       assert.equal(options.limit, 12);
-      return address === String(signer) ? [{ signature: TROLL_MIGRATION, slot: 20, blockTime: now - 5000 }] : history;
+      if (address === String(signer)) return [{ signature: TROLL_MIGRATION, slot: 20, blockTime: now - 5000 }];
+      return options.before === second ? [{ signature: older, slot: 95, blockTime: now - 90 }] : history;
     }
     if (method === "getTransaction") {
       assert.equal(options.maxSupportedTransactionVersion, 1);
       if (address === TROLL_MIGRATION) return migration();
       if (address === second) return snapshot;
+      if (address === older) return { ...snapshot, slot: 95, blockTime: now - 90, transaction: { ...snapshot.transaction, signatures: [older] } };
       return { ...snapshot, slot: 97, blockTime: now, transaction: { ...snapshot.transaction, signatures: [third] } };
     }
     assert.fail(`Unexpected ${method}`);
@@ -207,6 +264,10 @@ test("bounded discovery, finalized cursor recovery and source outages preserve l
   assert.deepEqual(await source.sync(TROLL), { events: 2, caughtUp: true });
   assert.equal(store.get(`sync:${TROLL}`).head, third);
   assert.equal(store.snapshot(TROLL, "5m").state, "live");
+  const inspected = await source.inspectSwapReceipt(firstRow, market);
+  assert.equal(inspected.order, 2);
+  assert.deepEqual(await source.backfill(TROLL), { before: second, next: older, rows: 1, eligible: 1, events: 2, finished: true });
+  assert.equal(store.snapshot(TROLL, "5m").coverage.since, now - 89);
 });
 
 test("ProgramData fingerprint is pinned once and changed deployment slots quarantine the source", async () => {
@@ -329,4 +390,52 @@ test("shared persisted budget reserves critical capacity and Mainnet retries are
   assert.equal(b.take("getSignaturesForAddress", [], 4), "credit_budget");
   assert.equal(b.take("getSlot", [], 0), null);
   assert.throws(() => a.reconcile(10_000_000, time), /Stale Helius usage/);
+});
+
+test("discovery quarantines a verified incompatible mint and preserves the cursor on incomplete RPC data", async t => {
+  const store = storeAt(":memory:");
+  t.after(() => store.close());
+  const incompatible = key(87).toBase58();
+  const nextMint = key(88).toBase58();
+  const global = Buffer.alloc(145);
+  global.set(Buffer.from([167,232,232,177,200,108,114,127]));
+  global.set(signer.toBuffer(), 113);
+  let missing = true, wave = 0;
+  const rows = [second, TROLL_MIGRATION].map(signature => ({ signature, slot: 20, blockTime: now - 5000 }));
+  const later = { ...rows[0], signature: third };
+  const rpc = async (method, [address]) => {
+    if (method === "getSlot") return 100;
+    if (method === "getBlockTime") return now;
+    if (method === "getAccountInfo") return { value: { owner: String(PUMP), executable: false, data: [global.toString("base64"), "base64"] } };
+    if (method === "getSignaturesForAddress") return wave ? [later, ...rows] : rows;
+    if (method === "getTransaction") {
+      if (address === second) return migration(second, incompatible);
+      if (address === third) return migration(third, nextMint);
+      return migration();
+    }
+    assert.equal(method, "getMultipleAccounts");
+    const mint = address[1];
+    const values = fixtureAccounts(canonicalPool(new PublicKey(mint)));
+    if (mint === incompatible) {
+      values[1].owner = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+      values[3] = null;
+    }
+    if (mint === nextMint && missing) values[1] = null;
+    return { context: { slot: 100 }, value: values };
+  };
+  const guard = { check: async () => ({ checkedAt: Date.now(), context: 95, revisions: [{ slot: 1 }, { slot: 80 }] }) };
+  const source = sourceEngine(rpc, store, guard);
+  const keyForCursor = `migrations:${signer}`;
+  assert.deepEqual(await source.discover(), { caughtUp: true, cursor: second,
+    quarantined: [{ mint: incompatible, reason: "unsupported-token-2022-mint" }] });
+  assert.ok(store.market(TROLL));
+  assert.equal(store.market(incompatible), null);
+  assert.equal(store.quarantineReason(incompatible, "1:80"), "unsupported-token-2022-mint");
+  wave++;
+  await assert.rejects(source.discover(), /wrong-account/);
+  assert.equal(store.get(keyForCursor).head, second);
+  assert.equal(store.quarantineReason(nextMint, "1:80"), null);
+  missing = false;
+  assert.equal((await source.discover()).cursor, third);
+  assert.ok(store.market(nextMint));
 });
