@@ -40,7 +40,7 @@ async function layout(page, name) {
 
 for (const [width, height, wallet] of [[1440, 900, "Phantom"], [390, 844, "Solflare"]]) {
   test(`${wallet} sees compact consent and recovers an open position at ${width}px`, async ({ page }) => {
-    test.setTimeout(65_000);
+    test.setTimeout(95_000);
     const fixture = await createTerminalFixture();
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -78,8 +78,17 @@ for (const [width, height, wallet] of [[1440, 900, "Phantom"], [390, 844, "Solfl
     const latest = page.getByRole("link", { name: "Latest receipt ↗", exact: true });
     const href = await toast(page).getByRole("link").getAttribute("href");
     await expect(latest).toHaveAttribute("href", href);
-    await toast(page).getByRole("button", { name: "Dismiss notification" }).click();
-    await expect(toast(page)).toHaveCount(0);
+    if (width === 1440) {
+      // Exercise the actual notification timer, not a mocked success state.
+      await toast(page).hover();
+      await page.waitForTimeout(10_500);
+      await expect(toast(page)).toBeVisible();
+      await page.mouse.move(2, 2);
+      await expect(toast(page)).toHaveCount(0, { timeout: 12_000 });
+    } else {
+      await toast(page).getByRole("button", { name: "Dismiss notification" }).click();
+      await expect(toast(page)).toHaveCount(0);
+    }
     await expect(latest).toHaveAttribute("href", href);
 
     fixture.failOwnerRead = true;
