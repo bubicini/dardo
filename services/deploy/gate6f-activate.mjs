@@ -1,0 +1,131 @@
+// Owner-operated Devnet-only activation for the exact deployed 100x pilot.
+// No upgrade, no Mainnet writes, no fake data, no automatic retries.
+import assert from "node:assert/strict";
+import {readFileSync,lstatSync} from "node:fs";
+import {homedir} from "node:os";
+import {join} from "node:path";
+import {createInterface} from "node:readline/promises";
+import anchor from "@coral-xyz/anchor";
+import {Keypair,PublicKey,SystemProgram,TransactionMessage,VersionedTransaction} from "@solana/web3.js";
+import {helius,requireCluster,pause} from "../live/runtime.mjs";
+import {configuredGovernor} from "../market-data/governor.mjs";
+import {APPROVED,CANDIDATE} from "./manifest.mjs";
+import {program,programData,verifyDeployment,sha256} from "./gate5e-rehearsal.mjs";
+import {dardoInstructions,marketAccounts,lpAddress,profitPolicyAddress,decodeProfitPolicy} from "../../packages/sdk/instructions.ts";
+import {marketIdentity} from "../../packages/sdk/market.ts";
+import {readTerminal} from "../../apps/web/app/r07/live/state.ts";
+const SOL=1000000000n,bn=n=>new anchor.BN(String(n)),u=n=>BigInt(n.toString());
+const emit=(kind,x={})=>console.log(JSON.stringify({kind,...x},(_,v)=>typeof v==="bigint"?String(v):v));
+const mint=new PublicKey(CANDIDATE.mint),{market,source,pool}=marketIdentity(mint);
+const a=marketAccounts(market,"live"),config=PublicKey.findProgramAddressSync([Buffer.from("config")],program)[0];
+const policy=profitPolicyAddress(market),owner=new PublicKey(APPROVED.deployer),admin=new PublicKey(APPROVED.admin),riskAuthority=new PublicKey(APPROVED.risk);
+const lpPosition=lpAddress(market,owner);
+const limits={maxPositionReserve:800000000n,maxTotalReserved:800000000n,maxPositionNotional:10n*SOL,maxGrossOi:20n*SOL,
+  maxSkew:10n*SOL,minDepth:10n*SOL,minAge:2592000n,maxVolatility:25n,maxLeverage:100,utilization:4000n};
+const target=2n*SOL;
+const expectedHash="c7eeb44700fc4fc00d54e37a9bba7ef1f7a56ae06cb1c902a34a1e5f880c344b";
+let phase="configuration",governor;
+function samePolicy(p){return p&&Object.keys(limits).every(k=>p[k]===limits[k]);}
+function key(role){
+  const dir=join(homedir(),".dardo-custody"),d=lstatSync(dir),file=join(dir,"dardo-"+role+"-keypair.json"),s=lstatSync(file);
+  assert(d.isDirectory()&&d.uid===process.getuid()&&(d.mode&511)===448,"custody-directory");
+  assert(s.isFile()&&s.uid===process.getuid()&&(s.mode&511)===384,"custody-file");
+  const k=Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readFileSync(file,"utf8"))));
+  assert.equal(k.publicKey.toBase58(),APPROVED[role],"wrong-role");return k;
+}
+async function consent(text){
+  assert(process.stdin.isTTY,"interactive-owner-approval-required");
+  const rl=createInterface({input:process.stdin,output:process.stdout});
+  try{assert.equal(await rl.question("Type "+text+" to authorize: "),text,"owner-did-not-authorize");}finally{rl.close();}
+}
+try{
+  const mode=process.argv[2];assert(["prepare","activate","status"].includes(mode),"invalid-mode");
+  assert(process.env.DARDO_DEVNET_100X_PILOT==="1"&&process.env.DARDO_EXPLICIT_PROFIT_REVIEW==="1","pilot-flags-required");
+  governor=configuredGovernor();assert(governor,"shared-budget-required");
+  const rpc=helius("devnet");await requireCluster(rpc);const c=rpc.connection;
+  const sdk=dardoInstructions(rpc),coder=sdk.program.coder.accounts,ix=(name,args,accounts)=>sdk.program.methods[name](...args).accountsStrict(accounts).instruction();
+  phase="deployed-artifact";
+  const elf=readFileSync(".dardo-data/gate6f-devnet-pilot/adaptive_perps.so");assert.equal(sha256(elf),expectedHash);
+  const [exec,data]=await c.getMultipleAccountsInfo([program,programData],"finalized");
+  const deployed=verifyDeployment(exec,data,elf,new PublicKey(APPROVED.upgrade));assert.equal(deployed.slot,529520419);
+  async function snapshot(){
+    const {context,value}=await c.getMultipleAccountsInfoAndContext([config,a.book,source,policy,lpPosition,owner,admin,new PublicKey(APPROVED.oracle),new PublicKey(APPROVED.keeper)],"finalized");
+    const decode=(name,i)=>{assert(value[i]?.owner.equals(program),"wrong-account-owner");return coder.decode(name,value[i].data);};
+    const cfg=decode("globalConfig",0),book=decode("marketBook",1),src=decode("sourceConfig",2);
+    assert(cfg.admin.equals(admin)&&cfg.riskAuthority.equals(riskAuthority)&&cfg.maxLeverage===100,"governance-mismatch");
+    assert(book.market.equals(market)&&src.market.equals(market)&&src.pool.equals(pool)&&src.publisher.toBase58()===APPROVED.oracle&&src.version===1&&"mainnet" in src.network,"registration-mismatch");
+    const lp=value[4]?decode("lpPosition",4):null;
+    if(lp)assert(lp.owner.equals(owner)&&lp.market.equals(market),"lp-identity");
+    for(const w of value.slice(5))assert(!w||(!w.executable&&w.owner.equals(SystemProgram.programId)&&w.data.length===0),"role-not-system-wallet");
+    const p=decodeProfitPolicy(market,value[3]);
+    const terminal=await readTerminal(c,null,context.slot,mint);
+    assert.equal(terminal.market,market.toBase58());
+    return {book,p,lp,terminal,balances:{deployer:value[5]?.lamports??0,admin:value[6]?.lamports??0,oracle:value[7]?.lamports??0,keeper:value[8]?.lamports??0}};
+  }
+  const flat=s=>assert(u(s.book.reserved)===0n&&u(s.book.totalLocked)===0n&&u(s.book.longOi)===0n&&u(s.book.shortOi)===0n,"market-not-flat");
+  const report=s=>emit("PILOT_STATE",{market:market.toBase58(),policy:s.p,capital:s.terminal.capital,active:s.terminal.active,cap:s.terminal.cap,oracle:s.terminal.oracle,balances:s.balances});
+  async function send(label,instructions,roles){
+    await requireCluster(rpc);
+    const keys=roles.map(key),payer=keys[0];
+    assert(payer.publicKey.equals(owner),"wrong-payer");
+    const block=await c.getLatestBlockhash("confirmed");
+    const tx=new VersionedTransaction(new TransactionMessage({payerKey:owner,recentBlockhash:block.blockhash,instructions}).compileToV0Message());
+    const fee=(await c.getFeeForMessage(tx.message,"confirmed")).value;assert(fee!==null&&fee<=100000,"fee-limit");
+    tx.sign(keys);
+    const simulated=await c.simulateTransaction(tx,{sigVerify:true,commitment:"confirmed"});
+    if(simulated.value.err){emit("SIMULATION_REJECTED",{label,error:simulated.value.err,logs:simulated.value.logs?.slice(-12)});throw Error("simulation-rejected");}
+    const signature=anchor.utils.bytes.bs58.encode(tx.signatures[0]);
+    emit("SUBMISSION_INTENT",{label,signature,lastValidBlockHeight:block.lastValidBlockHeight});
+    const submitted=await c.sendRawTransaction(tx.serialize(),{maxRetries:0,preflightCommitment:"confirmed"});
+    assert.equal(submitted,signature);
+    for(let i=0;i<50;i++){
+      const status=(await c.getSignatureStatuses([signature],{searchTransactionHistory:true})).value[0];
+      assert(!status?.err,"transaction-rejected");
+      if(status?.confirmationStatus==="finalized"){emit("FINALIZED",{label,signature,slot:status.slot});return;}
+      await pause(1000);
+    }
+    throw Error("confirmation-pending-do-not-retry");
+  }
+  phase="snapshot";let s=await snapshot();report(s);
+  if(mode==="status")process.exitCode=0;
+  else if(mode==="prepare"){
+    flat(s);assert(!s.p&&s.book.terms.cap!==0&&s.book.maxLeverage<=10,"already-converted-or-unexpected-policy");
+    const capital=u(s.book.lpCapital),shares=u(s.book.totalShares);
+    assert(capital<=target&&(capital===0n)===(shares===0n),"unexpected-capital");
+    const deposit=target-capital;
+    const topups=Object.entries({admin:30000000,oracle:20000000,keeper:10000000}).map(([role,floor])=>({role,amount:Math.max(0,floor-s.balances[role])})).filter(x=>x.amount);
+    const rent=await c.getMinimumBalanceForRentExemption(101),lpRent=s.lp?0:await c.getMinimumBalanceForRentExemption(coder.size("lpPosition"));
+    const topup=topups.reduce((n,x)=>n+x.amount,0);
+    assert(topup<=60000000&&s.balances.deployer>=Number(deposit)+topup+lpRent+100000+100000000,"insufficient-operating-headroom");
+    assert(s.balances.admin+(topups.find(x=>x.role==="admin")?.amount??0)>=rent,"admin-rent-shortfall");
+    const instructions=topups.map(x=>SystemProgram.transfer({fromPubkey:owner,toPubkey:new PublicKey(APPROVED[x.role]),lamports:x.amount}));
+    if(s.book.active)instructions.push(await ix("pauseMarket",[],{config,book:a.book,authority:admin}));
+    if(!s.lp)instructions.push(await ix("initializeLpPosition",[],{book:a.book,lpPosition,owner,systemProgram:SystemProgram.programId}));
+    if(deposit>0n){
+      const minShares=capital===0n?deposit:deposit*shares/capital;
+      assert(minShares>0n,"zero-lp-shares");
+      instructions.push(await ix("depositLp",[bn(deposit),bn(minShares)],{book:a.book,lpPosition,lpVault:a.lpVault,owner,systemProgram:SystemProgram.programId}));
+    }
+    instructions.push(sdk.initializeProfitPolicy(market,admin,riskAuthority,limits));
+    emit("PREPARE_QUOTE",{deposit,topups,lpRent,policyRentPaidByAdmin:rent,limits,afterCapital:target,warning:"V1 rollback unsafe after this transaction"});
+    await consent("PREPARE_TROLL_100X_DEVNET");
+    phase="prepare";await send("pause-fund-convert",instructions,["deployer","admin","risk"]);
+    s=await snapshot();report(s);assert(samePolicy(s.p)&&!s.book.active&&s.book.terms.cap===0&&s.book.maxLeverage===100&&s.terminal.capital===target,"conversion-readback");
+    emit("GATE6F_TROLL_POLICY_PREPARED");
+  }else{
+    flat(s);assert(samePolicy(s.p)&&s.terminal.pilot&&s.terminal.capital>=target&&!s.book.active,"unexpected-activation-state");
+    await consent("ACTIVATE_TROLL_100X_DEVNET");
+    phase="live-warmup";
+    const deadline=Date.now()+900000;
+    for(;;){
+      s=await snapshot();report(s);
+      assert(samePolicy(s.p)&&!s.book.active&&s.terminal.capital>=target,"activation-state-changed");flat(s);
+      if(s.terminal.oracle.status==="Active"&&s.terminal.cap===100&&s.terminal.oracle.depth>=limits.minDepth&&s.terminal.oracle.age>=limits.minAge)break;
+      assert(Date.now()<deadline,"warmup-or-100x-coherence-not-reached");await pause(10000);
+    }
+    phase="activate";await send("activate-troll", [await ix("activateMarket",[],{config,book:a.book,lpVault:a.lpVault,feed:a.feed,admin})],["deployer","admin"]);
+    s=await snapshot();report(s);assert(s.book.active&&samePolicy(s.p),"activation-readback");
+    emit("GATE6F_TROLL_MARKET_ACTIVE",{currentCap:s.terminal.cap,oracleStatus:s.terminal.oracle.status,requiresWalletRoundTrip:true});
+  }
+}catch(e){emit("ACTIVATION_BLOCKED",{phase,reason:/^[a-zA-Z0-9 -]{1,100}$/.test(e.message)?e.message:"activation-check-failed"});process.exitCode=1;}
+finally{if(governor){emit("USAGE_ESTIMATE",{remaining:governor.status().remaining});governor.close();}}
