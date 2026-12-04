@@ -99,8 +99,8 @@ test(`R07 ${walletName} signs both sides, native SOL, LP shares and a revoked se
 
   await market.getByRole("button", { name: "Trade" }).click();
   const margin = page.getByLabel("Margin in SOL", { exact: true });
-  await margin.fill("2");
-  await expect(page.locator("#submit")).toHaveText("Insufficient free margin");
+  await margin.fill("9");
+  await expect(page.locator("#submit")).toHaveText("Market risk limit");
   const sendsBefore = fixture.sent;
   await page.locator("#submit").click({ force: true });
   expect(fixture.sent).toBe(sendsBefore);
@@ -155,6 +155,113 @@ test(`R07 ${walletName} signs both sides, native SOL, LP shares and a revoked se
   expect(signedRuns).toHaveLength(10);
   expect(signedRuns.every(sample => sample.units > 0 && sample.units < 180_000 && sample.packetSize <= 1232)).toBe(true);
   console.log(`${walletName} signed CU and packet bytes: ${signedRuns.map(sample => `${sample.units}/${sample.packetSize}`).join(", ")}`);
+});
+
+test(`${walletName} opens from new, partially funded and fully funded accounts in one signature`, async ({ page }) => {
+  test.setTimeout(105_000);
+  const { Transaction } = require("@solana/web3.js");
+  const { dardoInstructions } = await import("../../packages/sdk/instructions.ts");
+  const { sol } = await import("../../apps/web/app/r07/live/admission.ts");
+  const fixture = await createTerminalFixture();
+  const { local } = fixture;
+  const sdk = dardoInstructions({ connection: fixture.connection });
+  await attachTerminal(page, fixture);
+  await page.goto("/#trade");
+  await connect(page, walletName);
+  const first = walletName === "Phantom" ? "Long" : "Short";
+  const second = first === "Long" ? "Short" : "Long";
+  const marginInput = page.getByLabel("Margin in SOL", { exact: true });
+  const positionRent = local.minimumBalanceForRentExemption(137n);
+  const marginRent = local.minimumBalanceForRentExemption(96n);
+  const peak = [];
+
+  async function reviewOpen(side, margin, shortfall, newMargin = false) {
+    await page.getByRole("button", { name: side, exact: true }).click();
+    await marginInput.fill(String(margin));
+    const leverage = page.getByRole("slider", { name: "Leverage" });
+    await leverage.press("Home");
+    if (newMargin) await leverage.press("ArrowRight");
+    await expect(leverage).toHaveValue(newMargin ? "2" : "1");
+    const approval = await review(page, `Review ${side.toLowerCase()}`);
+    const rent = positionRent + (newMargin ? marginRent : 0n);
+    await expect(approval.getByText("Margin deposit from wallet")).toHaveCount(shortfall > 0n ? 1 : 0);
+    if (shortfall > 0n) await expect(approval.getByText(sol(shortfall), { exact: true }).first()).toBeVisible();
+    if (newMargin) {
+      await expect(approval.getByText("Margin account rent", { exact: true })).toBeVisible();
+      await expect(approval.getByText("Position account rent", { exact: true })).toBeVisible();
+    }
+    await expect(approval.getByText(sol(shortfall + rent + 23000n), { exact: true })).toBeVisible();
+    return approval;
+  }
+
+  async function executeOpen(approval, side, names, margin, shortfall, paidFee, nonce) {
+    const before = await fixture.state();
+    const beforeVaults = fixture.vaultBalances();
+    const { signed, sent } = fixture;
+    await sign(page, approval);
+    expect(fixture.signed - signed).toBe(1);
+    expect(fixture.sent - sent).toBe(1);
+    expect(fixture.sentWire).toBe(fixture.walletWire);
+    const tx = Transaction.from(Buffer.from(fixture.sentWire, "base64"));
+    const instructions = tx.instructions.filter(ix => ix.programId.equals(sdk.program.programId))
+      .map(ix => sdk.program.coder.instruction.decode(ix.data));
+    expect(instructions.map(ix => ix.name)).toEqual(names);
+    expect(BigInt(instructions.at(-1).data.intent.nonce.toString())).toBe(nonce);
+    const topUp = instructions.find(ix => ix.name === "depositMargin");
+    expect(BigInt(topUp?.data.amount.toString() ?? 0)).toBe(shortfall);
+    const after = await fixture.state();
+    const leverage = before.margin ? 1 : 2;
+    const openFee = margin * BigInt(leverage) * 6n / 10_000n;
+    expect(after.margin.free).toBe((before.margin?.free ?? 0n) + shortfall - margin - openFee);
+    expect(after.margin.locked).toBe(margin);
+    expect(after.capital).toBe(before.capital);
+    expect(after.reserved).toBe(margin * 4n);
+    expect(after.trades).toHaveLength(1);
+    expect(after.trades[0].nonce).toBe(nonce);
+    expect(after.trades[0].side).toBe(side.toLowerCase());
+    expect(after.trades[0].leverage).toBe(leverage);
+    expect(before.walletSol - after.walletSol).toBe(shortfall + positionRent + (before.margin ? 0n : marginRent) + paidFee);
+    expect(fixture.vaultBalances()).toEqual({ lp: beforeVaults.lp,
+      margin: beforeVaults.margin + shortfall - openFee, fees: beforeVaults.fees + openFee });
+    const simulation = fixture.simulations.at(-1);
+    expect(simulation.signed).toBe(true);
+    expect(simulation.units).toBeLessThan(180_000);
+    expect(simulation.packetSize).toBeLessThanOrEqual(1232);
+    peak.push(`${simulation.units}/${simulation.packetSize}`);
+  }
+
+  let approval = await reviewOpen(first, 0.5, 500_600_000n, true);
+  await page.evaluate(() => { window.terminalTest.mutate = "funding-amount"; });
+  await approval.getByRole("button", { name: /^Sign with / }).click();
+  await expect(page.getByRole("status")).toContainText("reviewed instruction program, order, data, or accounts changed");
+  expect(fixture.sent).toBe(0);
+  expect((await fixture.state()).margin).toBeNull();
+  approval = await reviewOpen(first, 0.5, 500_600_000n, true);
+  const guard = walletName === "Phantom" && process.env.DARDO_LIGHTHOUSE_ELF;
+  await page.evaluate(mutation => { window.terminalTest.mutate = mutation; }, guard ? "physical-guard" : "physical-price");
+  await executeOpen(approval, first, ["initializeUserMargin", "depositMargin", "openPosition"], 500_000_000n, 500_600_000n, 23000n, 0n);
+  await page.evaluate(() => { window.terminalTest.mutate = false; });
+  await sign(page, await review(page, "Review close"));
+
+  approval = await reviewOpen(second, 0.5, 900_000n);
+  const sent = fixture.sent;
+  fixture.fundOnSign = 100_000n;
+  await approval.getByRole("button", { name: /^Sign with / }).click();
+  await expect(page.getByRole("status")).toContainText("wallet funding amount changed");
+  expect(fixture.sent).toBe(sent);
+  approval = await reviewOpen(second, 0.5, 800_000n);
+  await executeOpen(approval, second, ["depositMargin", "openPosition"], 500_000_000n, 800_000n, 5000n, 1n);
+  await sign(page, await review(page, "Review close"));
+
+  approval = await reviewOpen(first, 0.25, 0n);
+  await executeOpen(approval, first, ["openPosition"], 250_000_000n, 0n, 5000n, 2n);
+  await sign(page, await review(page, "Review close"));
+  const flat = await fixture.state();
+  expect(flat.trades).toHaveLength(0);
+  expect(flat.reserved).toBe(0n);
+  expect(flat.margin.locked).toBe(0n);
+  expect(fixture.vaultBalances().margin).toBe(flat.margin.free);
+  console.log(`${walletName} one-signature new/partial/funded signed CU and packet bytes: ${peak.join(", ")}`);
 });
 
 test(`${walletName} records Compute Budget diagnostics and discards exact and modified signatures`, async ({ page }) => {

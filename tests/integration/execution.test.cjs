@@ -112,3 +112,43 @@ test("a recent slot and nearby sequence cannot override an invalid live source",
   assert.match(rejected.meta().logs().join("\n"), /Error Code: Halted\./);
   assert.deepEqual((await fixture.state()).margin, state.margin);
 });
+
+for (const initialized of [false, true]) {
+  test(`a failed open rolls back ${initialized ? "partial funding" : "new margin creation and funding"} in the same transaction`, async () => {
+    const { dardoInstructions, traderAccounts } = await import("../../packages/sdk/instructions.ts");
+    const { withReviewedBudget } = await import("../../apps/web/app/r07/live/reviewed-wire.ts");
+    const fixture = await createTerminalFixture();
+    const { owner, local, market } = fixture;
+    const sdk = dardoInstructions({ connection: fixture.connection });
+    if (initialized) await fixture.initializeMargin(100_000_000n);
+    const before = await fixture.state();
+    const vaults = fixture.vaultBalances();
+    const { userMargin, position } = traderAccounts(market, owner.publicKey, 0n);
+    const marginAccount = local.getAccount(userMargin);
+    const instructions = initialized ? [] : [await sdk.initializeMargin(market, owner.publicKey)];
+    instructions.push(await sdk.changeMargin(market, owner.publicKey, "deposit", collateral + fee - (before.margin?.free ?? 0n)));
+    instructions.push(await sdk.open(market, owner.publicKey, "long", collateral, 1, {
+      nonce: 0n, sequence: before.oracle.sequence, expiresAtSlot: before.slot + 32n, limitPrice: mark - step, maxOpenFee: fee,
+    }, "live"));
+    const tx = withReviewedBudget(new Transaction({ feePayer: owner.publicKey, recentBlockhash: local.latestBlockhash() })
+      .add(...instructions));
+    tx.sign(owner);
+    const failure = local.sendTransaction(tx);
+    assert.ok(failure instanceof FailedTransactionMetadata);
+    const logs = failure.meta().logs().join("\n");
+    assert.match(logs, /Instruction: DepositMargin/);
+    if (!initialized) assert.match(logs, /Instruction: InitializeUserMargin/);
+    assert.match(logs, /Instruction: OpenPosition/);
+    assert.match(logs, /Error Code: QuoteLimit\./);
+    const after = await fixture.state();
+    assert.deepEqual(local.getAccount(userMargin), marginAccount);
+    assert.equal(local.getAccount(position), null);
+    assert.deepEqual(after.margin, before.margin);
+    assert.equal(after.reserved, before.reserved);
+    assert.equal(after.capital, before.capital);
+    assert.equal(after.longOi, before.longOi);
+    assert.equal(after.shortOi, before.shortOi);
+    assert.equal(before.walletSol - after.walletSol, 5_000n);
+    assert.deepEqual(fixture.vaultBalances(), vaults);
+  });
+}

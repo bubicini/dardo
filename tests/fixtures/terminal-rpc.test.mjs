@@ -184,6 +184,37 @@ test("gateway keeps signed opening and closing intents and rejects a substituted
   }
 });
 
+test("gateway allows only the canonical funded opening sequences", async () => {
+  const connection = new Connection("http://127.0.0.1:1");
+  const owner = Keypair.generate();
+  const sdk = dardoInstructions({ connection });
+  const amount = 100000n;
+  const intent = { nonce: 0n, sequence: 42n, expiresAtSlot: 100n, limitPrice: 1000n, maxOpenFee: 60n };
+  const create = await sdk.initializeMargin(MARKET, owner.publicKey);
+  const deposit = value => sdk.changeMargin(MARKET, owner.publicKey, "deposit", value);
+  const open = nonce => sdk.open(MARKET, owner.publicKey, "short", amount, 1, { ...intent, nonce }, "live");
+  const [full, partial, excess, zero, start, later] = await Promise.all([
+    deposit(amount + intent.maxOpenFee), deposit(25000n), deposit(amount + intent.maxOpenFee + 1n), deposit(0n), open(0n), open(3n),
+  ]);
+  const close = await sdk.close(MARKET, owner.publicKey, 0n, { ...intent, minPayout: 0n }, "live");
+  const foreign = await sdk.changeMargin(Keypair.generate().publicKey, owner.publicKey, "deposit", 25000n);
+  const wire = instructions => {
+    const tx = withReviewedBudget(new Transaction({ feePayer: owner.publicKey,
+      recentBlockhash: Keypair.generate().publicKey.toBase58() }).add(...instructions));
+    tx.sign(owner);
+    return tx.serialize();
+  };
+  for (const instructions of [[start], [partial, later], [create, full, start]]) {
+    const original = wire(instructions);
+    const checked = await validatePacket(connection, original.toString("base64"), true);
+    assert.deepEqual(Buffer.from(checked.wire), original);
+  }
+  for (const instructions of [[start, partial], [create, start], [create, partial, start], [create, full, later],
+    [full, create, start], [partial, close], [excess, later], [zero, later], [foreign, later], [create, full, full, start]]) {
+    await assert.rejects(validatePacket(connection, wire(instructions).toString("base64"), true), /invalid_parameters|account keys|instruction/);
+  }
+});
+
 
 test("gateway fails closed when a provider returns a slot below the requested floor", async () => {
   const connection = new Connection("http://127.0.0.1:1");

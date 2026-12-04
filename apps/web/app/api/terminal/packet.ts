@@ -26,19 +26,32 @@ async function reviewedMessage(connection: Connection, message: Message) {
   const instructions = message.compiledInstructions.slice(2);
   const firstGuard = instructions.findIndex(ix => message.accountKeys[ix.programIdIndex]?.equals(lighthouseProgram));
   const trade = firstGuard === -1 ? instructions : instructions.slice(0, firstGuard);
-  requireRpc(trade.length === 1 || trade.length === 2);
+  requireRpc(trade.length >= 1 && trade.length <= 3);
   const decoded = trade.map(ix => {
     requireRpc(message.accountKeys[ix.programIdIndex]?.equals(DARDO_PROGRAM_ID));
     const item = decode.call(coder, Buffer.from(ix.data)) as { name: string; data: Record<string, unknown> } | null;
     requireRpc(item);
     return item;
   });
+  const names = decoded.map(item => item.name).join(",");
+  const newMargin = names === "initializeUserMargin,depositMargin,openPosition";
+  const fundedOpen = names === "depositMargin,openPosition" || newMargin;
   requireRpc(decoded.length === 1 ? decoded[0].name !== "initializeLpPosition" :
-    decoded[0].name === "initializeLpPosition" && decoded[1].name === "depositLp");
+    names === "initializeLpPosition,depositLp" || fundedOpen);
+
+  const int = (value: unknown) => BigInt(String(value));
+  if (fundedOpen) {
+    const deposited = int(decoded.at(-2)!.data.amount);
+    const { data } = decoded.at(-1)!;
+    const intent = data.intent as Record<string, unknown>;
+    requireRpc(intent);
+    const required = int(data.margin) + int(intent.maxOpenFee);
+    requireRpc(deposited > 0n && deposited <= required);
+    if (newMargin) requireRpc(deposited === required && int(intent.nonce) === 0n);
+  }
 
   const unsigned = new Transaction({ feePayer: owner, recentBlockhash: message.recentBlockhash });
   for (const { name, data } of decoded) {
-    const int = (value: unknown) => BigInt(String(value));
     switch (name) {
       case "initializeUserMargin": unsigned.add(await sdk.initializeMargin(MARKET, owner)); break;
       case "depositMargin": case "withdrawMargin":

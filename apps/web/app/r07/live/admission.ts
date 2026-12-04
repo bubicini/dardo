@@ -29,7 +29,8 @@ export function amount(input: string, units: "sol" | "shares") {
 // A candidate must fit both the tier and the projected directional exposure.
 export function marginRange(state: TerminalState, side: Side, leverage: number) {
   const { oracle, capital, reserved, longOi, shortOi, cap, terms, active } = state;
-  if (!active || oracle.status !== "Active" || !capital || !state.margin || leverage > cap || leverage < 1) return null;
+  if (!active || oracle.status !== "Active" || !capital || leverage > cap || leverage < 1) return null;
+  const available = (state.margin?.free ?? 0n) + (state.walletSol ?? 0n);
   const l = BigInt(leverage);
   const oi = longOi + shortOi;
   const imbalance = side === "long" ? longOi - shortOi : shortOi - longOi;
@@ -45,7 +46,7 @@ export function marginRange(state: TerminalState, side: Side, leverage: number) 
     const notional = min(MAX_NOTIONAL, min(oracle.depth / 4n,
       min(min(oracle.depth, capital * 2n) - oi, directionalCapacity - imbalance)));
     if (notional < l || reserveCapacity < 1n) continue;
-    const upper = min(reserveCapacity, min(notional / l, state.margin.free * BPS / (BPS + l * terms.openBps)));
+    const upper = min(reserveCapacity, min(notional / l, available * BPS / (BPS + l * terms.openBps)));
     if (upper >= lower) return { lower, upper };
   }
   return null;
@@ -55,20 +56,20 @@ export function openQuote(state: TerminalState, side: Side, margin: bigint, leve
   if (!state.owner) throw new Error("Connect a wallet");
   if (!state.active) throw new Error("Market paused");
   if (state.oracle.status !== "Active") throw new Error(`Oracle · ${state.oracle.status}`);
-  if (!state.margin) throw new Error("Set up margin below");
   if (!state.capital) throw new Error("No LP capital");
   if (margin < MIN_MARGIN) throw new Error("Minimum margin 0.00001 SOL");
   const mark = state.oracle.mark;
   const leverageValue = BigInt(leverage);
   const values = quote({ margin, leverage: leverageValue, side, entry: mark, mark, terms: state.terms, permissionless: false });
-  if (margin + values.openFee > state.margin.free) throw new Error("Insufficient free margin");
+  const shortfall = max(0n, margin + values.openFee - (state.margin?.free ?? 0n));
+  if (shortfall > (state.walletSol ?? 0n)) throw new Error("Insufficient wallet SOL for the margin and opening fee");
   const range = marginRange(state, side, leverage);
   if (!range || margin < range.lower || margin > range.upper) throw new Error("Market risk limit");
   const direction = side === "long" ? 1n : -1n;
   const lossAtKnockout = margin * state.terms.koBps / BPS - values.closeFee;
   const liquidation = mark - direction * ((lossAtKnockout - 1n) * mark / values.notional + 1n);
   const capPrice = mark + direction * ceilDiv(values.reserve * mark, values.notional);
-  return { ...values, margin, liquidation, capPrice, mark };
+  return { ...values, margin, liquidation, capPrice, mark, shortfall };
 }
 
 export function positionQuote(state: TerminalState, position: TerminalState["trades"][number]) {

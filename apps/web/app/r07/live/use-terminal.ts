@@ -7,7 +7,7 @@ import { terminalConnection, verifyDevnet } from "./devnet";
 import { verifyLighthouseDeployment } from "./lighthouse";
 import { terminalProtocol } from "./protocol";
 import type { TerminalState } from "./state";
-import { assertReviewCurrent, assertWalletFunds, recheckPlan, ReviewError, simulate, type Action, type Plan } from "./transaction";
+import { accountRents, assertReviewCurrent, assertWalletFunds, recheckPlan, ReviewError, simulate, type Action, type Plan } from "./transaction";
 import { clearPending, confirmedNetworkFee, pendingFor, statusOf, storePending } from "./wallet";
 import { computeLimit, unsignedWire, verifiedDevnetFee } from "./reviewed-wire";
 import { decodeTerminal } from "./wire";
@@ -47,6 +47,7 @@ type Review = {
   plan: Plan;
   fee: bigint;
   rent: bigint;
+  rents: bigint[];
   maxFee: bigint;
   maxDebit: bigint;
   session: WalletSession;
@@ -222,11 +223,11 @@ export function useTerminal() {
       const fresh = await phase("owner-review-read", () => readState(address, revision.current));
       stage = "review";
       const plan = await terminalProtocol.review(rpc, fresh, action);
-      const { fee, rent, maxFee, maxDebit } = await phase("review-preparation", () => terminalProtocol.prepare(rpc, plan, fresh));
+      const { fee, rent, rents, maxFee, maxDebit } = await phase("review-preparation", () => terminalProtocol.prepare(rpc, plan, fresh));
       wallet.assertCurrent(session);
       setFeedback(null);
       revision.current = Math.max(revision.current, fresh.context);
-      setReview({ plan, fee, rent, maxFee, maxDebit, session, diagnostic, context: fresh.context });
+      setReview({ plan, fee, rent, rents, maxFee, maxDebit, session, diagnostic, context: fresh.context });
     } catch (error) {
       if (wallet.sessionRef.current === session) {
         setFeedback({ text: reviewFailure(error, session.wallet.name, stage), tone: "error" });
@@ -257,6 +258,7 @@ export function useTerminal() {
         stage = "review";
         const prepared = await phase("confirm-preparation", () => terminalProtocol.prepare(rpc, plan, fresh));
         if (prepared.fee !== review.fee || prepared.rent !== review.rent ||
+            prepared.rents.some((rent, index) => rent !== review.rents[index]) ||
             prepared.maxFee !== review.maxFee || prepared.maxDebit !== review.maxDebit) {
           throw new ReviewError("Network costs changed. Review again.");
         }
@@ -285,13 +287,13 @@ export function useTerminal() {
         const height = await rpc.getBlockHeight("confirmed");
         if (height > prepared.lastValidBlockHeight) throw new ReviewError("Blockhash expired. Review again.");
         await phase("signed-simulation", () => simulate(rpc, packet.transaction, true, packet.firstGuard));
-        const [confirmed, fee, rent] = await Promise.all([
+        const [confirmed, fee, rents] = await Promise.all([
           readState(plan.owner, Math.max(fresh.context, revision.current)),
           verifiedDevnetFee(rpc, packet.message),
-          plan.rentSize ? rpc.getMinimumBalanceForRentExemption(plan.rentSize, "confirmed") : 0,
+          accountRents(rpc, plan.rentSizes),
         ]);
         await recheckPlan(rpc, plan, confirmed);
-        if (!Number.isSafeInteger(rent) || BigInt(rent) !== review.rent) {
+        if (rents.some((rent, index) => rent !== review.rents[index])) {
           throw new ReviewError("Account rent changed. Review again.");
         }
         if (fee > review.maxFee || plan.debit + review.rent + fee > review.maxDebit) {
@@ -356,7 +358,8 @@ export function useTerminal() {
       ["Compute limit", `${computeLimit.toLocaleString("en-US")} CU`],
       ["Estimated network fee", sol(review.fee)],
       ["Maximum network fee", sol(review.maxFee)],
-      ...(review.rent > 0n ? [["Account rent", sol(review.rent)]] : []),
+      ...(review.rents.length === 2 ? [["Margin account rent", sol(review.rents[0])], ["Position account rent", sol(review.rents[1])]] :
+        review.rent > 0n ? [["Account rent", sol(review.rent)]] : []),
       ["Maximum total debit", sol(review.maxDebit)],
     ] as [string, string][],
     feedback,

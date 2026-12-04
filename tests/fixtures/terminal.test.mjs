@@ -56,6 +56,17 @@ test("the live maximum is an exact admissible size at each configured tier", () 
   assert.equal(marginRange(skewed, "long", 1), null);
 });
 
+test("wallet funding calculates only the integer shortfall including the rounded fee", () => {
+  const collateral = 10001n;
+  const funded = { ...state, walletSol: 10008n, margin: { free: 10008n } };
+  const quote = margin => openQuote({ ...funded, margin }, "short", collateral, 1);
+  assert.equal(quote(null).openFee, 7n);
+  assert.equal(quote(null).shortfall, 10008n);
+  assert.equal(quote({ free: 10000n }).shortfall, 8n);
+  assert.equal(quote(funded.margin).shortfall, 0n);
+  assert.throws(() => openQuote({ ...funded, walletSol: 10007n, margin: null }, "short", collateral, 1), /Insufficient wallet SOL/);
+});
+
 test("an unobserved signature remains pending until strict finalized expiry and a final lookup", async () => {
   const pending = { signature: "test", lastValidBlockHeight: 100 };
   const connection = {

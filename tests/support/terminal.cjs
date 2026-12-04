@@ -269,6 +269,9 @@ async function createTerminalFixture() {
       signAndSend(owner, [await sdk.initializeMargin(MARKET, owner.publicKey)]);
       if (deposit) signAndSend(owner, [await sdk.changeMargin(MARKET, owner.publicKey, "deposit", deposit)]);
     },
+    async fundMargin(deposit) {
+      signAndSend(owner, [await sdk.changeMargin(MARKET, owner.publicKey, "deposit", deposit)], [], false);
+    },
     async authorizeSession(delegate = Keypair.generate().publicKey) {
       signAndSend(owner, [await sdk.initializeSession(MARKET, owner.publicKey)]);
       signAndSend(owner, [await sdk.authorizeSession(MARKET, owner.publicKey, 0n, delegate, {
@@ -284,6 +287,11 @@ async function attachTerminal(page, fixture, { names = ["Phantom", "Solflare"], 
   const { installStandardWallets, accountFixture } = require("./standard-wallet.cjs");
   await page.exposeBinding("signTerminalTestTransaction", async (_source, packet, address, mutate) => {
     fixture.signed++;
+    if (fixture.fundOnSign) {
+      const topUp = fixture.fundOnSign;
+      fixture.fundOnSign = 0n;
+      await fixture.fundMargin(topUp);
+    }
     if (fixture.repriceOnSign) fixture.feeChanged = true;
     if (fixture.feeUnavailableOnSign) fixture.feeUnavailable = true;
     if (fixture.rentChangedOnSign) fixture.rentChanged = true;
@@ -315,6 +323,10 @@ async function attachTerminal(page, fixture, { names = ["Phantom", "Solflare"], 
       const { data } = tx.instructions.at(-1);
       const limitOffset = data.length - 8;
       data.writeBigUInt64LE(data.readBigUInt64LE(limitOffset) ^ 1n, limitOffset);
+    }
+    if (mutate === "funding-amount") {
+      const { data } = tx.instructions.at(-2);
+      data.writeBigUInt64LE(data.readBigUInt64LE(8) - 1n, 8);
     }
     if (mutate === "budget-price" || mutate === "budget-with-guard") {
       tx.instructions[0] = ComputeBudgetProgram.setComputeUnitLimit({ units: 200_000 });

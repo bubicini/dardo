@@ -17,7 +17,7 @@ export type Action =
   | { kind: "close"; nonce: bigint };
 
 type ReviewedTrade = { sequence: bigint } & (
-  { kind: "open"; nonce: bigint; limitPrice: bigint; maxOpenFee: bigint; terms: Terms } |
+  { kind: "open"; nonce: bigint; limitPrice: bigint; maxOpenFee: bigint; terms: Terms; initializeMargin: boolean } |
   { kind: "close"; minPayout: bigint }
 );
 
@@ -29,7 +29,7 @@ export type Plan = {
   rows: [string, string][];
   instructions: TransactionInstruction[];
   debit: bigint;
-  rentSize: number;
+  rentSizes: number[];
   trade?: ReviewedTrade;
 };
 
@@ -58,7 +58,7 @@ export async function planAction(connection: Connection, state: TerminalState, a
   assertReviewCurrent(action, deadline, state.slot);
   const owner = new PublicKey(state.owner);
   const sdk = dardoInstructions({ connection });
-  const plan: Plan = { action, slot: deadline, owner: state.owner, title: "", rows: [], instructions: [], debit: 0n, rentSize: 0 };
+  const plan: Plan = { action, slot: deadline, owner: state.owner, title: "", rows: [], instructions: [], debit: 0n, rentSizes: [] };
   const { kind } = action;
   if (!isTrade(action)) {
     if (kind !== "revoke") plan.rows.push(["Review window", `${CUSTODY_REVIEW_SLOTS} slots · about 2 min`]);
@@ -68,7 +68,7 @@ export async function planAction(connection: Connection, state: TerminalState, a
   if (kind === "initializeMargin") {
     if (state.margin) throw new ReviewError("Margin already exists.");
     plan.title = "Initialize margin";
-    plan.rentSize = 96;
+    plan.rentSizes.push(96);
     plan.instructions.push(await sdk.initializeMargin(MARKET, owner));
   } else if (kind === "open" || kind === "close") {
     const { sequence, mark } = state.oracle;
@@ -81,9 +81,20 @@ export async function planAction(connection: Connection, state: TerminalState, a
         [action.side === "long" ? "Maximum entry · SOL" : "Minimum entry · SOL", price(mark)],
         ["Maximum open fee", sol(values.openFee)], ["Estimated close fee", sol(values.closeFee)],
         ["Reserved profit cap", sol(values.reserve)]);
-      plan.rentSize = 137;
-      const intent = { nonce: state.margin!.nonce, sequence, expiresAtSlot: deadline, limitPrice: mark, maxOpenFee: values.openFee };
-      plan.trade = { kind: "open", sequence, nonce: intent.nonce, limitPrice: mark, maxOpenFee: values.openFee, terms: { ...state.terms } };
+      const initializeMargin = !state.margin;
+      if (initializeMargin) {
+        plan.rentSizes.push(96);
+        plan.instructions.push(await sdk.initializeMargin(MARKET, owner));
+      }
+      if (values.shortfall > 0n) {
+        plan.debit = values.shortfall;
+        plan.rows.push(["Margin deposit from wallet", sol(values.shortfall)]);
+        plan.instructions.push(await sdk.changeMargin(MARKET, owner, "deposit", values.shortfall));
+      }
+      plan.rentSizes.push(137);
+      const intent = { nonce: state.margin?.nonce ?? 0n, sequence, expiresAtSlot: deadline, limitPrice: mark, maxOpenFee: values.openFee };
+      plan.trade = { kind: "open", sequence, nonce: intent.nonce, limitPrice: mark, maxOpenFee: values.openFee,
+        terms: { ...state.terms }, initializeMargin };
       plan.instructions.push(await sdk.open(MARKET, owner, action.side, action.margin, action.leverage, intent, "live"));
     } else {
       const position = state.trades.find(item => item.nonce === action.nonce);
@@ -118,7 +129,7 @@ export async function planAction(connection: Connection, state: TerminalState, a
         minimum = state.shares ? amount * state.shares / state.capital : amount;
         if (state.capital + amount > U64_MAX || state.shares + minimum > U64_MAX) throw new ReviewError("LP capacity exceeded.");
         if (state.lpShares === null) {
-          plan.rentSize = 80;
+          plan.rentSizes.push(80);
           plan.instructions.push(await sdk.initializeLp(MARKET, owner));
         }
         plan.title = "Deposit liquidity";
@@ -148,13 +159,14 @@ export async function recheckPlan(connection: Connection, plan: Plan, state: Ter
     }
     if (trade.kind === "open" && action.kind === "open") {
       const { terms } = trade;
-      if (state.margin?.nonce !== trade.nonce ||
+      if ((!state.margin) !== trade.initializeMargin || (state.margin?.nonce ?? 0n) !== trade.nonce ||
           (Object.keys(terms) as (keyof Terms)[]).some(key => state.terms[key] !== terms[key])) throw changed();
       const mark = state.oracle.mark;
       if (action.side === "long" ? mark > trade.limitPrice : mark < trade.limitPrice) {
         throw new ReviewError("The entry price is outside the reviewed limit.");
       }
       const current = openQuote(state, action.side, action.margin, action.leverage);
+      if (current.shortfall !== plan.debit) throw new ReviewError("The wallet funding amount changed. Review the trade again.");
       if (current.openFee > trade.maxOpenFee) throw new ReviewError("The opening fee exceeds the reviewed maximum.");
     } else if (trade.kind === "close" && action.kind === "close") {
       const position = state.trades.find(item => item.nonce === action.nonce);
@@ -186,22 +198,27 @@ export function assertWalletFunds(balance: bigint | null, debit: bigint, rent: b
   }
 }
 
+export async function accountRents(connection: Connection, sizes: number[]) {
+  const rents = await Promise.all(sizes.map(size => connection.getMinimumBalanceForRentExemption(size, "confirmed")));
+  if (rents.some(rent => !Number.isSafeInteger(rent) || rent <= 0)) {
+    throw new ReviewError("The account rent could not be verified.");
+  }
+  return rents.map(BigInt);
+}
+
 export async function prepareTransaction(connection: Connection, plan: Plan, state: TerminalState) {
   await verifyDevnet(connection);
   const fresh = await recheckPlan(connection, plan, state);
   const block = await connection.getLatestBlockhash({ commitment: "confirmed", minContextSlot: state.context });
   const transaction = withReviewedBudget(new Transaction({ ...block, feePayer: new PublicKey(plan.owner) }).add(...fresh.instructions));
-  const [fee, rent] = await Promise.all([
+  const [fee, rents] = await Promise.all([
     verifiedDevnetFee(connection, transaction.compileMessage()),
-    fresh.rentSize ? connection.getMinimumBalanceForRentExemption(fresh.rentSize, "confirmed") : 0,
+    accountRents(connection, fresh.rentSizes),
   ]);
-  if (!Number.isSafeInteger(rent) || (fresh.rentSize > 0 && rent <= 0)) {
-    throw new ReviewError("The account rent could not be verified.");
-  }
-  const accountRent = BigInt(rent);
-  assertWalletFunds(state.walletSol, fresh.debit, accountRent, maximumNetworkFee);
-  return { transaction, lastValidBlockHeight: block.lastValidBlockHeight, fee, rent: accountRent,
-    maxFee: maximumNetworkFee, maxDebit: fresh.debit + accountRent + maximumNetworkFee };
+  const rent = rents.reduce((total, value) => total + value, 0n);
+  assertWalletFunds(state.walletSol, fresh.debit, rent, maximumNetworkFee);
+  return { transaction, lastValidBlockHeight: block.lastValidBlockHeight, fee, rent, rents,
+    maxFee: maximumNetworkFee, maxDebit: fresh.debit + rent + maximumNetworkFee };
 }
 
 export async function simulate(connection: Connection, wire: VersionedTransaction, signed: boolean, firstGuard?: number) {
