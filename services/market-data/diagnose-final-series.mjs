@@ -167,10 +167,13 @@ try {
   const originalPool = pools[2];
   const expected = canonicalPool(new PublicKey(original.mint), TOKEN_2022);
   const vaults = [String(expected.baseVault), String(expected.quoteVault)];
+  // Include ALL SPL calls under the parent, including vault cleanup, so a
+  // rejected receipt yields the complete public evidence in the same run.
   const tokenCalls = instructions(tx).filter(ix => [String(TOKEN), String(TOKEN_2022)].includes(ix.program) &&
-    ix.accounts.some(account => vaults.includes(account))).map(ix => ({
+    ix.outer === 2).map(ix => ({
     outer: ix.outer, inner: ix.inner, depth: ix.depth, program: ix.program, accounts: ix.accounts,
     opcode: ix.data[0], dataHex: ix.data.length <= 32 ? ix.data.toString("hex") : null,
+    touchesPoolReserve: ix.accounts.some(account => vaults.includes(account)),
   }));
   emit("BLOCKED_RECEIPT_WIRE", { ...blocker, originalMint: original.mint, originalPool, instructions: wire, tokenCalls });
   folder = mkdtempSync(join(tmpdir(), "dardo-series-"));
