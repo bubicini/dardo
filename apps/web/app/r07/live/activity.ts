@@ -1,3 +1,4 @@
+import type { TradeFact } from "./history-receipt.ts";
 import type { Action } from "./transaction.ts";
 
 const actions = {
@@ -5,7 +6,7 @@ const actions = {
   withdrawMargin: "Withdraw margin", depositLp: "Deposit liquidity", withdrawLp: "Withdraw liquidity", revoke: "Revoke session",
 } satisfies Record<Action["kind"], string>;
 
-export type Activity = { signature: string; confirmedAt: number; label: string };
+export type Activity = { signature: string; confirmedAt: number; label: string; trade?: TradeFact };
 const storageKey = (owner: string) => `dardo:devnet:activity:${owner}`;
 const limit = 20;
 const labels = new Set([...Object.values(actions), "Confirmed transaction"]);
@@ -13,18 +14,63 @@ const labels = new Set([...Object.values(actions), "Confirmed transaction"]);
 export function readActivity(owner: string): Activity[] {
   try {
     const raw = localStorage.getItem(storageKey(owner));
-    if (!raw || raw.length > 6000) return [];
+    if (!raw || raw.length > 24000) return [];
     const entries: unknown = JSON.parse(raw);
     if (!Array.isArray(entries)) return [];
     return entries.slice(0, limit).filter((entry): entry is Activity => entry &&
       typeof entry.signature === "string" && /^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(entry.signature) &&
-      Number.isSafeInteger(entry.confirmedAt) && entry.confirmedAt > 0 && entry.confirmedAt <= Date.now() && labels.has(entry.label));
+      Number.isSafeInteger(entry.confirmedAt) && entry.confirmedAt > 0 && entry.confirmedAt <= Date.now() && labels.has(entry.label))
+      .map(entry => ({ ...entry, trade: validFact(entry.trade) ? entry.trade : undefined }));
   } catch { return []; }
 }
 
-export function rememberActivity(owner: string, signature: string, action: unknown) {
-  const label = typeof action === "string" && Object.hasOwn(actions, action) ? actions[action as keyof typeof actions] : "Confirmed transaction";
-  const entries = [{ signature, label, confirmedAt: Date.now() }, ...readActivity(owner).filter(row => row.signature !== signature)].slice(0, limit);
-  try { localStorage.setItem(storageKey(owner), JSON.stringify(entries)); } catch { /* Keep the receipt in memory. */ }
+const uint = (v: unknown): v is string => typeof v === "string" && /^\d{1,20}$/.test(v);
+export function validFact(value: unknown): value is TradeFact {
+  if (!value || typeof value !== "object") return false;
+  const v = value as Record<string, unknown>;
+  return uint(v.nonce) && typeof v.slot === "number" && Number.isSafeInteger(v.slot) && v.slot >= 0 &&
+    (v.kind === "open" ? (v.side === "long" || v.side === "short") && uint(v.margin) && BigInt(v.margin) > 0n &&
+      typeof v.leverage === "number" && Number.isInteger(v.leverage) && v.leverage >= 1 && v.leverage <= 100 && uint(v.openFee) :
+      v.kind === "close" && typeof v.pnl === "string" && /^-?\d{1,20}$/.test(v.pnl) && uint(v.closeFee) && uint(v.minPayout));
+}
+
+export function mergeActivity(owner: string, incoming: Activity[]) {
+  const rows = new Map(readActivity(owner).map(row => [row.signature, row]));
+  for (const row of incoming) {
+    const previous = rows.get(row.signature);
+    rows.set(row.signature, { ...previous, ...row, trade: row.trade ?? previous?.trade });
+  }
+  const entries = [...rows.values()].sort((a, b) => b.confirmedAt - a.confirmedAt).slice(0, limit);
+  try { localStorage.setItem(storageKey(owner), JSON.stringify(entries)); } catch { /* Keep in memory. */ }
   return entries;
+}
+
+export function rememberActivity(owner: string, signature: string, action: unknown, trade?: TradeFact) {
+  const label = typeof action === "string" && Object.hasOwn(actions, action) ? actions[action as keyof typeof actions] : "Confirmed transaction";
+  return mergeActivity(owner, [{ signature, label, confirmedAt: Date.now(), trade }]);
+}
+
+
+// PnL after both protocol fees; network fees and refundable account rent are separate.
+export function closedPositions(entries: Activity[]) {
+  const opens = new Map<string, Activity & { trade: Extract<TradeFact, {kind: "open"}> }>();
+  const closed = [];
+  const ordered = entries.filter(row => validFact(row.trade)).sort((a,b) => a.trade!.slot - b.trade!.slot);
+  for (const row of ordered) {
+    const trade = row.trade!;
+    if (trade.kind === "open") {
+      opens.set(trade.nonce, { ...row, trade });
+    } else {
+      const open = opens.get(trade.nonce);
+      if (!open || open.trade.slot > trade.slot) continue;
+      const margin = BigInt(open.trade.margin), pnl = BigInt(trade.pnl);
+      const payout = margin + pnl - BigInt(trade.closeFee);
+      if (payout < BigInt(trade.minPayout) || payout < 0n) continue;
+      const net = pnl - BigInt(open.trade.openFee) - BigInt(trade.closeFee);
+      closed.push({ open, close: row, side: open.trade.side, leverage: open.trade.leverage, margin,
+        size: margin * BigInt(open.trade.leverage), pnl: net, roiBps: net * 10_000n / margin });
+      opens.delete(trade.nonce);
+    }
+  }
+  return closed.reverse();
 }
