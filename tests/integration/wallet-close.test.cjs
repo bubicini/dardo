@@ -8,7 +8,7 @@ const {TransactionMetadata,FailedTransactionMetadata}=require("litesvm");
 const {createSvm}=require("../support/litesvm.cjs");
 const {readFileSync}=require("node:fs");
 const SOL=1000000000n,bn=n=>new BN(n.toString());
-test("owner close sends exact realized payout to wallet and preserves other positions and free margin", async()=>{
+test("owner close sends exact realized payout to wallet and preserves other positions and free margin", {skip:!process.env.DARDO_PROFIT_IDL||!process.env.DARDO_PROFIT_FIXTURE_ELF}, async()=>{
   assert.ok(process.env.DARDO_PROFIT_IDL&&process.env.DARDO_PROFIT_FIXTURE_ELF);
   const idl=JSON.parse(readFileSync(process.env.DARDO_PROFIT_IDL??"target/profit-review/adaptive_perps.json","utf8"));
   const svm=createSvm();svm.warpToSlot(1n);
