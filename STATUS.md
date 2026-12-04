@@ -96,4 +96,5 @@ PR #1 exact head 319d7d0/base b4df55a passed CI 47059012685 (all steps including
 
 - **PASS físico del owner** Phantom completó el ciclo LP de 0.05 SOL en Devnet con recibos de depósito y retiro. La evidencia aportada no contiene Lighthouse.
 - **FAIL físico del owner** Solflare rechazó dos retornos con `compute budget changed`. La cifra de 23.000 lamports fue una estimación de la extensión. Faltan el presupuesto firmado y la reconciliación independiente de los intentos.
-- **PENDIENTE** Diagnóstico del retorno físico de Solflare y decisión del supervisor si se requiere otra política de costes. Gate 5C-S y Gate 5 siguen abiertos. [Checkpoint Gate 5C-S.1](docs/checkpoints/gate-5c-s1.md)
+- **PASS local** Typecheck y build de producción. `pnpm test:math` pasó 12 pruebas Python, 9 Rust y 124 Node. Pasaron las 25 regresiones Playwright, los 2 casos focalizados de diagnóstico y las 18 comparaciones R07. El diagnóstico descarta incluso los retornos válidos antes de simular la firma, crear un recibo o enviar.
+- **PENDIENTE** Una reproducción física de Solflare en modo diagnóstico. Cualquier nueva política de costes requiere evidencia y aprobación del supervisor. Gate 5C-S y Gate 5 siguen abiertos. [Checkpoint Gate 5C-S.1](docs/checkpoints/gate-5c-s1.md)

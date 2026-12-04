@@ -16,6 +16,7 @@ import { useWalletSession } from "./use-wallet-session";
 import { signReviewedTransaction, WalletSignatureError, type WalletName, type WalletSession } from "./wallet-provider";
 
 const rpc = devnetConnection();
+const budgetDiagnostic = () => new URLSearchParams(window.location.search).get("wallet-budget-diagnostic") === "1";
 async function publicState(owner: string | null, signal: AbortSignal) {
   const response = await fetch(owner ? `/api/terminal?owner=${encodeURIComponent(owner)}` : "/api/terminal", {
     cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(18000)]),
@@ -31,6 +32,7 @@ type Review = {
   fee: bigint;
   rent: bigint;
   session: WalletSession;
+  diagnostic: boolean;
 };
 
 type Feedback = {
@@ -148,6 +150,7 @@ export function useTerminal() {
     const session = wallet.sessionRef.current;
     if (!session || locked.current) return;
     const address = session.owner;
+    const diagnostic = budgetDiagnostic();
     locked.current = true;
     setBusy(true);
     setReview(null);
@@ -162,7 +165,7 @@ export function useTerminal() {
       const { fee, rent } = await terminalProtocol.prepare(rpc, plan, fresh);
       wallet.assertCurrent(session);
       setFeedback(null);
-      setReview({ plan, fee, rent, session });
+      setReview({ plan, fee, rent, session, diagnostic });
     } catch (error) {
       if (wallet.sessionRef.current === session) {
         setFeedback({ text: reviewFailure(error, session.wallet.name, stage), tone: "error" });
@@ -175,6 +178,7 @@ export function useTerminal() {
 
   async function confirm(review: Review) {
     const { plan, session } = review;
+    const diagnostic = review.diagnostic || budgetDiagnostic();
     if (locked.current) return;
     locked.current = true;
     setBusy(true);
@@ -203,7 +207,7 @@ export function useTerminal() {
           if (wallet.sessionRef.current === session) {
             setFeedback({ text: `Waiting for ${session.wallet.name} · Open the extension to approve or reject.`, tone: "working" });
           }
-        });
+        }, diagnostic ? rpc : undefined);
         wallet.assertCurrent(session);
         stage = "signed";
         setFeedback({ text: "Verifying and simulating the signed transaction…", tone: "working" });
@@ -250,7 +254,7 @@ export function useTerminal() {
       });
     } catch (error) {
       if (wallet.sessionRef.current === session) {
-        const retry = error instanceof ReviewError && error.message.startsWith("Wait for the previous") ? undefined : plan.action;
+        const retry = diagnostic || (error instanceof ReviewError && error.message.startsWith("Wait for the previous")) ? undefined : plan.action;
         setFeedback({ text: reviewFailure(error, session.wallet.name, stage), tone: "error", retry });
       }
     } finally {
@@ -264,7 +268,9 @@ export function useTerminal() {
     : undefined;
   const reviewDialog = review && {
     title: review.plan.title,
-    description: `Review this Solana Devnet transaction. ${review.session.wallet.name} will ask you to sign it. The wallet may append up to four verified Lighthouse balance checks on reviewed accounts at the same fee.`,
+    description: review.diagnostic
+      ? "Compute Budget diagnostic only. The wallet will ask for one signature. Dardo will discard the signed transaction without submitting it."
+      : `Review this Solana Devnet transaction. ${review.session.wallet.name} will ask you to sign it. The wallet may append up to four verified Lighthouse balance checks on reviewed accounts at the same fee.`,
     confirmLabel: feedback?.tone === "error" ? "Review again" : `Sign with ${review.session.wallet.name}`,
     rows: [...review.plan.rows, ["Compute limit", `${computeLimit.toLocaleString("en-US")} CU`], ["Priority fee", "0 SOL"], ["Network fee", sol(review.fee)], ["Account rent", sol(review.rent)]] as [string, string][],
     feedback,

@@ -1,9 +1,9 @@
-import { PublicKey, type Transaction } from "@solana/web3.js";
+import { PublicKey, type Connection, type Transaction } from "@solana/web3.js";
 import { getWallets } from "@wallet-standard/app";
 import type { StandardConnectFeature, StandardDisconnectFeature, StandardEventsFeature } from "@wallet-standard/features";
 import type { SolanaSignTransactionFeature } from "@solana/wallet-standard-features";
 
-import { unsignedWire, verifyWalletWire, WalletSignatureError } from "./reviewed-wire.ts";
+import { diagnoseBudgetReturn, unsignedWire, verifyWalletWire, WalletSignatureError } from "./reviewed-wire.ts";
 export { WalletSignatureError } from "./reviewed-wire.ts";
 
 export const walletNames = ["Phantom", "Solflare"] as const;
@@ -53,7 +53,7 @@ export function walletError(error: unknown, name: WalletName, fallback: string) 
 }
 
 export async function signReviewedTransaction(
-  session: WalletSession, transaction: Transaction, chain: SigningChain, onRequest?: () => void,
+  session: WalletSession, transaction: Transaction, chain: SigningChain, onRequest?: () => void, diagnosticRpc?: Connection,
 ) {
   const approved = transaction.compileMessage();
   // Local inspector transactions stay on loopback. Some extensions do not
@@ -74,5 +74,9 @@ export async function signReviewedTransaction(
     throw new WalletSignatureError("Wallet returned an unexpected number of signed transactions.");
   }
   if (!(outputs[0]?.signedTransaction instanceof Uint8Array)) throw new WalletSignatureError("Wallet returned undecodable transaction bytes.");
-  return verifyWalletWire(approved, outputs[0].signedTransaction, new PublicKey(session.owner), chain === "solana:devnet");
+  const owner = new PublicKey(session.owner);
+  if (diagnosticRpc && chain === "solana:devnet") {
+    return diagnoseBudgetReturn(diagnosticRpc, approved, outputs[0].signedTransaction, owner);
+  }
+  return verifyWalletWire(approved, outputs[0].signedTransaction, owner, chain === "solana:devnet");
 }

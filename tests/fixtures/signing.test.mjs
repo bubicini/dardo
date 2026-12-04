@@ -86,6 +86,28 @@ for (const name of ["Phantom", "Solflare"]) {
       tx.instructions[1] = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 25_000 });
       return sign(tx, owner);
     }, /compute budget changed/],
+    ["duplicate Compute Budget opcode", (tx, owner) => {
+      tx.instructions.splice(2, 0, ComputeBudgetProgram.setComputeUnitLimit({ units: computeLimit }));
+      return sign(tx, owner);
+    }, /compute budget changed/],
+    ["unknown Compute Budget opcode", (tx, owner) => {
+      tx.instructions.splice(2, 0, new TransactionInstruction({
+        programId: ComputeBudgetProgram.programId, keys: [], data: Buffer.of(255),
+      }));
+      return sign(tx, owner);
+    }, /compute budget changed/],
+    ["malformed Compute Budget opcode", (tx, owner) => {
+      tx.instructions[0].data = Buffer.of(2, 0);
+      return sign(tx, owner);
+    }, /compute budget changed/],
+    ["budget-only reorder", (tx, owner) => {
+      [tx.instructions[0], tx.instructions[1]] = [tx.instructions[1], tx.instructions[0]];
+      return sign(tx, owner);
+    }, /compute budget changed/],
+    ["priority fee increase with a valid Lighthouse assertion", (tx, owner) => {
+      tx.instructions[1] = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 100_000 });
+      return appendGuard(tx, owner, single);
+    }, /compute budget changed/],
     ["business order", (tx, owner) => {
       tx.instructions.reverse();
       return sign(tx, owner);
@@ -173,6 +195,47 @@ for (const name of ["Phantom", "Solflare"]) {
       await assert.rejects(signReviewedTransaction(session, withReviewedBudget(original), "solana:devnet"), reason);
     });
   }
+
+  test(`${name} diagnostic reports numeric replacements and queries only the exact message fee`, async () => {
+    let returnedBytes;
+    const { owner, session, original } = setup((tx, signer) => {
+      tx.instructions[0] = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 90_000 });
+      tx.instructions[1] = ComputeBudgetProgram.setComputeUnitLimit({ units: 200_000 });
+      returnedBytes = tx.serializeMessage();
+      return sign(tx, signer);
+    }, name);
+    let lookups = 0;
+    const rpc = { async getFeeForMessage(message, commitment) {
+      assert.equal(commitment, "confirmed");
+      assert.deepEqual(message.serialize(), returnedBytes);
+      lookups++;
+      return { value: 23_000 };
+    } };
+    await assert.rejects(signReviewedTransaction(session, withReviewedBudget(original), "solana:devnet", undefined, rpc), error => {
+      assert.match(error.message, /Nothing submitted/);
+      assert.match(error.message, /limit 180000 CU.*price 0 µlamports\/CU/);
+      assert.match(error.message, /compute budget changed.*price 90000 µlamports\/CU.*limit 200000 CU/);
+      assert.match(error.message, /18000 lamports.*2 replaced, 2 moved.*23000 lamports/);
+      assert.equal(error.message.includes(owner.publicKey.toBase58()), false);
+      assert.equal(error.message.includes(returnedBytes.toString("base64")), false);
+      return true;
+    });
+    assert.equal(lookups, 1);
+  });
+
+  test(`${name} diagnostic reports an unsupported budget opcode without querying fees`, async () => {
+    const { session, original } = setup((tx, owner) => {
+      tx.instructions.splice(2, 0, new TransactionInstruction({
+        programId: ComputeBudgetProgram.programId, keys: [], data: Buffer.of(37, 14, 15, 16),
+      }));
+      return sign(tx, owner);
+    }, name);
+    let lookups = 0;
+    const rpc = { async getFeeForMessage() { lookups++; } };
+    await assert.rejects(signReviewedTransaction(session, withReviewedBudget(original), "solana:devnet", undefined, rpc),
+      /unsupported opcode 37.*1 added.*RPC fee for returned message unavailable/);
+    assert.equal(lookups, 0);
+  });
 
   test(`${name} rejects a wrong response count and reports a rejected request`, async () => {
     const { session, original } = setup(sign, name);

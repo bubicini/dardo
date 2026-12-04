@@ -137,6 +137,48 @@ test(`R07 ${walletName} signs both sides, native SOL, LP shares and a revoked se
   console.log(`${walletName} signed CU and packet bytes: ${signedRuns.map(sample => `${sample.units}/${sample.packetSize}`).join(", ")}`);
 });
 
+test(`${walletName} records Compute Budget diagnostics and discards exact and modified signatures`, async ({ page }) => {
+  const fixture = await createTerminalFixture();
+  await attachTerminal(page, fixture);
+  await page.goto("/?wallet-budget-diagnostic=1#vaults");
+  await choose(page, walletName);
+  await expect(headerWallet(page)).toHaveText(walletName);
+  await page.getByLabel("Deposit amount in SOL").fill("0.05");
+  const original = await fixture.state();
+  for (const [mutate, expected] of [
+    [false, /Message passed the verifier.*RPC fee for returned message 5000 lamports/],
+    ["budget-price", /compute budget changed.*price 90000.*23000 lamports/],
+    ["budget-with-guard", /compute budget changed.*Lighthouse instructions 1, decoded Lamports assertions 1/],
+  ]) {
+    await page.evaluate(value => { window.terminalTest.mutate = value; }, mutate);
+    const dialog = await review(page, "Deposit liquidity");
+    await expect(dialog).toContainText("Compute Budget diagnostic only");
+    await dialog.getByRole("button", { name: `Sign with ${walletName}` }).click();
+    await expect(page.getByRole("status")).toContainText("Nothing submitted");
+    await expect(page.getByRole("status")).toContainText(expected);
+    expect(fixture.sent).toBe(0);
+    const state = await fixture.state();
+    expect(state.lpShares).toBeNull();
+    expect(state.walletSol).toBe(original.walletSol);
+    expect(state.capital).toBe(original.capital);
+  }
+  expect(fixture.signed).toBe(3);
+
+  await page.goto("/#vaults");
+  await choose(page, walletName);
+  await expect(headerWallet(page)).toHaveText(walletName);
+  await page.getByLabel("Deposit amount in SOL").fill("0.05");
+  await page.evaluate(() => { window.terminalTest.mutate = "budget-price"; });
+  const normal = await review(page, "Deposit liquidity");
+  await expect(normal).not.toContainText("Compute Budget diagnostic only");
+  await normal.getByRole("button", { name: `Sign with ${walletName}` }).click();
+  await expect(page.getByRole("status")).toContainText("compute budget changed");
+  await expect(page.getByRole("status")).not.toContainText("RPC fee for returned message");
+  expect(fixture.sent).toBe(0);
+  expect(fixture.simulations.some(sample => sample.signed)).toBe(false);
+  expect(await page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith("dardo:devnet:pending:")))).toBe(false);
+});
+
 test(`${walletName} executes pinned Lighthouse guards and blocks failed assertions and changed deployments`, async ({ page }) => {
   test.skip(!process.env.DARDO_LIGHTHOUSE_ELF, "Requires the pinned Lighthouse ELF");
   test.setTimeout(60_000);

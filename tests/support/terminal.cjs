@@ -286,7 +286,11 @@ async function attachTerminal(page, fixture, { names = ["Phantom", "Solflare"], 
       const instruction = tx.instructions.at(-1);
       instruction.data = Buffer.concat([instruction.data, Buffer.from([99])]);
     }
-    if (typeof mutate === "string" && mutate.startsWith("guard")) {
+    if (mutate === "budget-price" || mutate === "budget-with-guard") {
+      tx.instructions[0] = ComputeBudgetProgram.setComputeUnitLimit({ units: 200_000 });
+      tx.instructions[1] = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 90_000 });
+    }
+    if (typeof mutate === "string" && (mutate.startsWith("guard") || mutate === "budget-with-guard")) {
       const amount = Buffer.alloc(8);
       amount.writeBigUInt64LE(mutate === "guard-fail" ? 2n ** 64n - 1n : 1n);
       const assertion = Buffer.concat([Buffer.of(0), amount, Buffer.of(4)]);

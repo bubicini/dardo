@@ -148,6 +148,11 @@ function decode(wire: Uint8Array) {
   return { transaction, message };
 }
 
+function verifiesOwner(transaction: VersionedTransaction, message: Message, owner: PublicKey) {
+  return message.header.numRequiredSignatures === 1 && owner.equals(message.accountKeys[0]) &&
+    ed25519.verify(transaction.signatures[0], message.serialize(), owner.toBytes(), { zip215: false });
+}
+
 export function verifyWalletWire(approved: Message, returned: Uint8Array, owner: PublicKey, devnet: boolean) {
   const wire = Uint8Array.from(returned);
   const { transaction, message } = decode(wire);
@@ -156,9 +161,115 @@ export function verifyWalletWire(approved: Message, returned: Uint8Array, owner:
   const approvedBytes = approved.serialize();
   const returnedBytes = message.serialize();
   const firstGuard = sameBytes(approvedBytes, returnedBytes) ? undefined : validateChanges(approved, message, devnet);
-  if (message.header.numRequiredSignatures !== 1 || !owner.equals(message.accountKeys[0]) ||
-      !ed25519.verify(signature, returnedBytes, owner.toBytes(), { zip215: false })) {
+  if (!verifiesOwner(transaction, message, owner)) {
     throw new WalletSignatureError("Wallet returned a transaction with an invalid owner signature.");
   }
   return { transaction, message, signature, wire, firstGuard };
+}
+
+
+function budgetEntries(message: Message) {
+  return message.compiledInstructions.flatMap(({ programIdIndex, accountKeyIndexes, data }, position) => {
+    if (!message.accountKeys[programIdIndex].equals(ComputeBudgetProgram.programId)) return [];
+    const opcode = data[0];
+    const bytes = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const emptyAccounts = accountKeyIndexes.length === 0;
+    const limit = opcode === 2 && emptyAccounts && data.length === 5 ? bytes.getUint32(1, true) : null;
+    const price = opcode === 3 && emptyAccounts && data.length === 9 ? bytes.getBigUint64(1, true) : null;
+    const label = limit !== null ? `limit ${limit} CU` :
+      price !== null ? `price ${price} µlamports/CU` :
+        opcode === 2 || opcode === 3 ? `malformed opcode ${opcode}` : `unsupported opcode ${opcode ?? "empty"}`;
+    return [{ position, opcode, label, limit, price }];
+  });
+}
+
+type BudgetEntry = ReturnType<typeof budgetEntries>[number];
+
+function budgetPair(entries: BudgetEntry[]) {
+  const limit = entries.find(entry => entry.limit !== null)?.limit;
+  const price = entries.find(entry => entry.price !== null)?.price;
+  return entries.length === 2 && limit != null && price != null ? { limit, price } : null;
+}
+
+function budgetText(entries: BudgetEntry[]) {
+  const pair = budgetPair(entries);
+  const priority = pair ? `${(BigInt(pair.limit) * pair.price + 999_999n) / 1_000_000n} lamports` : "unavailable";
+  const listed = entries.slice(0, 6).map(entry => `#${entry.position + 1} ${entry.label}`);
+  if (entries.length > listed.length) listed.push("…");
+  return `${entries.length} instructions [${listed.join(", ")}] with calculated priority ${priority}`;
+}
+
+function budgetChanges(before: BudgetEntry[], after: BudgetEntry[]) {
+  const unmatched = [...after];
+  let moved = 0, replaced = 0, removed = 0;
+  for (const entry of before) {
+    const match = unmatched.findIndex(next => next.opcode === entry.opcode && next.label === entry.label);
+    if (match !== -1) {
+      if (unmatched.splice(match, 1)[0].position !== entry.position) moved++;
+      continue;
+    }
+    const replacement = unmatched.findIndex(next => next.opcode === entry.opcode);
+    if (replacement === -1) removed++;
+    else {
+      if (unmatched.splice(replacement, 1)[0].position !== entry.position) moved++;
+      replaced++;
+    }
+  }
+  return `${unmatched.length} added, ${removed} removed, ${replaced} replaced, ${moved} moved`;
+}
+
+function onlyBudgetChanged(original: Message, returned: Message) {
+  if (original.recentBlockhash !== returned.recentBlockhash) return false;
+  const approved = keys(original);
+  const actual = keys(returned);
+  if (approved.size !== actual.size || [...approved].some(([key, privileges]) => {
+    const next = actual.get(key);
+    return !next || privileges.signer !== next.signer || privileges.writable !== next.writable;
+  })) return false;
+  const before = instructions(original).filter(ix => ix.program !== computeBudget);
+  const after = instructions(returned).filter(ix => ix.program !== computeBudget);
+  return before.length === after.length && before.every((ix, index) => sameInstruction(ix, after[index]));
+}
+
+// A diagnostic never returns a packet. Even a policy-valid signature is discarded.
+export async function diagnoseBudgetReturn(
+  connection: Connection, approved: Message, returned: Uint8Array, owner: PublicKey,
+): Promise<never> {
+  const before = budgetEntries(approved);
+  const prefix = `Compute Budget diagnostic only. Nothing submitted by Dardo. Reviewed ${budgetText(before)}.`;
+  let category = "Message passed the verifier";
+  let accepted = false;
+  try {
+    verifyWalletWire(approved, returned, owner, true);
+    accepted = true;
+  } catch (error) {
+    if (!(error instanceof WalletSignatureError)) throw error;
+    category = error.message.replace(/ Review again and report this category if it persists\.$/, "");
+  }
+
+  let packet: ReturnType<typeof decode>;
+  try {
+    packet = decode(returned);
+  } catch (error) {
+    if (!(error instanceof WalletSignatureError)) throw error;
+    throw new WalletSignatureError(`${prefix} ${error.message}`);
+  }
+  const { transaction, message } = packet;
+  const after = budgetEntries(message);
+  const guards = message.compiledInstructions.filter(ix => message.accountKeys[ix.programIdIndex].equals(lighthouseProgram));
+  const assertions = guards.reduce((count, ix) => count + lamportAssertionCount(ix.data), 0);
+  let fee = "unavailable";
+  // Query only known layouts. Send the message to the existing RPC without a signature.
+  if (accepted || (budgetPair(after) && verifiesOwner(transaction, message, owner) && onlyBudgetChanged(approved, message))) {
+    try {
+      fee = `${await messageFee(connection, message)} lamports`;
+    } catch {
+      // Quotes can be unavailable if the rejected layout or blockhash is invalid.
+    }
+  }
+  throw new WalletSignatureError(
+    `${prefix} ${category.replace(/\.$/, "")}. Returned ${budgetText(after)}. ` +
+    `Budget changes ${budgetChanges(before, after)}. RPC fee for returned message ${fee}. ` +
+    `Lighthouse instructions ${guards.length}, decoded Lamports assertions ${assertions}.`,
+  );
 }
