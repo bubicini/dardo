@@ -64,7 +64,7 @@ export async function readTerminal(connection: Connection, owner: PublicKey | nu
     connection.getMinimumBalanceForRentExemption(40, "confirmed"),
   ]);
   if (floor !== undefined) requireIdentity(context.slot >= floor);
-  const [marketInfo, configInfo, bookInfo, sourceInfo, feedInfo, lpVault, marginVault, feeVault, clock, walletInfo, marginInfo, lpInfo, sessionInfo] = value;
+  const [marketInfo, configInfo, bookInfo, sourceInfo, feedInfo, lpVault, marginVault, feeVault, clock, walletInfo, marginInfo, lpInfo, sessionInfo] = explicitProfit ? value.slice(0,-1) : value;
   const market = decode("market", marketInfo);
   const config = decode("globalConfig", configInfo);
   const book = decode("marketBook", bookInfo);

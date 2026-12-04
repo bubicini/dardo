@@ -8,7 +8,7 @@ pub mod state;
 use instructions::markets::*;
 use instructions::{custody::*, oracle::*, session::*, trade::*};
 use state::{
-    custody::{CloseIntent, OpenIntent, TradeSide},
+    custody::{CloseIntent, OpenIntent, TradeSide, ProfitLimits},
     oracle::{PriceUpdate, SourceNetwork},
 };
 
@@ -119,10 +119,9 @@ pub mod adaptive_perps {
 
     pub fn initialize_profit_policy(
         ctx: Context<InitializeProfitPolicy>,
-        max_position_reserve: u64,
-        max_total_reserved: u64,
+        limits: ProfitLimits,
     ) -> Result<()> {
-        instructions::trade::initialize_profit_policy(ctx, max_position_reserve, max_total_reserved)
+        instructions::trade::initialize_profit_policy(ctx, limits)
     }
 
     pub fn open_reserved_position(

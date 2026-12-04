@@ -1,4 +1,4 @@
-use crate::math::{pnl::Side, BPS};
+use crate::{math::{pnl::{Side,MAX_NOTIONAL}, BPS}, state::custody::ProfitLimits};
 
 const LAMPORTS_PER_SOL: u64 = 1_000_000_000;
 const TIERS: [(u8, u64, u64, u16, u16); 5] = [
@@ -76,9 +76,60 @@ pub fn leverage_limit(market: MarketRisk, side: Side, notional: u64, reserve: u6
         .unwrap_or(0)
 }
 
+pub fn valid_profit_limits(l: &ProfitLimits) -> bool {
+    l.max_position_reserve > 0 && l.max_position_reserve <= l.max_total_reserved
+        && l.max_position_notional > 0 && l.max_position_notional <= MAX_NOTIONAL
+        && l.max_position_notional <= l.max_gross_oi
+        && l.max_skew > 0 && l.max_skew <= l.max_gross_oi
+        && l.min_depth > 0 && l.min_age >= 3600 && l.max_volatility_bps <= 500
+        && (1..=100).contains(&l.max_leverage) && (1..=6000).contains(&l.utilization_bps)
+}
+
+/// Candidate absolute-reserve markets: nominal is governed by explicit OI
+/// budgets, not by depth/4. Depth remains a live minimum, and the existing
+/// age, volatility, utilization and authenticated source ceilings apply.
+/// The approved budget is a governance input, not a proof of attack cost.
+pub fn adaptive_allowed(m: MarketRisk, side: Side, n: u64, r: u64, leverage: u8, l: &ProfitLimits) -> bool {
+    if !valid_profit_limits(l) || !m.healthy || m.capital == 0 || n == 0 || r == 0
+        || n > l.max_position_notional || r > l.max_position_reserve
+        || m.depth < l.min_depth || m.age < l.min_age || m.volatility_bps > l.max_volatility_bps
+        || leverage == 0 || leverage > l.max_leverage.min(m.global_cap).min(m.market_cap).min(m.source_cap) {
+        return false;
+    }
+    let Some((_, _, age, vol, utilization)) = TIERS.iter().copied().find(|t| leverage <= t.0) else { return false; };
+    let Some(reserved) = m.reserved.checked_add(r) else { return false; };
+    if m.age < age || m.volatility_bps > vol || reserved > m.capital || reserved > l.max_total_reserved
+        || u128::from(reserved)*BPS > u128::from(m.capital)*u128::from(utilization.min(l.utilization_bps)) {
+        return false;
+    }
+    let long = u128::from(m.long_oi) + if side == Side::Long {u128::from(n)} else {0};
+    let short = u128::from(m.short_oi) + if side == Side::Short {u128::from(n)} else {0};
+    long + short <= u128::from(l.max_gross_oi) && long.abs_diff(short) <= u128::from(l.max_skew)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adaptive_budget_is_independent_of_fixed_depth_notional_but_preserves_source_and_solvency() {
+        let s=LAMPORTS_PER_SOL;
+        let l=ProfitLimits{max_position_reserve:200*s,max_total_reserved:300*s,max_position_notional:100*s,
+            max_gross_oi:200*s,max_skew:100*s,min_depth:s/4,min_age:3600,max_volatility_bps:25,
+            max_leverage:100,utilization_bps:6000};
+        let m=MarketRisk{capital:1000*s,reserved:0,long_oi:0,short_oi:0,depth:s/2,age:2_592_000,
+            volatility_bps:25,global_cap:100,market_cap:100,source_cap:100,healthy:true};
+        assert_eq!(leverage_limit(m,Side::Long,100*s,200*s),0);
+        assert!(adaptive_allowed(m,Side::Long,100*s,200*s,100,&l));
+        assert!(!adaptive_allowed(MarketRisk{source_cap:10,..m},Side::Long,100*s,200*s,100,&l));
+        assert!(!adaptive_allowed(MarketRisk{depth:s/4-1,..m},Side::Long,100*s,200*s,100,&l));
+        assert!(!adaptive_allowed(MarketRisk{capital:300*s,..m},Side::Long,100*s,200*s,100,&l));
+        assert!(!adaptive_allowed(MarketRisk{reserved:101*s,..m},Side::Long,100*s,200*s,100,&l));
+        assert!(!adaptive_allowed(MarketRisk{long_oi:s,..m},Side::Long,100*s,200*s,100,&l));
+        assert!(adaptive_allowed(MarketRisk{long_oi:s,..m},Side::Short,100*s,100*s,100,&l));
+        assert!(!adaptive_allowed(MarketRisk{volatility_bps:26,..m},Side::Long,100*s,200*s,100,&l));
+        assert!(!adaptive_allowed(MarketRisk{age:2_591_999,..m},Side::Long,100*s,200*s,100,&l));
+    }
 
     #[test]
     fn each_tier_uses_projected_limits() {

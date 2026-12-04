@@ -72,7 +72,8 @@ async function reviewedMessage(connection: Connection, message: Message) {
           requireRpc(process.env.DARDO_EXPLICIT_PROFIT_REVIEW==="1");
           const policy=decodeProfitPolicy(MARKET,await connection.getAccountInfo(profitPolicyAddress(MARKET),"confirmed"));
           const reserve=int(data.profitReserve);
-          requireRpc(policy && reserve>0n && reserve<=policy.maxPositionReserve);
+          requireRpc(policy && reserve>0n && reserve<=policy.maxPositionReserve &&
+            leverage<=policy.maxLeverage && int(data.margin)*BigInt(leverage)<=policy.maxPositionNotional);
           unsigned.add(await sdk.openReserved(MARKET,owner,direction,int(data.margin),leverage,reviewed,reserve,"live"));
         } else unsigned.add(await sdk.open(MARKET,owner,direction,int(data.margin),leverage,reviewed,"live"));
         break;

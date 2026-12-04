@@ -10,8 +10,23 @@ pub const PROFIT_POLICY: &[u8] = b"profit-policy";
 #[derive(InitSpace)]
 pub struct ProfitPolicy {
     pub market: Pubkey,
+    pub limits: ProfitLimits,
+}
+
+// Explicit governance-approved market budgets, NOT inferred from gross TVL.
+// A separate account preserves the existing book and position layouts.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, InitSpace)]
+pub struct ProfitLimits {
     pub max_position_reserve: u64,
     pub max_total_reserved: u64,
+    pub max_position_notional: u64,
+    pub max_gross_oi: u64,
+    pub max_skew: u64,
+    pub min_depth: u64,
+    pub min_age: u64,
+    pub max_volatility_bps: u16,
+    pub max_leverage: u8,
+    pub utilization_bps: u16,
 }
 pub const LP_VAULT: &[u8] = b"lp-vault";
 pub const MARGIN_VAULT: &[u8] = b"margin-vault";

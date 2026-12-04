@@ -38,11 +38,14 @@ test("explicit SOL reserve: dual authorization, >4x payoff, gap cap and isolated
   await call(owner,"initializeUserMargin",[],{book,userMargin,owner:owner.publicKey,systemProgram});
   await call(lp,"depositLp",[bn(500n*SOL),bn(500n*SOL)],{book,lpPosition,lpVault,owner:lp.publicKey,systemProgram});
   await call(owner,"depositMargin",[bn(10n*SOL)],{book,userMargin,marginVault,owner:owner.publicKey,systemProgram});
-  await reject(admin,"initializeProfitPolicy",[bn(200n*SOL),bn(250n*SOL)],{...policyAccounts,riskAuthority:owner.publicKey},/ConstraintHasOne/,[owner]);
+  const limits={maxPositionReserve:bn(200n*SOL),maxTotalReserved:bn(250n*SOL),maxPositionNotional:bn(100n*SOL),
+    maxGrossOi:bn(200n*SOL),maxSkew:bn(100n*SOL),minDepth:bn(SOL/4n),minAge:bn(3600),
+    maxVolatilityBps:25,maxLeverage:100,utilizationBps:6000};
+  await reject(admin,"initializeProfitPolicy",[limits],{...policyAccounts,riskAuthority:owner.publicKey},/ConstraintHasOne/,[owner]);
   assert.equal(svm.getAccount(policy),null);
-  await reject(admin,"initializeProfitPolicy",[bn(201n*SOL),bn(200n*SOL)],policyAccounts,/RiskLimit/,[risk]);
+  await reject(admin,"initializeProfitPolicy",[{...limits,maxPositionReserve:bn(201n*SOL),maxTotalReserved:bn(200n*SOL)}],policyAccounts,/RiskLimit/,[risk]);
   assert.equal(svm.getAccount(policy),null);
-  await call(admin,"initializeProfitPolicy",[bn(200n*SOL),bn(250n*SOL)],policyAccounts,[risk]);
+  await call(admin,"initializeProfitPolicy",[limits],policyAccounts,[risk]);
   const entry=1000000000n,deadline=bn("18446744073709551615"),long={long:{}},short={short:{}};
   const publish=(sequence,price)=>call(oracle,"publishFixturePrice",[bn(sequence),bn(price)],{feed,authority:oracle.publicKey});
   assert.equal(readBook().terms.cap,0);

@@ -67,12 +67,19 @@ export function profitPolicyAddress(market: PublicKey) {
 export function decodeProfitPolicy(market: PublicKey, info: AccountInfo<Buffer> | null | undefined) {
   if (!info) return null;
   const d = Buffer.from(info.data);
-  if (info.executable || !info.owner.equals(DARDO_PROGRAM_ID) || d.length !== 56 ||
+  if (info.executable || !info.owner.equals(DARDO_PROGRAM_ID) || d.length !== 101 ||
       !d.subarray(0,8).equals(profitPolicyTag) || !d.subarray(8,40).equals(market.toBuffer()))
     throw new Error("Invalid profit policy account");
-  const maxPositionReserve = d.readBigUInt64LE(40), maxTotalReserved = d.readBigUInt64LE(48);
-  if (!maxPositionReserve || maxPositionReserve > maxTotalReserved) throw new Error("Invalid profit policy bounds");
-  return {maxPositionReserve,maxTotalReserved};
+  const p = {maxPositionReserve:d.readBigUInt64LE(40),maxTotalReserved:d.readBigUInt64LE(48),
+    maxPositionNotional:d.readBigUInt64LE(56),maxGrossOi:d.readBigUInt64LE(64),maxSkew:d.readBigUInt64LE(72),
+    minDepth:d.readBigUInt64LE(80),minAge:d.readBigUInt64LE(88),maxVolatility:BigInt(d.readUInt16LE(96)),
+    maxLeverage:d[98],utilization:BigInt(d.readUInt16LE(99))};
+  if (!p.maxPositionReserve || p.maxPositionReserve>p.maxTotalReserved ||
+      !p.maxPositionNotional || p.maxPositionNotional>1_000_000_000_000_000n ||
+      p.maxPositionNotional>p.maxGrossOi || !p.maxSkew || p.maxSkew>p.maxGrossOi ||
+      !p.minDepth || p.minAge<3600n || p.maxVolatility>500n || p.maxLeverage<1 || p.maxLeverage>100 ||
+      p.utilization<1n || p.utilization>6000n) throw new Error("Invalid profit policy bounds");
+  return p;
 }
 export function decodeReservedOpen(bytes: Uint8Array) {
   const d = Buffer.from(bytes);

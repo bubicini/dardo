@@ -32,33 +32,34 @@ export function amount(input: string, units: "sol" | "shares") {
   return parsed <= U64_MAX ? parsed : 0n;
 }
 
-// Candidate route keeps existing live risk tiers. Explicit reserve is chosen
-// per position, bounded by the policy and actual capital; never a hidden cap.
+// Exact candidate on-chain adaptive risk parity for live single-source 5/10x.
+// No price, governance budget or source authorization is inferred from TVL.
 const tiers = [
   { cap: 10, depth: 50n * SOL, age: 21600n, vol: 300n, utilization: 4000n },
   { cap: 5, depth: 10n * SOL, age: 3600n, vol: 500n, utilization: 3000n },
 ];
-type ProfitState = Pick<TerminalState,"capital"|"reserved"|"profitPolicy">;
-function profitRoom(state: ProfitState, utilization: bigint) {
-  const p=state.profitPolicy;
-  if (!p) return 0n;
-  return max(0n,min(p.maxPositionReserve,min(p.maxTotalReserved-state.reserved,state.capital*utilization/BPS-state.reserved)));
+function adaptiveRange(state: TerminalState, side: Side, leverage: number) {
+  const p=state.profitPolicy, {oracle,capital,reserved,longOi,shortOi,cap}=state;
+  const tier=leverage<=5?tiers[1]:leverage<=10?tiers[0]:null;
+  if (!p || !tier || leverage>cap || leverage>p.maxLeverage || oracle.depth<p.minDepth ||
+      oracle.age<max(p.minAge,tier.age) || oracle.volatility>min(p.maxVolatility,tier.vol)) return null;
+  const l=BigInt(leverage), imbalance=side==="long"?longOi-shortOi:shortOi-longOi;
+  const room=max(0n,min(p.maxPositionReserve,min(p.maxTotalReserved-reserved,
+    capital*min(p.utilization,tier.utilization)/BPS-reserved)));
+  const n=min(p.maxPositionNotional,min(p.maxGrossOi-longOi-shortOi,p.maxSkew-imbalance));
+  if(room<=0n || n<l || l*state.terms.closeBps>=state.terms.koBps) return null;
+  const available=(state.margin?.free??0n)+(state.walletSol??0n);
+  const lower=max(MIN_MARGIN,ceilDiv(max(0n,-p.maxSkew-imbalance),l));
+  const upper=min(n/l,available*BPS/(BPS+l*state.terms.openBps));
+  return upper>=lower?{lower,upper,room}:null;
 }
 function explicitReserve(state: TerminalState, side: Side, margin: bigint, leverage: number, requested?: bigint) {
-  const n=margin*BigInt(leverage), {oracle,capital,longOi,shortOi,cap}=state;
-  const imbalance=side==="long"?longOi-shortOi:shortOi-longOi;
-  if (!state.profitPolicy || n>MAX_NOTIONAL || n>oracle.depth/4n ||
-      longOi+shortOi+n>min(oracle.depth,capital*2n) ||
-      imbalance+n>oracle.depth/2n || imbalance+n< -(oracle.depth/2n)) throw new Error("Market risk limit");
-  let room=0n;
-  for (const tier of tiers) {
-    if (leverage>tier.cap || tier.cap>cap || oracle.depth<tier.depth ||
-        oracle.age<tier.age || oracle.volatility>tier.vol) continue;
-    room=max(room,profitRoom(state,tier.utilization));
-  }
-  // Long target covers a +200% underlying move, short target the natural
-  // maximum; actual reservation may be smaller and is always shown to user.
-  const ceiling=min(room,side==="short"?n:2n*n);
+  const range=adaptiveRange(state,side,leverage);
+  if (!range || margin<range.lower || margin>range.upper) throw new Error("Market risk limit");
+  const n=margin*BigInt(leverage);
+  // Default review requests +200% long upside / natural short maximum,
+  // clipped by explicitly authorized and currently funded reserve budgets.
+  const ceiling=min(range.room,side==="short"?n:2n*n);
   const reserve=requested??ceiling;
   if (reserve<=0n || reserve>ceiling) throw new Error("Profit reserve no longer available");
   return reserve;
@@ -68,6 +69,7 @@ function explicitReserve(state: TerminalState, side: Side, margin: bigint, lever
 export function marginRange(state: TerminalState, side: Side, leverage: number) {
   const { oracle, capital, reserved, longOi, shortOi, cap, terms, active } = state;
   if (!active || oracle.status !== "Active" || !capital || leverage > cap || leverage < 1) return null;
+  if (terms.cap===0n) { const range=adaptiveRange(state,side,leverage); return range && {lower:range.lower,upper:range.upper}; }
   const available = (state.margin?.free ?? 0n) + (state.walletSol ?? 0n);
   const l = BigInt(leverage);
   const oi = longOi + shortOi;
@@ -77,8 +79,7 @@ export function marginRange(state: TerminalState, side: Side, leverage: number) 
   for (const tier of tiers) {
     if (leverage > tier.cap || tier.cap > cap || oracle.depth < tier.depth ||
         oracle.age < tier.age || oracle.volatility > tier.vol) continue;
-    const reserveCapacity = terms.cap===0n ? (profitRoom(state,tier.utilization)>0n?U64_MAX:0n) :
-      (capital * tier.utilization / BPS - reserved) / terms.cap;
+    const reserveCapacity = (capital * tier.utilization / BPS - reserved) / terms.cap;
     const notional = min(MAX_NOTIONAL, min(oracle.depth / 4n,
       min(min(oracle.depth, capital * 2n) - oi, directionalCapacity - imbalance)));
     if (notional < l || reserveCapacity < 1n) continue;
@@ -106,7 +107,7 @@ export function openQuote(state: TerminalState, side: Side, margin: bigint, leve
   const direction = side === "long" ? 1n : -1n;
   const liquidation = liquidationLevel(side, mark, margin, values.notional, state.terms.koBps, values.closeFee);
   const capPrice = mark + direction * ceilDiv(values.reserve * mark, values.notional);
-  return { ...values, margin, liquidation, capPrice, mark, shortfall, profitReserve };
+  return { ...values, margin, liquidation, capPrice, mark, shortfall, ...(profitReserve!==undefined && {profitReserve}) };
 }
 
 export function positionQuote(state: TerminalState, position: TerminalState["trades"][number]) {

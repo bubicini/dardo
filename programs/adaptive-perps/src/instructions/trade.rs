@@ -8,7 +8,7 @@ use crate::{
         self,
         pnl::{Position, Reason, Side},
     },
-    risk::{leverage_limit, MarketRisk},
+    risk::{adaptive_allowed, valid_profit_limits, leverage_limit, MarketRisk},
     state::{custody::*, GlobalConfig, CONFIG_SEED},
 };
 
@@ -36,28 +36,25 @@ pub fn open_reserved_position(
 ) -> Result<()> {
     let accounts = ctx.accounts;
     require_keys_eq!(accounts.trade.owner.key(), accounts.trade.rent_payer.key(), CustodyError::WrongAuthority);
-    require!(
-        accounts.trade.book.terms.cap == 0 && profit_reserve > 0
-            && profit_reserve <= accounts.policy.max_position_reserve
-            && add(accounts.trade.book.reserved, profit_reserve)? <= accounts.policy.max_total_reserved,
-        CustodyError::RiskLimit
-    );
-    process_open(&mut accounts.trade, side, margin, leverage, intent, None, Some(profit_reserve))
+    require!(accounts.trade.book.terms.cap == 0, CustodyError::RiskLimit);
+    process_open(&mut accounts.trade, side, margin, leverage, intent, None,
+        Some((profit_reserve, accounts.policy.limits)))
 }
 
 pub fn initialize_profit_policy(
     ctx: Context<InitializeProfitPolicy>,
-    max_position_reserve: u64, max_total_reserved: u64,
+    limits: ProfitLimits,
 ) -> Result<()> {
     let book = &mut ctx.accounts.book;
     require!(
         book.terms.cap != 0 && !book.active && book.reserved == 0 && book.long_oi == 0 && book.short_oi == 0
-            && max_position_reserve > 0 && max_position_reserve <= max_total_reserved
-            && max_total_reserved <= book.lp_capital,
+            && valid_profit_limits(&limits)
+            && limits.max_total_reserved <= book.lp_capital
+            && limits.max_leverage <= book.max_leverage.min(ctx.accounts.config.max_leverage),
         CustodyError::RiskLimit
     );
     ctx.accounts.policy.set_inner(ProfitPolicy {
-        market: book.market, max_position_reserve, max_total_reserved,
+        market: book.market, limits,
     });
     // Opt-in is exclusive: legacy opens would bypass the aggregate policy.
     // Empty paused book ensures there are no existing positions to reinterpret.
@@ -92,7 +89,7 @@ fn process_open(
     leverage: u8,
     intent: OpenIntent,
     delegated: Option<(&mut SessionGrant, u64, Pubkey)>,
-    profit_reserve: Option<u64>,
+    profit_reserve: Option<(u64, ProfitLimits)>,
 ) -> Result<()> {
     let OpenPosition {
         config,
@@ -134,7 +131,7 @@ fn process_open(
     );
 
     let mut terms = book.terms;
-    let quote = if let Some(reserve) = profit_reserve {
+    let quote = if let Some((reserve, _)) = profit_reserve {
         terms.cap = 0;
         Position::new_reserved(margin, leverage, mark, side.into(), terms.into(), reserve)
     } else {
@@ -170,10 +167,12 @@ fn process_open(
         source_cap: priced.source_cap,
         healthy: true,
     };
-    require!(
-        leverage <= leverage_limit(risk, side.into(), quote.notional(), quote.reserve()),
-        CustodyError::RiskLimit
-    );
+    let allowed = if let Some((_, limits)) = profit_reserve {
+        adaptive_allowed(risk, side.into(), quote.notional(), quote.reserve(), leverage, &limits)
+    } else {
+        leverage <= leverage_limit(risk, side.into(), quote.notional(), quote.reserve())
+    };
+    require!(allowed, CustodyError::RiskLimit);
 
     user_margin.free = sub(user_margin.free, debit)?;
     user_margin.locked = add(user_margin.locked, margin)?;
