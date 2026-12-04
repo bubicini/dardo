@@ -1,4 +1,4 @@
-// Owner-operated Devnet-only activation for the exact deployed 100x pilot.
+// Owner-operated isolated TCG 10x registration on the exact Devnet pilot deployment.
 // No upgrade, no Mainnet writes, no fake data, no automatic retries.
 import assert from "node:assert/strict";
 import {readFileSync,lstatSync} from "node:fs";
@@ -109,6 +109,7 @@ try{
     const tx=new VersionedTransaction(new TransactionMessage({payerKey:owner,recentBlockhash:block.blockhash,instructions}).compileToV0Message());
     const fee=(await c.getFeeForMessage(tx.message,"confirmed")).value;assert(fee!==null&&fee<=100000,"fee-limit");
     tx.sign(keys);
+    assert(tx.serialize().length<=1232,"transaction-size-limit");
     const simulated=await c.simulateTransaction(tx,{sigVerify:true,commitment:"confirmed"});
     if(simulated.value.err){emit("SIMULATION_REJECTED",{label,error:simulated.value.err,logs:simulated.value.logs?.slice(-12)});throw Error("simulation-rejected");}
     const signature=anchor.utils.bytes.bs58.encode(tx.signatures[0]);

@@ -159,6 +159,7 @@ async function main() {
       try {
         if (!initialized) { await rpc("getGenesisHash", [], 1); initialized = true; }
         const now = Date.now();
+        if(partialCandidate)for(const mint of configured)touch(mint);
         for (const [mint, view] of watched) if (now - view.observed > 120_000) watched.delete(mint);
 
         // Keep one globally metered WSS lease. Select by observed activity

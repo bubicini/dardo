@@ -17,6 +17,7 @@ import { useTerminal } from "./live/use-terminal";
 import { closedPositions } from "./live/activity";
 import { walletPicker } from "./live/wallet-picker";
 import { DEFAULT_MINT } from "./live/devnet";
+import { TCG_MINT } from "./live/tcg-pilot";
 import { useCatalog } from "./live/market-data";
 import type { PreviewMarket } from "./preview/fixtures";
 import "./r07.css";
@@ -64,7 +65,7 @@ export function LiveShell() {
   }))];
   for (const mint of catalog.configured) {
     if (!marketRows.some(row => row.mint === mint)) marketRows.push({
-      mint, symbol: mint.slice(0, 6), name: mint, price: "—", change: "—", max: 0, color: "", watch: false,
+      mint, symbol: mint===TCG_MINT ? "TCG" : mint.slice(0, 6), name: mint===TCG_MINT ? "TCG" : mint, price: "—", change: "—", max: 0, color: "", watch: false,
     });
   }
   const market = { ...(marketRows.find(row => row.mint === terminal.mint) ?? selected ?? registered),

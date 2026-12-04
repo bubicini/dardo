@@ -73,3 +73,11 @@ test("pilot reserves are sized to exposure instead of draining the whole book",(
  assert.equal(openQuote({...s,reserved:600000000n,longOi:3n*SOL},"long",SOL/100n,100,200000000n).reserve,200000000n);
  assert.throws(()=>openQuote({...s,reserved:700000000n},"long",SOL/100n,100,200000000n),/reserve/i);
 });
+
+import {TCG_LIMITS,isTcgPolicy} from "../../apps/web/app/r07/live/tcg-pilot.ts";
+test("TCG consent is exact and explicit reserves share the isolated budget",()=>{
+ assert.equal(isTcgPolicy(TCG_LIMITS),true);assert.equal(isTcgPolicy({...TCG_LIMITS,maxLeverage:100}),false);
+ const s={...state,secondaryPilot:true,profitPolicy:TCG_LIMITS,capital:100000000n,oracle:{...state.oracle,depth:3108763741n}};
+ const q=openQuote(s,"long",1000000n,10);assert.equal(q.reserve,10000000n);assert.equal(q.notional,10000000n);
+ assert.throws(()=>openQuote(s,"long",1000000n,25),/risk/i);
+});
