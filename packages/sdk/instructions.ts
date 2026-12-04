@@ -97,6 +97,13 @@ export function decodeReservedOpen(bytes: Uint8Array) {
   return {name:"openReservedPosition",data:{side:d[8]===0?{long:{}}:{short:{}},
     margin:d.readBigUInt64LE(9),leverage:d[17],intent,profitReserve:d.readBigUInt64LE(66)}};
 }
+export function decodeWalletClose(bytes: Uint8Array) {
+  const d=Buffer.from(bytes);
+  if (!d.subarray(0,8).equals(Buffer.from([202,56,227,17,91,3,21,87]))) return null;
+  if (d.length!==40) throw new Error("Invalid wallet close");
+  return {name:"closePositionToWallet",data:{nonce:d.readBigUInt64LE(8),intent:{
+    sequence:d.readBigUInt64LE(16),expiresAtSlot:d.readBigUInt64LE(24),minPayout:d.readBigUInt64LE(32)}}};
+}
 type OpenIntent = {
   nonce: bigint; sequence: bigint; expiresAtSlot: bigint; limitPrice: bigint; maxOpenFee: bigint;
 };
