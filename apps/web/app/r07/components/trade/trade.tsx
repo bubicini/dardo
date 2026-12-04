@@ -52,7 +52,7 @@ export function Trade({
                   <b id="maxLev">{market.max ? `${market.max}×` : "—"}</b>
                 </div>
               </div>
-              <span className="market-health">
+              <span className="market-health" data-health={health === "Active" ? "active" : ["Warmup", "Reduce only", "Reading Devnet…"].includes(health) ? "warning" : "error"}>
                 <i className="dot" /> {health}
               </span>
             </div>
