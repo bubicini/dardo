@@ -29,7 +29,13 @@ export async function tradeFact(connection: Connection, receipt: VersionedTransa
     if (instructions.some(ix => ![DARDO_PROGRAM_ID, ComputeBudgetProgram.programId, lighthouseProgram]
       .some(program => keys[ix.programIdIndex]?.equals(program)))) return;
     const dardo = instructions.filter(ix => keys[ix.programIdIndex]?.equals(DARDO_PROGRAM_ID));
-    const decoded = dardo.map(ix => sdk.program.coder.instruction.decode(Buffer.from(ix.data)));
+    // Anchor exposes InstructionCoder as an encode-only interface, while the
+    // concrete Borsh instruction coder also implements decode. Narrow the
+    // capability at runtime rather than importing another Anchor dependency.
+    const coder = sdk.program.coder.instruction;
+    if (!("decode" in coder) || typeof coder.decode !== "function") return;
+    const decode = coder.decode.bind(coder) as (data: Buffer) => { name: string; data: unknown } | null;
+    const decoded = dardo.map(ix => decode(Buffer.from(ix.data)));
     if (!decoded.length || decoded.some(ix => !ix)) return;
     const last = decoded.at(-1)!;
     type Integer = { toString(): string };
