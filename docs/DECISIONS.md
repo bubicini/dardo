@@ -41,3 +41,12 @@ the same signer. The owner remains the settlement and position-rent
 beneficiary. The owner, delegate, transaction fee payer and rent sponsor
 each have explicit roles. The SDK and loopback UI keep no session private
 keys in client storage.
+
+## Gate 5D-A private Devnet RPC boundary
+
+The terminal uses a same-origin gateway to a fixed Helius Devnet HTTPS
+endpoint. A private Codespaces port or loopback is the access boundary.
+The application adds scoped operations and per-process volume limits.
+Public and multi-instance exposure require separate authentication and
+distributed quota controls. The terminal can use the public Solana RPC
+only through the separate read-only benchmark. [Gate 5D-A checkpoint](checkpoints/gate-5d-a.md)

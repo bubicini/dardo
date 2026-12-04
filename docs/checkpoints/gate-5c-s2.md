@@ -46,3 +46,7 @@ The Dardo and Lighthouse binaries are the pinned Gate 5C-S artifacts. The known 
 From the updated review branch in Codespaces, open `/#vaults` in normal mode. Connect Solflare on Devnet to review one 0.05 SOL LP deposit. Check the estimated 0.000005 SOL network fee, maximum 0.000023 SOL and maximum debit including any displayed rent. Approve once. On confirmed receipt, compare the displayed paid fee and the change in shares and capital. Reconcile before any withdrawal, provider switch or retry. The existing Phantom physical evidence remains tied to the earlier baseline. Repeat under the new branch with Phantom after reconciling Solflare and restore the original LP position if the test deposit confirmed.
 
 Independent reconciliation of the earlier Solflare attempts, Helius integration, shared idempotent read robustness, latency benchmarking, withdrawal MAX and percentages, SOL equivalent of LP shares, clearing inputs on success and review-modal simplification remain separate work.
+
+## Physical LP follow-up
+
+The owner subsequently completed deposits and withdrawals with both Solflare and Phantom on this baseline. [Receipts, bounded history observation, and outstanding physical checks](gate-5d-a.md#owner-reported-physical-lp-acceptance)
