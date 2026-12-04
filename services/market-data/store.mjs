@@ -1,0 +1,113 @@
+import { DatabaseSync } from "node:sqlite";
+import { INTERVALS, assert } from "./wire.mjs";
+
+const schema = `
+  CREATE TABLE IF NOT EXISTS markets (mint TEXT PRIMARY KEY, pool TEXT UNIQUE, symbol TEXT, name TEXT, data TEXT);
+  CREATE TABLE IF NOT EXISTS checkpoints (key TEXT PRIMARY KEY, json TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS swaps (
+    mint TEXT, signature TEXT, outer_ix INTEGER, inner_ix INTEGER, slot INTEGER, ordinal INTEGER, time INTEGER,
+    price TEXT, quote TEXT, base TEXT, side TEXT, PRIMARY KEY (mint, signature, outer_ix, inner_ix)
+  );
+  CREATE INDEX IF NOT EXISTS swaps_time ON swaps(mint, time, slot, ordinal, outer_ix, inner_ix);
+  CREATE INDEX IF NOT EXISTS swaps_order ON swaps(mint, slot DESC, ordinal DESC, outer_ix DESC, inner_ix DESC);
+  CREATE TABLE IF NOT EXISTS candles (
+    mint TEXT, interval INTEGER, time INTEGER, open TEXT, high TEXT, low TEXT, close TEXT, quote TEXT, trades INTEGER,
+    first_slot INTEGER, first_ordinal INTEGER, first_outer INTEGER, first_inner INTEGER,
+    last_slot INTEGER, last_ordinal INTEGER, last_outer INTEGER, last_inner INTEGER,
+    PRIMARY KEY (mint, interval, time)
+  );
+`;
+
+export const seriesMillis = 45_000;
+
+function comparison(a, b) {
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+  return 0;
+}
+
+export function storeAt(path) {
+  const db = new DatabaseSync(path);
+  db.exec("PRAGMA busy_timeout = 250; PRAGMA journal_mode = WAL;");
+  db.exec(schema);
+  const read = db.prepare("SELECT json FROM checkpoints WHERE key = ?");
+  const write = db.prepare("INSERT OR REPLACE INTO checkpoints VALUES (?,?)");
+  const get = key => JSON.parse(read.get(key)?.json ?? "null");
+  const set = (key, data) => write.run(key, JSON.stringify(data));
+  const marketByMint = db.prepare("SELECT data FROM markets WHERE mint = ?");
+  const market = mint => JSON.parse(marketByMint.get(mint)?.data ?? "null");
+  const find = db.prepare("SELECT data FROM markets WHERE instr(lower(symbol), ?) > 0 OR instr(lower(name), ?) > 0 OR mint = ? ORDER BY mint = ? DESC, symbol, mint LIMIT 128");
+  const saveMarket = db.prepare("INSERT OR REPLACE INTO markets VALUES(?,?,?,?,?)");
+  const count = db.prepare("SELECT count(*) AS n FROM markets");
+  const insert = db.prepare("INSERT OR IGNORE INTO swaps VALUES(?,?,?,?,?,?,?,?,?,?,?)");
+  const getBucket = db.prepare("SELECT * FROM candles WHERE mint=? AND interval=? AND time=?");
+  const writeBucket = db.prepare("INSERT OR REPLACE INTO candles VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+  const readSeries = db.prepare("SELECT time,open,high,low,close,quote,trades FROM candles WHERE mint=? AND interval=? ORDER BY time DESC LIMIT 420");
+  const latest = db.prepare("SELECT time,price FROM swaps WHERE mint=? ORDER BY slot DESC,ordinal DESC,outer_ix DESC,inner_ix DESC LIMIT 1");
+  const previous = db.prepare("SELECT price FROM swaps WHERE mint=? AND time<=? ORDER BY slot DESC,ordinal DESC,outer_ix DESC,inner_ix DESC LIMIT 1");
+  const daily = db.prepare("SELECT quote FROM candles WHERE mint=? AND interval=60 AND time>=? AND time<? ORDER BY time");
+
+  function aggregate(mint, event) {
+    const order = [event.slot, event.order, event.outer, event.inner];
+    for (const interval of Object.values(INTERVALS)) {
+      const time = Math.floor(event.time / interval) * interval;
+      const old = getBucket.get(mint, interval, time);
+      let first = order, last = order, open = event.price, close = event.price, high = event.price, low = event.price;
+      if (old) {
+        const before = [old.first_slot, old.first_ordinal, old.first_outer, old.first_inner];
+        const after = [old.last_slot, old.last_ordinal, old.last_outer, old.last_inner];
+        if (comparison(order, before) >= 0) { first = before; open = old.open; }
+        if (comparison(order, after) <= 0) { last = after; close = old.close; }
+        if (BigInt(old.high) > BigInt(high)) high = old.high;
+        if (BigInt(old.low) < BigInt(low)) low = old.low;
+      }
+      writeBucket.run(mint, interval, time, open, high, low, close,
+        String(BigInt(event.quote) + BigInt(old?.quote ?? 0)), 1 + (old?.trades ?? 0), ...first, ...last);
+    }
+  }
+
+  return {
+    market, get, set, close: () => db.close(),
+    search(query) { return find.all(query.toLowerCase(), query.toLowerCase(), query, query).map(row => JSON.parse(row.data)); },
+    register(item) {
+      assert(market(item.mint) || count.get().n < 128, "catalog-capacity");
+      saveMarket.run(item.mint, item.pool, item.symbol, item.name, JSON.stringify(item));
+    },
+    apply(mint, events, coverage, sync) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        for (const event of events) {
+          const row = insert.run(mint, event.signature, event.outer, event.inner, event.slot, event.order,
+            event.time, event.price, event.quote, event.base, event.side);
+          if (row.changes) aggregate(mint, event);
+        }
+        set(`coverage:${mint}`, coverage);
+        set(`sync:${mint}`, sync);
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    snapshot(mint, timeframe, now = Date.now()) {
+      const item = market(mint);
+      if (!item) return null;
+      const coverage = get(`coverage:${mint}`);
+      const seconds = INTERVALS[timeframe];
+      assert(seconds, "bad-timeframe");
+      const spot = latest.get(mint) ?? null;
+      const stale = !coverage?.verifiedAt || now - coverage.verifiedAt > seriesMillis;
+      const end = Math.floor((coverage?.through ?? 0) / 60) * 60;
+      const start = end - 86400;
+      const full = !stale && !coverage?.gap && coverage?.since <= start;
+      const reference = full && previous.get(mint, start - 1);
+      const completedPrice = full && previous.get(mint, end - 1);
+      return { mint, timeframe, market: item, state: stale ? "stale" : coverage.gap ? "partial" : spot ? "live" : "empty",
+        coverage, spot, candles: readSeries.all(mint, seconds).reverse(),
+        metrics: full ? {
+          volume24h: String(daily.all(mint, start, end).reduce((sum, row) => sum + BigInt(row.quote), 0n)),
+          change24hBps: reference && completedPrice ? String((BigInt(completedPrice.price) - BigInt(reference.price)) * 10000n / BigInt(reference.price)) : null,
+          from: start, through: end,
+        } : null };
+    },
+  };
+}

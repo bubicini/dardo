@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { Connection, Keypair, Transaction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
+import { configuredGovernor } from "../market-data/governor.mjs";
 
 const networks = {
   mainnet: ["mainnet.helius-rpc.com", "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d"],
@@ -23,7 +24,14 @@ export function helius(network, token = process.env.HELIUS_API_KEY) {
   });
   const connection = new Connection(endpoints[0], {
     commitment: "confirmed", wsEndpoint: endpoints[1], disableRetryOnRateLimit: true,
-    fetch: (url, options) => fetch(url, { ...options, redirect: "error", signal: AbortSignal.timeout(5000) }),
+    fetch: (url, options) => {
+      const body = JSON.parse(String(options?.body));
+      if (Array.isArray(body) || (network === "mainnet" && !/^get[A-Z]/.test(body?.method ?? ""))) throw new Error("Unsupported RPC request");
+      const governor = configuredGovernor();
+      const denied = governor?.take(body.method, body.params, 0);
+      if (denied) throw new Error(denied);
+      return fetch(url, { ...options, redirect: "error", signal: AbortSignal.timeout(5000) });
+    },
   });
   return { connection, socket: endpoints[1], genesis };
 }
@@ -85,8 +93,11 @@ export function listen(endpoint, request, update, onState, abort) {
   let timer;
   let heartbeat;
   let ws;
+  const governor = configuredGovernor();
+  const leaseId = crypto.randomUUID();
   function connect() {
     if (stopped) return;
+    if (governor && !governor.streamLease(leaseId, 1, 4, 0)) { timer = setTimeout(connect, 15_000); return; }
     try { ws = new WebSocket(endpoint); }
     catch { timer = setTimeout(connect, delay); delay = Math.min(delay * 2, 30_000); return; }
     let last = Date.now();
@@ -94,6 +105,10 @@ export function listen(endpoint, request, update, onState, abort) {
     ws.addEventListener("message", ({ data }) => {
       last = Date.now();
       try {
+        if (governor && !governor.streamBytes(typeof data === "string" ? Buffer.byteLength(data) : data.size ?? 0, 0)) {
+          ws.close();
+          return;
+        }
         const msg = JSON.parse(data);
         if (msg.id === 1 && !Number.isSafeInteger(msg.result)) { ws.close(); return; }
         if (msg.id === 1) { delay = 1000; onState(true); }
@@ -103,11 +118,12 @@ export function listen(endpoint, request, update, onState, abort) {
     ws.addEventListener("error", () => ws.close());
     ws.addEventListener("close", () => {
       clearInterval(heartbeat);
+      governor?.releaseStream(leaseId);
       onState(false);
       if (!stopped) { timer = setTimeout(connect, delay); delay = Math.min(delay * 2, 30_000); }
     });
     heartbeat = setInterval(() => {
-      if (Date.now() - last > 30_000) ws.close();
+      if (Date.now() - last > 30_000 || (governor && !governor.streamLease(leaseId, 1, 4, 0))) ws.close();
       else if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "getSlot" }));
     }, 10_000);
   }

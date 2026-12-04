@@ -1,9 +1,12 @@
 import { PublicKey, SYSVAR_CLOCK_PUBKEY } from "@solana/web3.js";
+import { readFile } from "node:fs/promises";
 import { DARDO_PROGRAM_ID, dardoInstructions, marketAccounts } from "../../packages/sdk/instructions.ts";
 import { AMM, WSOL } from "./pumpswap.mjs";
 import { discover, relayStep, asBig, RELAY_POLL_MS } from "./relay.mjs";
 import { liveKeeper } from "./keeper.mjs";
 import { devnetSender, helius, listen, pause, requireCluster, signer, sourceReader } from "./runtime.mjs";
+import { configuredGovernor } from "../market-data/governor.mjs";
+import { compatibility, mainnetRead } from "../market-data/source.mjs";
 
 const log = (component, status, details = {}) =>
   console.log(JSON.stringify({ time: new Date().toISOString(), component, status, ...details }));
@@ -94,6 +97,14 @@ async function main() {
 
   const source = helius("mainnet");
   await requireCluster(source);
+  let guard;
+  if (mode === "relay" && (process.env.DARDO_MARKET_DATA_PORT || process.env.DARDO_SOURCE_PINS)) {
+    const pins = JSON.parse(await readFile(process.env.DARDO_SOURCE_PINS, "utf8"));
+    const read = mainnetRead(process.env.HELIUS_API_KEY, configuredGovernor());
+    await read("getGenesisHash", [], 0);
+    guard = compatibility(read, pins);
+    await guard.check();
+  }
   const reader = sourceReader(source.connection);
   const { expected, createdAt, sample } = await discover(reader, base, process.argv[4]);
   log("discovery", sample.depth >= 10_000_000_000n && sample.timestamp - createdAt >= 3600n
@@ -133,6 +144,7 @@ async function main() {
   }, () => {}, state => { wss = state; }, halt.signal);
   try {
     await cycle(mode, async () => {
+      await guard?.check();
       let observation;
       // The confirmed HTTP snapshot must advance the on-chain source slot.
       // A newer WSS hint is not a required minimum for a different RPC node.
@@ -141,6 +153,7 @@ async function main() {
         report: details => { observation = details; },
         readClock: async () => (await target.connection.getAccountInfo(SYSVAR_CLOCK_PUBKEY)).data.readBigInt64LE(32),
         publish: async observation => {
+          await guard?.check();
           const receipt = await sender.submit(await client.updatePrice(market, actor.publicKey, observation));
           log("relay", "published", { ...receipt, sequence: observation.sequence.toString(),
             explorer: `https://explorer.solana.com/tx/${receipt.signature}?cluster=devnet` });

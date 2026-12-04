@@ -1,0 +1,18 @@
+const rawPort = process.env.DARDO_MARKET_DATA_PORT;
+const port = Number(rawPort);
+export const workerRequired = Boolean(rawPort);
+
+export function workerRequest(path: string, params: URLSearchParams = new URLSearchParams(), signal?: AbortSignal) {
+  if (!Number.isSafeInteger(port) || port < 1024 || port > 65535) throw new Error("market_data_unconfigured");
+  const url = new URL(path, `http://127.0.0.1:${port}`);
+  url.search = params.toString();
+  return fetch(url, { cache: "no-store", redirect: "error", signal: signal ?? AbortSignal.timeout(1500) });
+}
+
+export async function exposureAvailable() {
+  if (!workerRequired) return true;
+  try {
+    const reply = await workerRequest("/status");
+    return reply.ok && (await reply.json()).open === true;
+  } catch { return false; }
+}

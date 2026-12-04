@@ -1,0 +1,352 @@
+import { createHash } from "node:crypto";
+import { PublicKey } from "@solana/web3.js";
+import { AMM, PUMP, WSOL, canonicalPool, decodeSnapshot } from "../live/pumpswap.mjs";
+import { assert, decodeSwaps, metadataAddress, migrationProof, tokenMetadata, TROLL, TROLL_MIGRATION, IDL_REVISION } from "./wire.mjs";
+
+const loader = new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
+const genesis = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+const programs = [PUMP, AMM];
+const dataAddresses = programs.map(program => PublicKey.findProgramAddressSync([program.toBuffer()], loader)[0]);
+const global = PublicKey.findProgramAddressSync([Buffer.from("global")], PUMP)[0];
+const finalized = { commitment: "finalized" };
+const methods = new Set(["getGenesisHash", "getMultipleAccounts", "getAccountInfo", "getSignaturesForAddress", "getTransaction", "getBlock", "getSlot", "getBlockTime"]);
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const sha256 = data => createHash("sha256").update(data).digest("hex");
+const signaturePattern = /^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
+const historyPage = 12;
+const known = new Map([[TROLL, TROLL_MIGRATION]]);
+class ProviderError extends Error {
+  constructor(reason, delay) { super(reason); this.delay = delay; }
+}
+
+async function json(response, ceiling) {
+  if (!response.body) throw new Error("missing-response-body");
+  const reader = response.body.getReader();
+  const bytes = [];
+  let length = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.length;
+      assert(length <= ceiling, "rpc-response-too-large");
+      bytes.push(value);
+    }
+    return JSON.parse(Buffer.concat(bytes, length).toString("utf8"));
+  } finally { await reader.cancel().catch(() => {}); }
+}
+
+export function mainnetRead(token, governor, request = fetch) {
+  assert(token && governor, "developer-mainnet-unconfigured");
+  const endpoint = new URL("https://mainnet.helius-rpc.com/");
+  endpoint.searchParams.set("api-key", token);
+  let chainVerified = false, sequence = 0, active = 0, blockedUntil = 0, errors = 0;
+  const inflight = new Map();
+  const queue = [];
+  function drain() {
+    while (active < 4 && queue.length) {
+      const job = queue.shift();
+      active++;
+      void requestRead(job.method, job.params, job.priority, job.deadline).then(job.resolve, job.reject).finally(() => {
+        active--;
+        drain();
+      });
+    }
+  }
+  async function requestRead(method, params, priority, deadline) {
+    const limit = method === "getAccountInfo" ? 8_000_000 : 3_000_000;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (Date.now() >= deadline || Date.now() < blockedUntil) throw new Error("rpc-circuit-open");
+      const deny = governor.take(method, params, priority);
+      if (deny === "credit_budget") throw new Error(deny);
+      if (deny) { await wait(250 + Math.floor(Math.random() * 100)); continue; }
+      try {
+        const id = ++sequence;
+        const res = await request(endpoint, {
+          method: "POST", redirect: "error", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+          signal: AbortSignal.timeout(Math.max(1, Math.min(4000, deadline - Date.now()))),
+        }).catch(() => { throw new ProviderError("mainnet-rpc-transport", 100); });
+        if (!res.ok) {
+          void res.body?.cancel().catch(() => {});
+          if (res.status === 401 || res.status === 403) {
+            blockedUntil = Date.now() + 60_000;
+            throw new Error("mainnet-rpc-http-" + res.status);
+          }
+          const retryAfter = res.headers.get("retry-after");
+          const delay = retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 :
+            retryAfter ? Math.max(0, Date.parse(retryAfter) - Date.now()) : 0;
+          if (res.status === 429 || res.status >= 500) throw new ProviderError("mainnet-rpc-http-" + res.status, delay || 100);
+          throw new Error("mainnet-rpc-http-" + res.status);
+        }
+        const reply = await json(res, limit);
+        assert(reply?.jsonrpc === "2.0" && reply.id === id && (("error" in reply) !== ("result" in reply)), "rpc-envelope");
+        if ([-32005, -32016].includes(reply.error?.code)) throw new ProviderError("mainnet-rpc-busy", 100);
+        assert(!reply.error, "mainnet-rpc-rejected");
+        errors = 0;
+        return reply.result;
+      } catch (error) {
+        if (!(error instanceof ProviderError)) throw error;
+        const delay = Math.max(error.delay, 150 * 2 ** attempt + Math.floor(Math.random() * 100));
+        if (++errors >= 3 || error.delay >= 1000) blockedUntil = Date.now() + Math.max(delay, errors >= 3 ? 5000 : 0);
+        if (attempt === 2 || blockedUntil > Date.now() || Date.now() + delay >= deadline) throw error;
+        await wait(delay);
+      }
+    }
+    throw new Error("rate_budget");
+  }
+
+  return async (method, params = [], priority = 2) => {
+    assert(methods.has(method), "mainnet-read-only");
+    if (!chainVerified && method !== "getGenesisHash") throw new Error("mainnet-genesis-unverified");
+    const key = JSON.stringify([method, params]);
+    if (inflight.has(key)) return inflight.get(key);
+    assert(queue.length < 24, "rpc-queue-full");
+    const task = new Promise((resolve, reject) => {
+      queue.push({ method, params, priority, deadline: Date.now() + 9000, resolve, reject });
+      queue.sort((a, b) => a.priority - b.priority);
+      drain();
+    }).then(result => {
+      if (method === "getGenesisHash") {
+        assert(result === genesis, "wrong-mainnet-genesis");
+        chainVerified = true;
+      }
+      return result;
+    }).finally(() => inflight.delete(key));
+    inflight.set(key, task);
+    return task;
+  };
+}
+
+function info(raw) {
+  if (!raw) return null;
+  assert(raw.data?.[1] === "base64", "invalid-account-encoding");
+  return { ...raw, owner: new PublicKey(raw.owner), data: Buffer.from(raw.data[0], "base64") };
+}
+
+export function compatibility(rpc, pins, clock = Date.now) {
+  const verified = new Map();
+  let previousSlot = 0;
+  let checking;
+  const source = async (capture = false) => {
+    const response = await rpc("getMultipleAccounts", [[...programs, ...dataAddresses].map(String),
+      { ...finalized, minContextSlot: previousSlot, encoding: "base64", dataSlice: { offset: 0, length: 45 } }], 1);
+    assert(Number.isSafeInteger(response.context.slot) && response.context.slot >= previousSlot, "stale-compatibility-context");
+    previousSlot = response.context.slot;
+    const results = [];
+    for (const [i, program] of programs.entries()) {
+      const executable = info(response.value[i]), data = info(response.value[i + 2]), address = dataAddresses[i];
+      assert(executable?.owner.equals(loader) && executable.executable && executable.data.length === 36 &&
+        executable.data.readUInt32LE(0) === 2 && executable.data.subarray(4).equals(address.toBuffer()), "wrong-source-program");
+      assert(data?.owner.equals(loader) && !data.executable && data.data.length === 45 &&
+        data.data.readUInt32LE(0) === 3 && data.data[12] <= 1, "wrong-source-programdata");
+      const slot = Number(data.data.readBigUInt64LE(4));
+      assert(Number.isSafeInteger(slot) && slot <= previousSlot, "invalid-deployment-slot");
+      const authority = data.data[12] === 1 ? new PublicKey(data.data.subarray(13, 45)).toBase58() : null;
+      const pin = pins?.[program.toBase58()];
+      const identity = { program: program.toBase58(), programData: address.toBase58(), slot, authority, idl: IDL_REVISION };
+      const old = verified.get(program.toBase58());
+      if (!capture) assert(pin && pin.slot === slot && pin.authority === authority && pin.programData === identity.programData &&
+        pin.idl === IDL_REVISION && /^[a-f0-9]{64}$/.test(pin.payloadSha), "unapproved-program-revision");
+      let payloadSha = old?.payloadSha;
+      if (capture || !payloadSha) {
+        const full = await rpc("getAccountInfo", [address.toBase58(), { ...finalized, minContextSlot: previousSlot, encoding: "base64" }], 1);
+        const bytes = info(full.value);
+        assert(full.context.slot >= previousSlot && bytes?.owner.equals(loader) && !bytes.executable &&
+          bytes.data.length > 49 && bytes.data.subarray(0, 45).equals(data.data) &&
+          bytes.data.subarray(45, 49).equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46])), "source-elf-changed");
+        payloadSha = sha256(bytes.data.subarray(45));
+      }
+      if (!capture) assert(payloadSha === pin.payloadSha, "source-elf-mismatch");
+      const result = { ...identity, payloadSha };
+      if (!capture) verified.set(identity.program, result);
+      results.push(result);
+    }
+    return { context: previousSlot, checkedAt: clock(), revisions: results };
+  };
+  return { check: () => checking ??= source().finally(() => { checking = undefined; }), fingerprint: () => source(true) };
+}
+
+export function sourceEngine(rpc, store, guard, changed = () => {}) {
+  const blockOrder = new Map();
+  const resolving = new Map();
+  let health = null, retryAt = 0;
+  async function verify(force = false) {
+    if (!force && health && Date.now() - health.checkedAt < 5000) return health;
+    health = null;
+    health = await guard.check();
+    return health;
+  }
+  const tx = signature => rpc("getTransaction", [signature, { ...finalized, encoding: "json", maxSupportedTransactionVersion: 0 }], 2);
+  const history = (address, cursor, floor, priority) => rpc("getSignaturesForAddress",
+    [address, { ...finalized, minContextSlot: floor, before: cursor ?? undefined, limit: historyPage }], priority);
+  const receipt = async row => {
+    assert(signaturePattern.test(row.signature), "invalid-receipt-signature");
+    const item = await tx(row.signature);
+    assert(item?.slot === row.slot, "missing-finalized-receipt");
+    return item;
+  };
+  const proofFrom = async signature => migrationProof(await tx(signature), signature);
+  async function register(proof) {
+    if (store.market(proof.mint)) return store.market(proof.mint);
+    const expected = canonicalPool(new PublicKey(proof.mint));
+    const keys = [expected.pool, expected.base, WSOL, expected.baseVault, expected.quoteVault, expected.global, metadataAddress(proof.mint)];
+    const snapshot = await rpc("getMultipleAccounts", [keys.map(String),
+      { ...finalized, minContextSlot: Math.max((await verify()).context, proof.slot), encoding: "base64" }], 3);
+    assert(snapshot.context.slot >= proof.slot, "pool-predates-migration");
+    const values = snapshot.value.map(info);
+    const { decimals, mark, depth, base, sol } = decodeSnapshot(expected, values);
+    const item = { ...proof, ...tokenMetadata(values[6], proof.mint), decimals,
+      reference: { price: String(mark), depth: String(depth), base: String(base), quote: String(sol), slot: snapshot.context.slot } };
+    store.register(item);
+    changed(proof.mint);
+    return item;
+  }
+
+  async function resolve(mint) {
+    const existing = store.market(mint);
+    if (existing) return existing;
+    if (resolving.has(mint)) return resolving.get(mint);
+    assert(resolving.size < 4 && retryAt <= Date.now(), "discovery-busy");
+    const task = (async () => {
+      const checked = await verify();
+      const pool = canonicalPool(new PublicKey(mint)).pool.toBase58();
+      const seed = known.get(mint);
+      if (seed) {
+        const proofs = await proofFrom(seed);
+        const match = proofs.find(proof => proof.mint === mint && proof.pool === pool);
+        return match ? register(match) : null;
+      }
+      let before;
+      for (let page = 0; page < 3; page++) {
+        const rows = await history(pool, before, checked.context, 3);
+        for (const row of rows.slice(-3).reverse()) {
+          if (row.err) continue;
+          const result = migrationProof(await receipt(row), row.signature).find(proof => proof.mint === mint);
+          if (result) return register(result);
+        }
+        if (rows.length < historyPage) return null;
+        before = rows.at(-1).signature;
+      }
+      return null;
+    })().catch(error => {
+      retryAt = Date.now() + 4000;
+      throw error;
+    }).finally(() => resolving.delete(mint));
+    resolving.set(mint, task);
+    return task;
+  }
+
+  async function getOrder(slot, signature) {
+    let row = blockOrder.get(slot);
+    if (!row) {
+      const block = await rpc("getBlock", [slot, { ...finalized, transactionDetails: "signatures", rewards: false }], 2);
+      assert(Array.isArray(block?.signatures) && block.signatures.length <= 25000, "missing-block-order");
+      row = new Map(block.signatures.map((sig, offset) => [sig, offset]));
+      if (blockOrder.size >= 32) blockOrder.delete(blockOrder.keys().next().value);
+      blockOrder.set(slot, row);
+    }
+    const index = row.get(signature);
+    assert(index !== undefined, "receipt-not-in-finalized-block");
+    return index;
+  }
+
+  async function page(address, key, checked, consume) {
+    const old = store.get(key) ?? {};
+    const watermark = old.flight?.watermark ?? await rpc("getSlot", [finalized], 2);
+    assert(Number.isSafeInteger(watermark) && (old.flight || watermark >= checked.context), "invalid-finalized-watermark");
+    const rows = await history(address, old.flight?.before, Math.max(watermark, checked.context), key.startsWith("sync:") ? 2 : 3);
+    assert(Array.isArray(rows) && rows.length <= historyPage && rows.every(row => signaturePattern.test(row.signature)), "invalid-history");
+    const anchor = rows.findIndex(row => row.signature === old.head);
+    const unseen = anchor < 0 ? rows : rows.slice(0, anchor);
+    const oldest = unseen.at(-1);
+    const first = old.flight?.head ?? rows[0]?.signature ?? old.head ?? null;
+    const caughtUp = anchor >= 0 || (!old.head && !old.flight) || (!old.head && rows.length < historyPage);
+    const exhausted = !caughtUp && rows.length < historyPage;
+    if (exhausted) throw new Error("history-anchor-unavailable");
+    const clock = caughtUp ? await rpc("getBlockTime", [watermark], 2) : null;
+    if (caughtUp) assert(Number.isSafeInteger(clock) && clock > 0, "unavailable-block-time");
+    const next = caughtUp ? { head: first, watermark } :
+      { ...old, flight: { before: oldest.signature, head: first, watermark } };
+    const events = await consume(unseen);
+    return { next, caughtUp, oldest, clock, events };
+  }
+
+  async function sync(mint) {
+    const item = store.market(mint);
+    assert(item, "unknown-market");
+    const key = `sync:${mint}`;
+    try {
+      const checked = await verify();
+      const result = await page(item.pool, key, checked, async rows => {
+        const output = [];
+        for (const row of rows) {
+          if (row.err) continue;
+          const observation = await receipt(row);
+          // Unknown older versions are kept outside this decoder's verified coverage.
+          assert(observation.slot >= checked.revisions[1].slot, "historical-program-revision-unverified");
+          output.push(...decodeSwaps(observation, row.signature, item, await getOrder(row.slot, row.signature)));
+        }
+        return output;
+      });
+      await verify(true);
+      const prior = store.get(`coverage:${mint}`);
+      const since = prior?.since ?? (Number.isSafeInteger(result.oldest?.blockTime) ? result.oldest.blockTime + 1 : result.clock);
+      store.apply(mint, result.events, { since, through: result.clock ?? prior?.through ?? null,
+        gap: !result.caughtUp, verifiedAt: result.caughtUp ? Date.now() : prior?.verifiedAt ?? null }, result.next);
+      if (!prior && result.oldest) store.set(`backfill:${mint}`, { before: result.oldest.signature });
+      if (result.events.length || !prior || prior.gap !== !result.caughtUp) changed(mint);
+      return { events: result.events.length, caughtUp: result.caughtUp };
+    } catch (error) {
+      const prior = store.get(`coverage:${mint}`);
+      if (prior) store.set(`coverage:${mint}`, { ...prior, verifiedAt: null, gap: true });
+      changed(mint);
+      throw error;
+    }
+  }
+
+  async function backfill(mint) {
+    const item = store.market(mint);
+    const progress = store.get(`backfill:${mint}`);
+    const coverage = store.get(`coverage:${mint}`);
+    if (!item || !progress?.before || progress.done || !coverage || coverage.gap) return;
+    const checked = await verify();
+    const rows = await history(item.pool, progress.before, checked.context, 4);
+    const eligible = rows.filter(row => row.slot >= checked.revisions[1].slot);
+    const events = [];
+    for (const row of eligible) {
+      if (row.err) continue;
+      events.push(...decodeSwaps(await receipt(row), row.signature, item, await getOrder(row.slot, row.signature)));
+    }
+    await verify(true);
+    const oldest = eligible.at(-1);
+    const finished = rows.length < historyPage || eligible.length !== rows.length;
+    const since = Number.isSafeInteger(oldest?.blockTime) ? Math.min(coverage.since, oldest.blockTime + 1) : coverage.since;
+    store.apply(mint, events, { ...coverage, since }, store.get(`sync:${mint}`));
+    store.set(`backfill:${mint}`, { before: rows.at(-1)?.signature ?? progress.before, done: finished });
+    changed(mint);
+  }
+
+  async function discover() {
+    const checked = await verify();
+    const read = await rpc("getAccountInfo", [global.toBase58(), { ...finalized, minContextSlot: checked.context,
+      encoding: "base64", dataSlice: { offset: 0, length: 145 } }], 3);
+    const data = info(read.value);
+    assert(data?.owner.equals(PUMP) && !data.executable && data.data.length === 145 &&
+      data.data.subarray(0, 8).equals(Buffer.from([167,232,232,177,200,108,114,127])), "unknown-pump-global");
+    const address = new PublicKey(data.data.subarray(113, 145)).toBase58();
+    const key = `migrations:${address}`;
+    const result = await page(address, key, checked, async rows => {
+      for (const row of rows) {
+        if (row.err) continue;
+        for (const proof of migrationProof(await receipt(row), row.signature)) {
+          await register(proof);
+        }
+      }
+      return [];
+    });
+    store.set(key, result.next);
+    return { caughtUp: result.caughtUp, cursor: result.next.head };
+  }
+  return { resolve, sync, backfill, discover, verify, healthy: () => Boolean(health && Date.now() - health.checkedAt < 15_000) };
+}

@@ -23,7 +23,7 @@ function atSlot(value: unknown) {
   requireRpc(value === undefined || validSlot(value));
 }
 
-export function createGateway(upstream: ReturnType<typeof heliusTransport>) {
+export function createGateway(upstream: ReturnType<typeof heliusTransport>, allowOpen?: () => Promise<boolean>) {
   // Keep the same wire from being submitted twice by this process, including after an ambiguous result.
   const submitted = new Map<string, number>();
   return async (raw: unknown, signal?: AbortSignal) => {
@@ -77,7 +77,7 @@ export function createGateway(upstream: ReturnType<typeof heliusTransport>) {
         requireRpc(params.length === 2);
         const config = confirmed(options, "encoding", "sigVerify", "replaceRecentBlockhash");
         requireRpc(config.encoding === "base64" && typeof config.sigVerify === "boolean" && config.replaceRecentBlockhash === false);
-        await validatePacket(connection, value, config.sigVerify);
+        await validatePacket(connection, value, config.sigVerify, allowOpen);
         break;
       }
       case "sendTransaction": {
@@ -85,7 +85,7 @@ export function createGateway(upstream: ReturnType<typeof heliusTransport>) {
         const config = object(options, ["encoding", "maxRetries", "preflightCommitment", "minContextSlot"]);
         requireRpc(config.encoding === "base64" && config.maxRetries === 2 && config.preflightCommitment === "confirmed" &&
           validSlot(config.minContextSlot));
-        const packet = await validatePacket(connection, value, true);
+        const packet = await validatePacket(connection, value, true, allowOpen);
         requireRpc(packet);
         const id = encodeSignature(packet.signature);
         for (const [key, expires] of submitted) if (expires <= Date.now()) submitted.delete(key);

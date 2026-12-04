@@ -1,5 +1,6 @@
 import { Connection } from "@solana/web3.js";
 import { DEVNET_GENESIS } from "../../r07/live/devnet.ts";
+import { configuredGovernor } from "../../../../../services/market-data/governor.mjs";
 import { terminalDiagnostics } from "./diagnostics.ts";
 
 export class RpcFailure extends Error {
@@ -121,7 +122,11 @@ export function heliusTransport(endpoint: URL, request: typeof fetch = fetch, bu
       overall.throwIfAborted();
       const fetchStarted = performance.now();
       try {
-        budget(call.method);
+        const global = configuredGovernor();
+        if (global) {
+          const denied = global.take(call.method, call.params, 1);
+          if (denied) throw new RpcFailure(429, "local_budget");
+        } else budget(call.method);
       } catch (error) {
         measure(call.method, fetchStarted, "local_budget");
         throw error;

@@ -15,5 +15,6 @@ __pycache__/
 *.tsbuildinfo
 *.log
 .toolchain/
+.dardo-data/
 
 next-env.d.ts

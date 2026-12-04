@@ -79,21 +79,22 @@ async function reviewedMessage(connection: Connection, message: Message) {
       default: throw new RpcFailure(-32602, "invalid_parameters");
     }
   }
-  return withReviewedBudget(unsigned).compileMessage();
+  return { approved: withReviewedBudget(unsigned).compileMessage(), opens: decoded.some(item => item.name === "openPosition") };
 }
 
-export async function validatePacket(connection: Connection, value: unknown, signed: boolean) {
+export async function validatePacket(connection: Connection, value: unknown, signed: boolean, allowOpen?: () => Promise<boolean>) {
   const wire = fromBase64(value);
   const { transaction, message } = decodeLegacyPacket(wire);
-  const approved = await reviewedMessage(connection, message);
-  if (signed) return verifyWalletWire(approved, wire, approved.accountKeys[0], true);
-  requireRpc(transaction.signatures.every(sig => !sig.some(Boolean)) && Buffer.from(approved.serialize()).equals(message.serialize()));
-  return null;
+  const { approved, opens } = await reviewedMessage(connection, message);
+  const packet = signed ? verifyWalletWire(approved, wire, approved.accountKeys[0], true) : null;
+  if (!signed) requireRpc(transaction.signatures.every(sig => !sig.some(Boolean)) && Buffer.from(approved.serialize()).equals(message.serialize()));
+  if (opens && allowOpen && !await allowOpen()) throw new RpcFailure(503, "opening_suspended");
+  return packet;
 }
 
 export async function validateFeeMessage(connection: Connection, value: unknown) {
   const wire = fromBase64(value);
   const message = Message.from(wire);
   requireRpc(wire.equals(message.serialize()));
-  validateReviewedMessage(await reviewedMessage(connection, message), message, true);
+  validateReviewedMessage((await reviewedMessage(connection, message)).approved, message, true);
 }
