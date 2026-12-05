@@ -14,6 +14,8 @@ const schema = `
   CREATE TABLE IF NOT EXISTS discovery_quarantine (mint TEXT PRIMARY KEY, revision TEXT NOT NULL, reason TEXT NOT NULL, checked INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS historical_fx (signature TEXT NOT NULL,slot INTEGER NOT NULL,time INTEGER NOT NULL,published INTEGER NOT NULL,usd REAL NOT NULL,PRIMARY KEY(signature,published));
   CREATE INDEX IF NOT EXISTS historical_fx_slot ON historical_fx(slot DESC,published DESC);
+  CREATE TABLE IF NOT EXISTS historical_fx_gaps (signature TEXT PRIMARY KEY,slot INTEGER NOT NULL,time INTEGER NOT NULL,reason TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS historical_fx_gaps_slot ON historical_fx_gaps(slot);
   CREATE TABLE IF NOT EXISTS historical_supply_changes (mint TEXT NOT NULL,signature TEXT NOT NULL,slot INTEGER NOT NULL,delta TEXT NOT NULL,PRIMARY KEY(mint,signature));
   CREATE INDEX IF NOT EXISTS historical_supply_slot ON historical_supply_changes(mint,slot);
   CREATE TABLE IF NOT EXISTS receipt_audit (mint TEXT NOT NULL,signature TEXT NOT NULL,slot INTEGER NOT NULL,time INTEGER,state TEXT NOT NULL,reason TEXT,PRIMARY KEY(mint,signature));
@@ -72,6 +74,8 @@ export function storeAt(path) {
   const quarantine = db.prepare("INSERT OR REPLACE INTO discovery_quarantine VALUES(?,?,?,?)");
   const trimQuarantine = db.prepare("DELETE FROM discovery_quarantine WHERE mint IN (SELECT mint FROM discovery_quarantine ORDER BY checked DESC, mint LIMIT -1 OFFSET 128)");
   const putFx=db.prepare("INSERT OR IGNORE INTO historical_fx VALUES(?,?,?,?,?)");
+  const putFxGap=db.prepare("INSERT OR REPLACE INTO historical_fx_gaps VALUES(?,?,?,?)");
+  const fxGap=db.prepare("SELECT 1 AS gap FROM historical_fx_gaps WHERE slot>=? AND slot<=? LIMIT 1");
   const putSupply=db.prepare("INSERT OR IGNORE INTO historical_supply_changes VALUES(?,?,?,?)");
   const supplyRows=db.prepare("SELECT slot,delta,1 AS changed FROM historical_supply_changes WHERE mint=? AND slot<=? ORDER BY slot DESC");
   const fxAt=db.prepare("SELECT slot,time,published AS publishTime,usd FROM historical_fx WHERE slot<? AND time<=? AND time>=? AND published<=? ORDER BY slot DESC,published DESC LIMIT 1");
@@ -145,10 +149,11 @@ export function storeAt(path) {
       putFx.run("account:"+fx.context,fx.context,fx.observedTime,fx.publishTime,fx.usd);
       set("sol-usd",fx);
     },
-    commitHistoricalUsd(key,checkpoint,samples,mint,changes){
+    commitHistoricalUsd(key,checkpoint,samples,mint,changes,gaps=[]){
       db.exec("BEGIN IMMEDIATE");
       try{
         for(const x of samples)putFx.run(x.signature,x.slot,x.time,x.publishTime,x.usd);
+        for(const x of gaps)putFxGap.run(x.signature,x.slot,x.time,x.reason);
         for(const x of changes)putSupply.run(mint,x.signature,x.slot,x.delta);
         set(key,checkpoint);db.exec("COMMIT");
       }catch(error){db.exec("ROLLBACK");throw error;}
@@ -206,7 +211,7 @@ export function storeAt(path) {
         let values=[],ok=true;
         for(const event of trades){
           const fx=fxAt.get(event.slot,event.time,event.time-120,event.time);
-          const value=usdTrade(event,fx,supplyAt(anchor,event.slot,changes),item.decimals);
+          const value=fx&&!fxGap.get(fx.slot,event.slot)?usdTrade(event,fx,supplyAt(anchor,event.slot,changes),item.decimals):null;
           if(value===null){ok=false;break;}values.push(value);
         }
         if(ok&&values.length)usdCandles.push({time:candle.time,open:values[0],close:values.at(-1),high:values.reduce((a,b)=>Math.max(a,b)),low:values.reduce((a,b)=>Math.min(a,b)),trades:candle.trades,quote:candle.quote});
