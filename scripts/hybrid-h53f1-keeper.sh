@@ -43,6 +43,8 @@ if [[ "$MODE" != preflight ]]; then
 fi
 node --check services/hybrid/keeper-devnet.mjs
 node --check services/hybrid/keeper-devnet-transport.mjs
+node --check services/hybrid/keeper-transient.mjs
+if [[ "$MODE" == run ]]; then node --test tests/hybrid/keeper-transient.test.mjs; fi
 if [[ "$MODE" == preflight ]]; then
  node --test tests/hybrid/keeper-devnet-transport.test.mjs
 fi
