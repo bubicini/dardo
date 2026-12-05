@@ -36,6 +36,7 @@ case "$1" in
   node --experimental-strip-types services/deploy/hybrid-flat-pilot-readiness.mjs
   ;;
  --market-data)
+  export DARDO_PARTIAL_HISTORY=1
   unset DARDO_MARKET_STREAM DARDO_NATIVE_CATALOG DARDO_CATALOG_MINTS DARDO_ARCHIVAL_LOOKUP
   test -f "$DARDO_SOURCE_PINS"
   # Separate read-only market-worker lock; never hold the oracle or keeper lock.
