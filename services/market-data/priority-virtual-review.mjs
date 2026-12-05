@@ -7,6 +7,7 @@ import {canonicalPool,decodeObservationSnapshot,WSOL,TOKEN,TOKEN_2022} from "../
 import {compatibility,mainnetRead} from "./source.mjs";
 import {configuredGovernor} from "./governor.mjs";
 import {assert,decodeSwaps,migrationProof} from "./wire.mjs";
+import {compileAdaptivePolicy,capacityAtMinimum} from "./adaptive-capacity.mjs";
 const seeds=[["CLAUDIA","2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM","2gzXesHDnraUbvf84sYD5AcZSq8kN7oF4d3E2rStEBsSNRLmNzudszaswx7giun7qHxrLWMJG1tn88X5BnR7Jk8X"],["mihao","4CxjZyMNoF1p6eXHXHv1TWpS2X47CuUmLwtGe18spump","C1A9TU1DwLJdRfpYhcuc9R8PuCD6LbNfJeV2pdK75hWjQz4LiM7tYtG9yqP4Cy5akpVSWik6yQR9UwpMqpd3rmw"],["NIO","7SL2VnfYsChvog5oQY9Nmtqu1wceaMiQzWoqoLQpump","21TaVwa3XV4WkTKZ11vDorvzhDrHS5Mfy9MHh75deJ4AYCeyebFfHc5eE8BT5ZHoxSkwJyb8jLqouxVdTvS3xgXi"]];
 const emit=(kind,x={})=>console.log(JSON.stringify({kind,...x},(_,v)=>typeof v==="bigint"?String(v):v));
 const safe=e=>/^[a-z0-9-]{1,100}$/.test(e?.message??"")?e.message:"candidate-review-failed";
@@ -50,7 +51,10 @@ try{
     }catch(e){const why=safe(e);exclusions[why]=(exclusions[why]??0)+1;}
    }
    const actual=events.filter(e=>e.observationOnly&&e.amountProof==="spl-cpi");
-   const row={symbol,mint,pool:proof.pool,sourceSlot:snap.context.slot,depth:String(obs.depth),mark:String(obs.mark),age:now-proof.time,checked,events:events.length,positiveVirtualEvents:actual.length,buys:actual.filter(e=>e.side==="buy").length,sells:actual.filter(e=>e.side==="sell").length,exclusions,initialDepthScreen:obs.depth>=10000000000n,executionAuthorized:false};
+   const riskInput={depth:obs.depth,age:BigInt(now-proof.time),capital:200000000n,sourceCap:10};
+   const proposal=compileAdaptivePolicy(riskInput);
+   const capacity=capacityAtMinimum({...riskInput,...proposal,volatility:100n,active:true,oracleHealthy:true});
+   const row={symbol,mint,pool:proof.pool,sourceSlot:snap.context.slot,depth:String(obs.depth),mark:String(obs.mark),age:now-proof.time,checked,events:events.length,positiveVirtualEvents:actual.length,buys:actual.filter(e=>e.side==="buy").length,sells:actual.filter(e=>e.side==="sell").length,exclusions,adaptiveScenario:{assumedLpCapital:"200000000",assumedVolatilityBps:"100",capacity,depthFloor:String(proposal.depthFloor),reason:proposal.reason},executionAuthorized:false};
    rows.push(row);
    emit("PRIORITY_VIRTUAL_CANDIDATE",row);
    writeFileSync(join(dir,mint+"-events.json"),JSON.stringify({market,events,row}));

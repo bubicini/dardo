@@ -131,6 +131,24 @@ mod tests {
         assert!(!adaptive_allowed(MarketRisk{age:2_591_999,..m},Side::Long,100*s,200*s,100,&l));
     }
 
+    // The existing explicit policy ABI can admit thin markets without the legacy
+    // fixed depth tiers. These are illustrative candidate limits, not deployment.
+    #[test]
+    fn bounded_small_market_policy_accepts_small_orders_but_not_excess_risk() {
+        let l=ProfitLimits{max_position_reserve:10_000_000,max_total_reserved:20_000_000,
+            max_position_notional:20_000_000,max_gross_oi:80_000_000,max_skew:40_000_000,
+            min_depth:400_000_000,min_age:3600,max_volatility_bps:500,max_leverage:2,utilization_bps:3000};
+        let m=MarketRisk{capital:200_000_000,reserved:0,long_oi:0,short_oi:0,depth:800_000_000,
+            age:21600,volatility_bps:400,global_cap:100,market_cap:2,source_cap:10,healthy:true};
+        for side in [Side::Long,Side::Short] {
+            assert_eq!(leverage_limit(m,side,20_000_000,10_000_000),0);
+            assert!(adaptive_allowed(m,side,20_000_000,10_000_000,2,&l));
+            assert!(!adaptive_allowed(m,side,30_000_000,10_000_000,3,&l));
+            assert!(!adaptive_allowed(MarketRisk{depth:l.min_depth-1,..m},side,20_000_000,10_000_000,2,&l));
+            assert!(!adaptive_allowed(MarketRisk{reserved:11_000_000,..m},side,20_000_000,10_000_000,2,&l));
+        }
+    }
+
     #[test]
     fn each_tier_uses_projected_limits() {
         let sol = LAMPORTS_PER_SOL;

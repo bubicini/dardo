@@ -20,3 +20,5 @@ test("Stonk candidate remains separate from PumpSwap proof and cannot execute",(
  const seed=MARKET_SEEDS[4],r=screenCommercial([seed],[{...pool,baseToken:{address:seed.mint},dexId:"raydium",quoteToken:{address:MARKET_SEEDS[3].mint}}],now)[0];
  assert.equal(r.commercialPass,true);assert.equal(r.best.solQuoted,false);assert.equal(r.nativeAdapter,"raydium-or-other-venue-proof-required");assert.equal(r.executionAuthorized,false);
 });
+
+test("50k discovery band is not execution authorization",async()=>{const {discoveryBand}=await import("../../services/market-data/commercial-rank.mjs");assert.equal(discoveryBand(50000,false),"exploratory");assert.equal(discoveryBand(49999,false),"unranked");assert.equal(discoveryBand(null,false),"unranked");assert.equal(discoveryBand(1000000,true),"priority");});
