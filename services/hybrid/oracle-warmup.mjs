@@ -26,7 +26,7 @@ const pin={slot:529699715,authority:APPROVED.upgrade,elfLength:1133984,capacity:
 const market=new PublicKey("6tHufjgeaZdhTvDqSv1aMGBEVz69isf1aEavZqfY8WgB"),mint=new PublicKey(CANDIDATE.mint),publisher=new PublicKey(APPROVED.oracle);
 const a=hybridMarketAccounts(market,"live"),source=PublicKey.findProgramAddressSync([Buffer.from("source-config"),market.toBuffer()],HYBRID_PROGRAM_ID)[0];
 const root=join(homedir(),".dardo-custody"),dir=join(root,"hybrid-candidate-stage-v1"),journal=join(dir,"oracle-warmup-v1.jsonl");
-const MAX_WRITES=360,MAX_FEE=10000,MAX_MS=30*60*1000;
+const INITIAL_MAX_WRITES=360,EXTENDED_MAX_WRITES=600,MAX_FEE=10000,MAX_MS=30*60*1000;
 // One client submission per signature, with bounded RPC leader forwarding.
 const RPC_FORWARD_RETRIES=2;
 const halt=new AbortController();
@@ -37,7 +37,7 @@ function privatePath(p,d=false){const s=lstatSync(p);assert.ok((d?s.isDirectory(
 function append(row){const fd=openSync(journal,"a",0o600);try{writeFileSync(fd,JSON.stringify(row)+"\n");fsyncSync(fd);}finally{closeSync(fd);}}
 let phase="startup";
 async function main(){
- const mode=process.argv[2];assert.ok(["warmup","resume","transition","reconcile"].includes(mode)&&process.argv.length===3,"Explicit mode required");
+ const mode=process.argv[2];assert.ok(["warmup","resume","transition","extend","reconcile"].includes(mode)&&process.argv.length===3,"Explicit mode required");
  privatePath(root,true);privatePath(dir,true);privatePath(join(dir,"bootstrap-finalized.json"));
  const boot=JSON.parse(readFileSync(join(dir,"bootstrap-finalized.json"),"utf8"));
  assert.equal(boot.finalizedSlot,529705115);assert.equal(boot.master,a.master.toBase58());assert.equal(boot.bucket,a.bucket.toBase58());assert.equal(boot.hybridActivated,false);
@@ -117,7 +117,7 @@ async function main(){
   log("H53E1_EXPIRED_NO_FEED_EFFECT",proof);return true;
  }
  phase="journal-reconciliation";
- if(mode==="reconcile"||mode==="resume"||mode==="transition"){
+ if(mode==="reconcile"||mode==="resume"||mode==="transition"||mode==="extend"){
   assert.ok(intents.size>0,"No oracle intent");
   for(const row of intents.values())if(!terminal(row)){
    if(!await recoverExpired(row)&&!await waitReceipt(row,true)&&!await recoverExpired(row)){log("H53E1_UNRESOLVED",{signature:row.signature,sequence:row.sequence});process.exitCode=2;return;}
@@ -125,7 +125,10 @@ async function main(){
   log("H53E1_ORACLE_JOURNAL_RECONCILED",{intents:intents.size,finalized:[...receipts.values()].filter(x=>x.kind==="finalized").length,expired:[...receipts.values()].filter(x=>x.kind==="expired").length});if(mode==="reconcile")return;
  }
  if(mode==="warmup")assert.ok(!existsSync(journal),"Existing warmup journal; reconcile or resume explicitly");
- assert.ok(intents.size<MAX_WRITES,"Warmup write budget exhausted");
+ const transition=mode==="transition"||mode==="extend";
+ const hardMax=mode==="extend"?EXTENDED_MAX_WRITES:INITIAL_MAX_WRITES;
+ if(mode==="extend")assert.ok(intents.size>=331,"Original tranche not near exhaustion");
+ assert.ok(intents.size<hardMax,"Warmup write budget exhausted");
  const prior=latestFinalized();
  const lastAttempt=[...intents.values()].at(-1);
  if(lastAttempt)stateFloor=Math.max(stateFloor,receipts.get(lastAttempt.signature).slot);
@@ -139,7 +142,7 @@ async function main(){
  const reader=sourceReader(main.connection),{expected,createdAt,sample}=await discover(reader,mint,CANDIDATE.migration,{standardOnly:true,baseProgram:TOKEN});
  assert.equal(expected.pool.toBase58(),CANDIDATE.pool);assert.equal(createdAt,1745173826n);
  assert.ok(sample.depth>=10000000000n,"Source depth below pilot floor");
- const transitionGuard=createOracleTransitionGuard({allowTransition:mode==="transition"});
+ const transitionGuard=createOracleTransitionGuard({allowTransition:transition});
  async function state(){
   const {result:{context,value},now}=await readCoherentOracleBatch({
    minimum:Math.max(stateFloor,checked.context),
@@ -163,16 +166,19 @@ async function main(){
  phase="initial-state";
  const before=await state();
  if(prior)assert.ok(bi(before.feed.latest.sequence)===BigInt(prior.sequence)&&bi(before.feed.sourceSlot)===BigInt(prior.sourceSlot),"Finalized journal/feed mismatch");
- assert.ok(before.balance>=(MAX_WRITES-intents.size)*MAX_FEE+20000000,"Insufficient oracle balance for bounded warmup and 0.02 SOL floor");
- log("H53E1_WARMUP_QUOTE",{balance:before.balance,sourceDepth:sample.depth,assessment:before.assessment,maxMinutes:30,previousWrites:intents.size,remainingWrites:MAX_WRITES-intents.size,maxWrites:MAX_WRITES,maxFeeLamports:MAX_FEE,maximumFees:(MAX_WRITES-intents.size)*MAX_FEE,rpcForwardRetries:RPC_FORWARD_RETRIES,hybridActivated:before.hybridActivated,bucketActive:before.bucketActive,transitionAllowed:mode==="transition"});
+ // Reuse the same cumulative journal: no reset, no automatic renewal or top-up.
+ const affordable=Math.floor(Math.max(0,before.balance-20000000)/MAX_FEE);
+ const maxWrites=mode==="extend"?Math.min(hardMax,intents.size+affordable):hardMax;
+ assert.ok(maxWrites>intents.size&&before.balance>=(maxWrites-intents.size)*MAX_FEE+20000000,"Insufficient oracle balance for bounded warmup and 0.02 SOL floor");
+ log("H53E1_WARMUP_QUOTE",{balance:before.balance,sourceDepth:sample.depth,assessment:before.assessment,maxMinutes:30,previousWrites:intents.size,remainingWrites:maxWrites-intents.size,maxWrites,hardMaxWrites:hardMax,maxFeeLamports:MAX_FEE,maximumFees:(maxWrites-intents.size)*MAX_FEE,rpcForwardRetries:RPC_FORWARD_RETRIES,hybridActivated:before.hybridActivated,bucketActive:before.bucketActive,transitionAllowed:transition});
  assert.ok(process.stdin.isTTY,"Owner approval required");
  const rl=createInterface({input:process.stdin,output:process.stdout});
- try{const consent=mode==="transition"?"CONTINUE_DEVNET_TROLL_ORACLE":"WARMUP_DEVNET_TROLL";assert.equal(await rl.question("Authorize only TROLL Devnet price updates with at most two RPC forwarding retries of the identical packet; no activation or trading consent. Type "+consent+": "),consent);}finally{rl.close();}
+ try{const consent=mode==="extend"?"EXTEND_DEVNET_TROLL_ORACLE_"+maxWrites:transition?"CONTINUE_DEVNET_TROLL_ORACLE":"WARMUP_DEVNET_TROLL";assert.equal(await rl.question("Authorize only TROLL Devnet price updates with at most two RPC forwarding retries of the identical packet; no activation or trading consent. Type "+consent+": "),consent);}finally{rl.close();}
  privatePath(join(root,"dardo-oracle-keypair.json"));const actor=await signer("oracle");assert.ok(actor.publicKey.equals(publisher));
  if(mode==="warmup"){const fd=openSync(journal,"wx",0o600);fsyncSync(fd);closeSync(fd);const d=openSync(dir,"r");fsyncSync(d);closeSync(d);}
  const deadline=Date.now()+MAX_MS;let count=intents.size,ready=false,latestAttempt=lastAttempt,lastConfirmed=prior?{sequence:BigInt(prior.sequence),sourceSlot:BigInt(prior.sourceSlot)}:null;
  let consecutive=0,totalRecoveries=0,lastRoute=before.hybridActivated;
- while(!halt.signal.aborted&&Date.now()<deadline&&count<MAX_WRITES){
+ while(!halt.signal.aborted&&Date.now()<deadline&&count<maxWrites){
   const start=Date.now();
   try{
   phase="deployment-check";
@@ -225,7 +231,7 @@ async function main(){
   const eligible=q.status==="Active"&&q.depth>=10000000000n&&q.age>=2592000n&&q.volatility<=25n&&q.spotFast<=10n&&q.fastSlow<=20n;
   if(after.hybridActivated!==lastRoute){lastRoute=after.hybridActivated;log("H53E2_ORACLE_ROUTE_TRANSITION_OBSERVED",{context:after.context,hybridActivated:lastRoute,bucketActive:after.bucketActive});}
   log("H53E1_ORACLE_TICK",{published:landed,observation,assessment:q,eligible,writes:count,balance:after.balance,hybridActivated:after.hybridActivated,bucketActive:after.bucketActive});
-  if(eligible&&!ready){ready=true;log(mode==="transition"?"HYBRID_H53E2_TRANSITION_ORACLE_WINDOW_PASS":"HYBRID_H53E1_TROLL_ORACLE_100X_WINDOW_PASS",{sequence:q.sequence,context:after.context,hybridActivated:after.hybridActivated,bucketActive:after.bucketActive});}
+  if(eligible&&!ready){ready=true;log(transition?"HYBRID_H53E2_TRANSITION_ORACLE_WINDOW_PASS":"HYBRID_H53E1_TROLL_ORACLE_100X_WINDOW_PASS",{sequence:q.sequence,context:after.context,hybridActivated:after.hybridActivated,bucketActive:after.bucketActive});}
   if(!eligible)ready=false;
   consecutive=0;
   await pause(Math.max(250,RELAY_POLL_MS-(Date.now()-start)));
