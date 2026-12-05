@@ -74,7 +74,7 @@ async function page(rpc,address,before,limit=12){
  assert(Array.isArray(rows)&&rows.length<=limit&&new Set(rows.map(x=>x.signature)).size===rows.length&&rows.every((x,i)=>signaturePattern.test(x.signature)&&x.signature!==before&&Number.isSafeInteger(x.slot)&&x.slot>0&&(!i||x.slot<=rows[i-1].slot)),"historical-usd-page");
  return rows;
 }
-const getTx=(rpc,row)=>rpc("getTransaction",[row.signature,{commitment:"finalized",encoding:"json",maxSupportedTransactionVersion:0}],4);
+const getTx=(rpc,row)=>rpc("getTransaction",[row.signature,{commitment:"finalized",encoding:"json",maxSupportedTransactionVersion:1}],4);
 export async function historicalUsdStep(rpc,store,market){
  if(!market||market.tokenProgram!==TOKEN||!market.reference?.slot||!/^\d{1,20}$/.test(market.supply??""))return null;
  const floor=market.slot,mint=market.mint;
@@ -120,10 +120,17 @@ export async function historicalUsdStep(rpc,store,market){
  }
  const fxKey="historical-fx-v1",fx=store.get(fxKey)??{before:null,pages:0,oldestTime:null,done:false};
  if(fx.done){if(!old.covered)throw Error("historical-supply-sweep-pending");return {stage:"complete",supply:old,fx};}
- const rows=await page(rpc,SOL_USD_ACCOUNT,fx.before),samples=[];
- for(const row of rows)if(!row.err)samples.push(...decodeHistoricalFx(await getTx(rpc,row),row));
+ const rows=await page(rpc,SOL_USD_ACCOUNT,fx.before),samples=[],gaps=[];
+ for(const row of rows)if(!row.err){
+  const tx=await getTx(rpc,row);
+  try{samples.push(...decodeHistoricalFx(tx,row));}
+  catch(error){
+   if(!/^historical-fx-/.test(error.message))throw error;
+   gaps.push({signature:row.signature,slot:row.slot,time:tx.blockTime,reason:error.message});
+  }
+ }
  const oldest=rows.at(-1);
- const next={...fx,before:oldest?.signature??fx.before,pages:fx.pages+1,oldestTime:oldest?.blockTime??fx.oldestTime,done:rows.length<12||Number.isSafeInteger(oldest?.blockTime)&&oldest.blockTime<market.time-120};
- store.commitHistoricalUsd(fxKey,next,samples,mint,[]);
- return {stage:"fx",pages:next.pages,samples:samples.length,oldestTime:next.oldestTime,done:next.done};
+ const next={...fx,before:oldest?.signature??fx.before,pages:fx.pages+1,oldestTime:oldest?.blockTime??fx.oldestTime,gaps:(fx.gaps??0)+gaps.length,done:rows.length<12||Number.isSafeInteger(oldest?.blockTime)&&oldest.blockTime<market.time-120};
+ store.commitHistoricalUsd(fxKey,next,samples,mint,[],gaps);
+ return {stage:"fx",pages:next.pages,samples:samples.length,gaps:gaps.length,oldestTime:next.oldestTime,done:next.done};
 }
