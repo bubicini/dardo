@@ -409,8 +409,8 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
     const revision = checked.revisions[1];
     assert(observation.slot >= revision.slot, "historical-program-revision-unverified");
     try {
-      const events = decodeSwaps(observation, signature, market, 0, revision, {virtualObservation:partialCandidate});
-      assert(partialCandidate ? events.every(event=>event.candidateRevision && event.amountProof==="spl-cpi") : !events.some(event=>event.candidateRevision), "candidate-receipt-review-required");
+      const events = decodeSwaps(observation, signature, market, 0, revision, {virtualObservation:partialCandidate,historicalObservation:partialCandidate});
+      assert(partialCandidate ? events.every(event=>event.historicalObservation&&event.observationOnly&&["spl-cpi","spl-cpi-burn"].includes(event.amountProof)) : !events.some(event=>event.candidateRevision), "candidate-receipt-review-required");
       if (!events.length) return { order: null, events };
       const order = await getOrder(observation.slot, signature, priority);
       return { order, events: events.map(event => ({ ...event, order })) };
