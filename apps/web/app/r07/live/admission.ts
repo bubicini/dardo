@@ -61,9 +61,26 @@ function adaptiveRange(state: TerminalState, side: Side, leverage: number) {
   const upper=min(n/l,available*BPS/(BPS+l*state.terms.openBps));
   return upper>=lower?{lower,upper,room}:null;
 }
+// Explain the same hard policy predicates without weakening admission.
+export function openingBlocker(state: TerminalState, leverage: number): string {
+  const {oracle,profitPolicy:p,terms,cap,capital,reserved}=state;
+  if (!state.active) return "Market paused";
+  if (oracle.status !== "Active") return `Oracle · ${oracle.status}`;
+  if (!capital) return "No LP capital";
+  if (terms.cap === 0n) {
+    if (!p) return "Risk policy unavailable";
+    if (oracle.volatility > p.maxVolatility) return "Volatility limit · new entries paused";
+    if (oracle.depth < p.minDepth) return "Liquidity below risk minimum";
+    if (oracle.age < p.minAge) return "Market age below risk minimum";
+    if (leverage > Math.min(cap,p.maxLeverage)) return "Leverage exceeds market limit";
+    if (reserved >= p.maxTotalReserved || reserved * BPS >= capital*p.utilization) return "Capacity reserved";
+  }
+  return "Market risk limit";
+}
+
 function explicitReserve(state: TerminalState, side: Side, margin: bigint, leverage: number, requested?: bigint) {
   const range=adaptiveRange(state,side,leverage);
-  if (!range || margin<range.lower || margin>range.upper) throw new Error("Market risk limit");
+  if (!range || margin<range.lower || margin>range.upper) throw new Error(openingBlocker(state,leverage));
   const n=margin*BigInt(leverage);
   // Longs receive the maximum available authorized absolute reserve, with
   // no hidden margin/notional multiplier. Shorts cannot exceed natural upside.
