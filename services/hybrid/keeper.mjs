@@ -4,7 +4,7 @@
 import {PublicKey,Transaction,VersionedTransaction,ComputeBudgetProgram,PACKET_DATA_SIZE} from "@solana/web3.js";
 import {HYBRID_PROGRAM_ID} from "../../packages/sdk/hybrid.ts";
 import {keeperCandidates} from "./admission.mjs";
-import {verifyHybridDeployment} from "./review-gateway.mjs";
+import {verifyHybridDeployment,verifyHybridV2Deployment} from "./review-gateway.mjs";
 import {candidateCoder,hybridRentSizes,discoverHybridCandidates,readHybridSnapshot} from "./snapshot.mjs";
 import {createHash,createPublicKey,verify} from "node:crypto";
 const req=(v,m)=>{if(!v)throw Error(m)};
@@ -24,28 +24,34 @@ function verifySigned(wire,message,actor){
 }
 // One market per cycle. Each candidate is reread independently. A failed
 // simulation or uncertain read halts the cycle, not an automatic retry.
-export function createHybridKeeper({connection,readSnapshot,deploymentPin,actor,signWire,maxTasks=MAX_TASKS,maxFeePerCycle=MAX_FEE*BigInt(MAX_TASKS),now=Date.now,onSimulated}){
+export function createHybridKeeper(options){return keeper(options,false);}
+export function createHybridV2Keeper(options){
+ req(options&&options.onSimulated===undefined,"V2 keeper submission disabled");
+ return keeper(options,true);
+}
+function keeper({connection,readSnapshot,deploymentPin,actor,signWire,maxTasks=MAX_TASKS,maxFeePerCycle=MAX_FEE*BigInt(MAX_TASKS),now=Date.now,onSimulated},v2){
  req(connection&&typeof readSnapshot==="function"&&actor instanceof PublicKey&&!actor.equals(PublicKey.default)&&typeof signWire==="function","Keeper dependencies required");
  req(Number.isInteger(maxTasks)&&maxTasks>=1&&maxTasks<=MAX_TASKS&&typeof maxFeePerCycle==="bigint"&&maxFeePerCycle>0n&&maxFeePerCycle<=MAX_FEE*BigInt(MAX_TASKS),"Keeper budget invalid");
  req(onSimulated===undefined||typeof onSimulated==="function","Invalid keeper execution hook");
- const pin=Object.freeze({...deploymentPin});
+ const pin=Object.freeze({...deploymentPin}),verifyPin=v2?verifyHybridV2Deployment:verifyHybridDeployment;
+ const troll=new PublicKey("5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2");
  let running=false,rotation=0;
  async function tick(mint,{signal=AbortSignal.timeout(18000)}={}){
   req(!running,"Keeper cycle already running");
-  req(mint instanceof PublicKey&&!mint.equals(PublicKey.default),"Keeper mint invalid");
+  req(mint instanceof PublicKey&&!mint.equals(PublicKey.default)&&(!v2||mint.equals(troll)),"Keeper mint invalid");
   running=true;
   const deadline=now()+18000;
   const market=PublicKey.findProgramAddressSync([Buffer.from("market"),mint.toBytes(),WSOL.toBytes(),Buffer.from([1,0])],HYBRID_PROGRAM_ID)[0];
   const check=()=>{signal.throwIfAborted();req(now()<deadline,"Keeper deadline");};
   const read=async(floor,target)=>{
    check();const s=await readSnapshot({mint,owner:actor,minContextSlot:floor,target,signal});check();
-   req(s&&same(s.market,market)&&same(s.owner,actor)&&safe(s.context)&&s.context>=floor&&s.executionAuthorized===false&&typeof s.walletSol==="bigint"&&["live","dual"].includes(s.mode),"Keeper snapshot scope");
+   req(s&&same(s.market,market)&&same(s.owner,actor)&&safe(s.context)&&s.context>=floor&&s.executionAuthorized===false&&typeof s.walletSol==="bigint"&&(v2?s.riskV2?.version===2&&s.mode==="live":!s.riskV2&&["live","dual"].includes(s.mode)),"Keeper snapshot scope");
    return s;
   };
   const report={mint:mint.toBase58(),complete:false,executionAuthorized:false,simulated:[],skipped:[],candidateCount:0,quotedFees:"0"};
   let fees=0n,contextFloor=0;
   try{
-   check();const deployment=await verifyHybridDeployment(connection,pin);check();
+   check();const deployment=await verifyPin(connection,pin);check();
    const first=await read(deployment.context);contextFloor=first.context;
    // Rotate the bounded candidate list across cycles, preserving all three
    // kinds; do not treat a partial scan as a complete market index.
@@ -76,7 +82,7 @@ export function createHybridKeeper({connection,readSnapshot,deploymentPin,actor,
     // consumes the cycle allocation. No fee credit from expected rewards.
     fees+=BigInt(fee.value);report.quotedFees=String(fees);
     const signed=verifySigned(await signWire(Uint8Array.from(unsigned)),bytes,actor);check();
-    const reverified=await verifyHybridDeployment(connection,pin);check();
+    const reverified=await verifyPin(connection,pin);check();
     const final=await read(Math.max(block.context.slot,reverified.context),target);contextFloor=final.context;
     req(same(final.market,first.market)&&final.mode===first.mode&&final.walletSol>=fees,"Keeper funding or market changed");
     const last=keeperCandidates(final,actor,72).find(x=>x.kind===task.kind&&same(x.address,task.address));
