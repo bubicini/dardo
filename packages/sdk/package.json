@@ -18,7 +18,9 @@
     "./keeper": "./keeper.ts",
     "./fixture-oracle": "./fixture-oracle.ts",
     "./local-session": "./local-session.ts",
-    "./keeper-index": "./keeper-index.ts"
+    "./keeper-index": "./keeper-index.ts",
+    "./hybrid": "./hybrid.ts",
+    "./hybrid-math": "./hybrid-math.ts"
   },
   "dependencies": {
     "@coral-xyz/anchor": "0.32.1",

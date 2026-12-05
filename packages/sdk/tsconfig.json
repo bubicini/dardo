@@ -17,6 +17,8 @@
     "keeper.ts",
     "fixture-oracle.ts",
     "local-session.ts",
-    "keeper-index.ts"
+    "keeper-index.ts",
+    "hybrid.ts",
+    "hybrid-math.ts"
   ]
 }
