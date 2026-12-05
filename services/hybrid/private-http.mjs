@@ -33,7 +33,7 @@ export function createPrivateHybridHttp({gateway,authenticate,origin,now=Date.no
  const clean=()=>{for(const [id,x] of pending)if(x.expiresAt<=now())pending.delete(id);};
  return async function handle(request){
   const path=new URL(request.url).pathname;
-  if(!["/api/hybrid/review/prepare","/api/hybrid/review/validate"].includes(path))return fail(404,"NOT_FOUND");
+  if(!["/api/hybrid/review/prepare","/api/hybrid/review/validate","/api/hybrid/review/inventory"].includes(path))return fail(404,"NOT_FOUND");
   if(request.method!=="POST")return fail(405,"METHOD_NOT_ALLOWED");
   if(request.headers.get("origin")!==origin||new URL(request.url).origin!==origin)return fail(403,"ORIGIN_REJECTED");
   if(request.headers.get("content-type")?.split(";")[0].trim().toLowerCase()!=="application/json")return fail(415,"JSON_REQUIRED");
@@ -47,6 +47,13 @@ export function createPrivateHybridHttp({gateway,authenticate,origin,now=Date.no
    let body;
    try{body=await readBody(request);}catch{return fail(400,"INVALID_BODY");}
    clean();
+   if(path.endsWith("/inventory")){
+    if(body.owner!==identity.owner)return fail(403,"OWNER_MISMATCH");
+    if(typeof gateway.inventory!=="function")return fail(404,"NOT_FOUND");
+    const result=await gateway.inventory(body);
+    if(result?.owner!==identity.owner||result.mint!==body.mint||result.executionAuthorized!==false||result.complete!==false||!Array.isArray(result.rows)||result.rows.length>72)return fail(409,"REVIEW_UNAVAILABLE");
+    return ok(result);
+   }
    if(path.endsWith("/prepare")){
     if(body.owner!==identity.owner)return fail(403,"OWNER_MISMATCH");
     if(pending.size>=MAX_PENDING)return fail(429,"BUSY");
