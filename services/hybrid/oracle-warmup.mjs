@@ -98,7 +98,7 @@ async function main(){
  try{assert.equal(await rl.question("Keep trading and old keeper stopped; authorize only TROLL price updates on Devnet. Type WARMUP_DEVNET_TROLL: "),"WARMUP_DEVNET_TROLL");}finally{rl.close();}
  privatePath(join(root,"dardo-oracle-keypair.json"));const actor=await signer("oracle");assert.ok(actor.publicKey.equals(publisher));
  const fd=openSync(journal,"wx",0o600);fsyncSync(fd);closeSync(fd);const d=openSync(dir,"r");fsyncSync(d);closeSync(d);
- const deadline=Date.now()+MAX_MS;let count=0,ready=false;
+ const deadline=Date.now()+MAX_MS;let count=0,ready=false,lastConfirmed=null;
  while(!halt.signal.aborted&&Date.now()<deadline&&count<MAX_WRITES){
   const start=Date.now();
   if(Date.now()-checkedAt>=60000){checked=await verifyHybridDeployment(c,pin);checkedAt=Date.now();}
@@ -109,6 +109,7 @@ async function main(){
     if(halt.signal.aborted||Date.now()>=deadline)return;
     await guard.check();
     const s=await state();assert.equal(bi(s.feed.latest.sequence)+1n,obs.sequence,"Feed sequence changed");
+    if(lastConfirmed)assert.ok(bi(s.feed.latest.sequence)===lastConfirmed.sequence&&bi(s.feed.sourceSlot)===lastConfirmed.sourceSlot,"Confirmed feed changed; stop and reconcile");
     assert.ok(s.balance>=20000000+MAX_FEE&&obs.timestamp<=s.now&&s.now-obs.timestamp<=15n,"Stale sample or oracle balance");
     const ix=await program.methods.updatePrice({...obs,network:{mainnet:{}},sourceSlot:bn(obs.sourceSlot),timestamp:bn(obs.timestamp),sequence:bn(obs.sequence),mark:bn(obs.mark),depth:bn(obs.depth)}).accountsStrict({feed:a.feed,source,publisher}).instruction();
     assert.ok(ix.programId.equals(HYBRID_PROGRAM_ID)&&ix.keys.filter(x=>x.isWritable).length===1&&ix.keys.some(x=>x.isWritable&&x.pubkey.equals(a.feed)),"Unexpected oracle instruction");
@@ -125,8 +126,10 @@ async function main(){
     assert.equal(await c.sendRawTransaction(wire,{skipPreflight:false,maxRetries:0,preflightCommitment:"confirmed",minContextSlot:sim.context.slot}),signature,"Oracle send uncertain");
     let ok=false;for(let i=0;i<10&&!ok;i++){ok=await receipt(row);if(!ok)await pause(300);}
     assert.ok(ok,"Oracle receipt pending; stop and reconcile");
+    lastConfirmed={sequence:obs.sequence,sourceSlot:obs.sourceSlot};
    }});
   const after=await state(),q=after.assessment;
+  if(lastConfirmed)assert.ok(q.sequence===lastConfirmed.sequence&&bi(after.feed.sourceSlot)===lastConfirmed.sourceSlot,"Confirmed feed changed; stop and reconcile");
   const eligible=q.status==="Active"&&q.depth>=10000000000n&&q.age>=2592000n&&q.volatility<=25n&&q.spotFast<=10n&&q.fastSlow<=20n;
   log("H53E1_ORACLE_TICK",{published,observation,assessment:q,eligible,writes:count,balance:after.balance,hybridActivated:false});
   if(eligible&&!ready){ready=true;log("HYBRID_H53E1_TROLL_ORACLE_100X_WINDOW_PASS",{sequence:q.sequence,context:after.context,hybridActivated:false});}
