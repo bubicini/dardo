@@ -33,8 +33,8 @@ async function main(){
  const feeQuote=10000,headroom=100000000;
  const peak=oldBufferRent+newBufferRent+Math.max(0,hybridRent-currentRent)+(Math.ceil(current.length/512)+Math.ceil(hybrid.length/512)+200)*feeQuote+80000;
  const replacementStage=oldBufferRent+(Math.ceil(current.length/512)+100)*feeQuote+40000+headroom;
- const conservativeAfterReplacementRecycle=balances.deployer+buffer.lamports-20000;
- console.log(JSON.stringify({context:context.slot,balances,recovery:{address:String(recovery),lamports:buffer.lamports,sha:sha256(prior),status:"VERIFIED_RETAIN"},quote:{feeAssumptionLamports:feeQuote,headroom,peak,retainBothShortfall:Math.max(0,peak+headroom-balances.deployer),stageExactReplacementFirstShortfall:Math.max(0,replacementStage-balances.deployer),hypotheticalShortfallAfterReplacementAndRecycle:Math.max(0,peak+headroom+20000+1040000-balances.deployer-buffer.lamports)},recoveryReplacementAuthorized:false,executionAuthorized:false},null,2));
+ const replacementExtraAllowance=1040000,recycleFeeAllowance=20000;
+ console.log(JSON.stringify({context:context.slot,balances,recovery:{address:String(recovery),lamports:buffer.lamports,sha:sha256(prior),status:"VERIFIED_RETAIN"},quote:{feeAssumptionLamports:feeQuote,headroom,peak,replacementExtraAllowance,recycleFeeAllowance,retainBothShortfall:Math.max(0,peak+headroom-balances.deployer),stageExactReplacementFirstShortfall:Math.max(0,replacementStage-balances.deployer),hypotheticalShortfallAfterReplacementAndRecycle:Math.max(0,peak+headroom+recycleFeeAllowance+replacementExtraAllowance-balances.deployer-buffer.lamports)},recoveryReplacementAuthorized:false,executionAuthorized:false},null,2));
  console.log("HYBRID_H52_CAPITAL_OPTIONS_READ_ONLY_COMPLETE");
 }
 main().catch(e=>{console.error("Capital options blocked: "+(e instanceof assert.AssertionError?String(e.message).split("\n")[0]:"configuration, RPC or recovery mismatch"));process.exitCode=1;});
