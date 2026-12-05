@@ -750,3 +750,17 @@ test("historical 2025 layouts reconcile original 304 and 352 byte PumpSwap event
   assert.throws(()=>decodeSwaps(tx,second,market,0,null,{historicalObservation:true}),/swap-cpi-amount-mismatch/);
  }
 });
+
+test("historical native multi-hop requires exact pool and user SPL transfers",()=>{
+ const tx=receipt({extra:89,swaps:["buy"],variant:"buy_exact_quote_in_v2",argumentLength:24});
+ const parent=tx.transaction.message.instructions[0],keys=tx.transaction.message.accountKeys;
+ const index=a=>{const k=String(a);if(!keys.includes(k))keys.push(k);return keys.indexOf(k);};
+ const fixed=Array(16).fill(signer);Object.assign(fixed,{0:signer,1:userQuote,2:userBase,3:expected.global,6:buybackVault,7:TOKEN,10:authority,11:AMM});
+ parent.accounts=[...fixed,expected.base,WSOL,expected.pool,expected.baseVault,expected.quoteVault].map(index);
+ const args=Buffer.from(utils.bytes.bs58.decode(parent.data));tag("global:multi_hop_swap").copy(args);parent.data=utils.bytes.bs58.encode(args);
+ const group=tx.meta.innerInstructions[0].instructions,event=group.at(-1),raw=Buffer.from(utils.bytes.bs58.decode(event.data)),oldLen=raw.readUInt32LE(16+393),name=Buffer.from("multi_hop_swap"),prefix=Buffer.from(raw.subarray(0,16+397));
+ prefix.writeUInt32LE(name.length,16+393);event.data=utils.bytes.bs58.encode(Buffer.concat([prefix,name,raw.subarray(16+397+oldLen)]));
+ const rows=decodeSwaps(tx,second,market,0,null,{historicalObservation:true});
+ assert.equal(rows.length,1);assert.equal(rows[0].quote,"2000");assert.equal(rows[0].instruction,"multi_hop_swap");assert.equal(rows[0].observationOnly,true);
+ group.splice(0,1);assert.throws(()=>decodeSwaps(tx,second,market,0,null,{historicalObservation:true}),/swap-cpi-amount-mismatch/);
+});
