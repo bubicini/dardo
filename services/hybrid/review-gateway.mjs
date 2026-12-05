@@ -150,7 +150,7 @@ export function createHybridReviewGateway({connection,readSnapshot,deploymentPin
   req(safeSlot(block.context.slot)&&block.context.slot>=s.context&&safeSlot(block.value.lastValidBlockHeight),"Invalid blockhash context");
   const packet=compile(r.owner,block.value.blockhash,plan);
   const networkFee=await fee(connection,packet.message,block.context.slot);
-  const review=descriptionFor(s,r,plan,intent),description=json(review),digest=hash(Buffer.concat([Buffer.from("DARDO_HYBRID_REVIEW_V1\0"),Buffer.from(description),packet.bytes]));
+  const review=descriptionFor(s,r,plan,intent),description=json(review),digest=hash(Buffer.concat([Buffer.from(execute?"DARDO_HYBRID_EXECUTION_V1\0":"DARDO_HYBRID_REVIEW_V1\0"),Buffer.from(description),packet.bytes]));
   clean();req(reviews.size<MAX_REVIEWS,"Review capacity");
   const id=randomBytes(24).toString("hex"),deadline=now()+TTL;
   reviews.set(id,{r,intent,description,digest,bytes:packet.bytes,blockhash:block.value.blockhash,lastValidBlockHeight:block.value.lastValidBlockHeight,context:block.context.slot,deadline,networkFee,execute});
