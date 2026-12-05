@@ -1,0 +1,104 @@
+// Historical USD display: finalized receiver CPI and standard SPL mint supply history.
+// Never use today's price/supply as a substitute for missing historical data.
+import {createHash} from "node:crypto";
+import {assert,walk} from "./wire.mjs";
+import {SOL_USD_ACCOUNT,RECEIVER,FEED} from "./native-usd.mjs";
+const PUSH="pythWSnswVUd12oZpeFP8e9CVaEqJg25g1Vtc2biRsT";
+const TOKEN="TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+const tag=name=>createHash("sha256").update("global:"+name).digest().subarray(0,8);
+const POST=tag("post_update"),UPDATE=tag("update_price_feed");
+const U64=0xffffffffffffffffn;
+const signaturePattern=/^[1-9A-HJ-NP-Za-km-z]{64,88}$/;
+function receipt(tx,row){
+ assert(tx?.transaction?.signatures?.[0]===row.signature&&tx.slot===row.slot&&Number.isSafeInteger(tx.blockTime)&&tx.blockTime>0&&tx.meta&&tx.meta.err===null,"historical-receipt-identity");
+ return walk(tx);
+}
+export function decodeHistoricalFx(tx,row){
+ const instructions=receipt(tx,row),stack=new Map(),samples=[];
+ for(const ix of instructions){
+  if(ix.inner===-1)stack.clear();
+  assert(Number.isInteger(ix.depth)&&ix.depth>=1&&ix.depth<=16,"historical-fx-stack");
+  const parent=stack.get(ix.depth-1);
+  for(const level of stack.keys())if(level>=ix.depth)stack.delete(level);
+  stack.set(ix.depth,ix);
+  if(ix.program!==RECEIVER||!ix.accounts.includes(SOL_USD_ACCOUNT))continue;
+  // Only an actual successful full-verification receiver CPI, not a stale
+  // push instruction that returned without writing the price account.
+  assert(ix.data.subarray(0,8).equals(POST)&&ix.accounts.length===7&&ix.accounts[4]===SOL_USD_ACCOUNT&&ix.accounts[6]===SOL_USD_ACCOUNT&&parent?.program===PUSH&&parent.data.subarray(0,8).equals(UPDATE)&&parent.accounts[5]===SOL_USD_ACCOUNT&&parent.accounts[1]===RECEIVER,"historical-fx-instruction");
+  const d=ix.data;
+  assert(d.length>=102&&d.readUInt32LE(8)===85,"historical-fx-message");
+  const m=d.subarray(12,97),n=d.readUInt32LE(97);
+  assert(n<=64&&d.length===102+20*n&&m[0]===0&&m.subarray(1,33).equals(FEED),"historical-fx-message");
+  assert(parent.data.length===d.length+34&&parent.data.subarray(8,d.length).equals(d.subarray(8))&&parent.data.readUInt16LE(d.length)===0&&parent.data.subarray(d.length+2).equals(FEED),"historical-fx-parent");
+  const price=m.readBigInt64BE(33),conf=m.readBigUInt64BE(41),expo=m.readInt32BE(49),published=m.readBigInt64BE(53);
+  assert(price>0n&&conf*100n<=price*2n&&expo>=-12&&expo<=0&&published>=BigInt(tx.blockTime-120)&&published<=BigInt(tx.blockTime+5),"historical-fx-bound");
+  const usd=Number(price)*10**expo;
+  assert(Number.isFinite(usd)&&usd>=0.01&&usd<=100000,"historical-fx-bound");
+  samples.push({signature:row.signature,slot:row.slot,time:tx.blockTime,publishTime:Number(published),usd});
+ }
+ return samples;
+}
+export function decodeSupplyDelta(tx,row,mint,decimals){
+ let delta=0n,changed=false;
+ for(const ix of receipt(tx,row)){
+  if(ix.program!==TOKEN||!ix.accounts.includes(mint))continue;
+  const op=ix.data[0],mintTo=op===7||op===14,burn=op===8||op===15,checked=op===14||op===15;
+  if(mintTo||burn){
+   if(ix.accounts[mintTo?0:1]!==mint)continue;
+   assert(ix.data.length===(checked?10:9)&&ix.accounts.length>=3&&(!checked||ix.data[9]===decimals),"historical-supply-instruction");
+   const n=ix.data.readBigUInt64LE(1);delta+=mintTo?n:-n;changed=true;
+  }else if([0,20].includes(op)&&ix.accounts[0]===mint){
+   // The initialized mint begins with zero supply. Do not cross a second
+   // initialization or a mint whose history does not include its creation.
+   assert(ix.data.length>=2&&ix.data[1]===decimals,"historical-supply-init");
+  }
+ }
+ return {signature:row.signature,slot:row.slot,delta:String(delta),changed};
+}
+export function supplyAt(anchor,slot,changes){
+ if(!anchor||!Number.isSafeInteger(slot)||slot>anchor.slot||slot<anchor.floor||!anchor.covered)return null;
+ let supply=BigInt(anchor.supply);
+ for(const c of changes){
+  if(c.slot===slot&&c.changed)return null; // same-slot order is not inferred
+  if(c.slot>slot)supply-=BigInt(c.delta);
+ }
+ return supply>0n&&supply<=U64?supply:null;
+}
+export function usdTrade(event,fx,supply,decimals){
+ if(!fx||supply===null||fx.slot>=event.slot||event.time-fx.time>120||event.time<fx.time||fx.publishTime>event.time||event.time-fx.publishTime>120)return null;
+ const value=Number(event.price)/1e18*(Number(supply)/10**decimals)*fx.usd;
+ return Number.isFinite(value)&&value>0?value:null;
+}
+async function page(rpc,address,before,limit=12){
+ const rows=await rpc("getSignaturesForAddress",[address,{commitment:"finalized",limit,...(before?{before}:{})}],4);
+ assert(Array.isArray(rows)&&rows.length<=limit&&new Set(rows.map(x=>x.signature)).size===rows.length&&rows.every((x,i)=>signaturePattern.test(x.signature)&&x.signature!==before&&Number.isSafeInteger(x.slot)&&x.slot>0&&(!i||x.slot<=rows[i-1].slot)),"historical-usd-page");
+ return rows;
+}
+const getTx=(rpc,row)=>rpc("getTransaction",[row.signature,{commitment:"finalized",encoding:"json",maxSupportedTransactionVersion:0}],4);
+export async function historicalUsdStep(rpc,store,market){
+ if(!market||market.tokenProgram!==TOKEN||!market.reference?.slot||!/^\d{1,20}$/.test(market.supply??""))return null;
+ const floor=market.slot,mint=market.mint;
+ // Scan mint receipts first, using a finalized exact supply anchor. The
+ // reverse ledger is valid only for the scanned range, never before it.
+ const supplyKey="historical-supply-v1:"+mint;
+ const old=store.get(supplyKey)??{slot:market.reference.slot,supply:market.supply,decimals:market.decimals,floor,covered:false,before:null,pages:0};
+ assert(old.floor===floor&&old.decimals===market.decimals&&old.slot<=market.reference.slot,"historical-supply-anchor");
+ if(!old.covered){
+  const rows=await page(rpc,mint,old.before),eligible=rows.filter(r=>r.slot<=old.slot&&r.slot>=floor),changes=[];
+  for(const row of eligible)if(!row.err){const delta=decodeSupplyDelta(await getTx(rpc,row),row,mint,old.decimals);if(delta.changed)changes.push(delta);}
+  // Exhaustion alone does not prove we reached the known migration.
+  const covered=rows.some(r=>r.slot<floor)||rows.some(r=>r.signature===market.signature&&r.slot===floor);
+  assert(covered||rows.length===12,"historical-supply-history-exhausted");
+  const next={...old,before:rows.at(-1)?.signature??old.before,covered,pages:old.pages+1};
+  store.commitHistoricalUsd(supplyKey,next,[],mint,changes);
+  return {stage:"supply",covered,pages:next.pages,anchorSlot:next.slot};
+ }
+ const fxKey="historical-fx-v1",fx=store.get(fxKey)??{before:null,pages:0,oldestTime:null,done:false};
+ if(fx.done)return {stage:"complete",supply:old,fx};
+ const rows=await page(rpc,SOL_USD_ACCOUNT,fx.before),samples=[];
+ for(const row of rows)if(!row.err)samples.push(...decodeHistoricalFx(await getTx(rpc,row),row));
+ const oldest=rows.at(-1);
+ const next={...fx,before:oldest?.signature??fx.before,pages:fx.pages+1,oldestTime:oldest?.blockTime??fx.oldestTime,done:rows.length<12||Number.isSafeInteger(oldest?.blockTime)&&oldest.blockTime<market.time-120};
+ store.commitHistoricalUsd(fxKey,next,samples,mint,[]);
+ return {stage:"fx",pages:next.pages,samples:samples.length,oldestTime:next.oldestTime,done:next.done};
+}
