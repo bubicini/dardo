@@ -141,6 +141,10 @@ export function storeAt(path) {
     register(item) {
       saveMarket.run(item.mint, item.pool, item.symbol, item.name, JSON.stringify(item));
     },
+    recordCurrentFx(fx){
+      putFx.run("account:"+fx.context,fx.context,fx.observedTime,fx.publishTime,fx.usd);
+      set("sol-usd",fx);
+    },
     commitHistoricalUsd(key,checkpoint,samples,mint,changes){
       db.exec("BEGIN IMMEDIATE");
       try{
@@ -160,7 +164,7 @@ export function storeAt(path) {
         }
         if(audit){
           for(const row of audit.rows)auditPut.run(mint,row.signature,row.slot,row.time??null,row.state,row.reason??null);
-          if(audit.checkpoint)set(`partial-audit-v2:${mint}`,audit.checkpoint);
+          if(audit.checkpoint)set(audit.key??`partial-audit-v2:${mint}`,audit.checkpoint);
         }
         set(`coverage:${mint}`, coverage);
         set(`sync:${mint}`, sync);
@@ -175,9 +179,9 @@ export function storeAt(path) {
     snapshot(mint, timeframe, now = Date.now()) {
       const item = market(mint);
       if (!item) return null;
-      const storedCoverage=get(`coverage:${mint}`),auditProgress=get(`partial-audit-v2:${mint}`);
+      const storedCoverage=get(`coverage:${mint}`),auditProgress=get(`partial-audit-v3:${mint}`)??get(`partial-audit-v2:${mint}`);
       const audit=storedCoverage?.partialCandidate?auditCount.all(mint):[];
-      const coverage=storedCoverage?.partialCandidate?{...storedCoverage,audit:{pages:auditProgress?.pages??0,done:auditProgress?.done??false,headSeen:auditProgress?.headSeen??false,excluded:audit.filter(r=>r.state==="excluded").reduce((n,r)=>n+r.n,0),indexed:audit.filter(r=>r.state==="indexed").reduce((n,r)=>n+r.n,0),oldestSlot:auditProgress?.oldestSlot??null}}:storedCoverage;
+      const coverage=storedCoverage?.partialCandidate?{...storedCoverage,audit:{pages:auditProgress?.pages??0,done:auditProgress?.done??false,migrationSeen:auditProgress?.migrationSeen??false,endReason:auditProgress?.endReason??null,headSeen:auditProgress?.headSeen??false,excluded:audit.filter(r=>r.state==="excluded").reduce((n,r)=>n+r.n,0),indexed:audit.filter(r=>r.state==="indexed").reduce((n,r)=>n+r.n,0),oldestSlot:auditProgress?.oldestSlot??null}}:storedCoverage;
       const seconds = INTERVALS[timeframe];
       assert(seconds, "bad-timeframe");
       const spot = latest.get(mint) ?? null;
