@@ -9,6 +9,7 @@ case "$1" in
  --warmup-devnet) MODE=warmup; test -t 0 ;;
  --resume-devnet) MODE=resume; test -t 0 ;;
  --transition-devnet) MODE=transition; test -t 0 ;;
+ --extend-transition-devnet) MODE=extend; test -t 0 ;;
  --reconcile) MODE=reconcile ;;
  *) exit 2 ;;
 esac
@@ -28,7 +29,7 @@ done
 exec 9< "$RUN"
 flock -n 9
 node --check services/hybrid/oracle-warmup.mjs
-if [[ "$MODE" == transition ]]; then
+if [[ "$MODE" == transition || "$MODE" == extend ]]; then
  node --check services/hybrid/oracle-transition.mjs
  node --test tests/hybrid/oracle-transition.test.mjs
 else
