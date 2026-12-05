@@ -414,8 +414,8 @@ test("H4.3a owner lifecycle and exact signed simulation against three source mod
   assert.equal(expiryFee,BigInt(expiredReport.simulated[0].fee));
   console.log("H44A_EXPIRE_CU "+mode+" "+expiredReport.simulated[0].unitsConsumed+" LOCAL_FEE "+expiryFee);
   assert.equal(svm.getAccount(exp),null);assert.ok(svm.getAccount(pair));assert.ok(svm.getAccount(position));
-  // Recover the signed oracle with a very small price gain, enough to
-  // hit the explicitly tiny profit caps on both test positions.
+  // Recover the signed oracle at a new stable price: long and pair
+  // hit their tiny caps, and the independent short reaches KO.
   for(let i=0;i<63;i++)await publish(P+P/10n);
   after=await get({positions:[position,koPosition],pairs:[pair]});
   assert.equal(after.oracle.status,"Active");
@@ -442,8 +442,8 @@ test("H4.3a owner lifecycle and exact signed simulation against three source mod
   const feeLimited=await budgeted.tick();assert.equal(feeLimited.simulated.length,0);assert.equal(feeLimited.skipped[0].reason,"FEE_BUDGET");
   deploymentBytes[45]^=1;
   await assert.rejects(keeper.tick(),/Deployment ELF mismatch/);deploymentBytes[45]^=1;
-  // Fresh blockhash per candidate needed for local settlement; do not
-  // expire a blockhash between signed simulation and fixture execution.
+  // Distinct exact packets may share the same valid blockhash. Do not
+  // expire it between signed simulation and fixture execution.
   simulateWires=[];
   const report=await keeper.tick();
   assert.equal(report.simulated.length,3);assert.equal(report.quotedFees,"15000");
