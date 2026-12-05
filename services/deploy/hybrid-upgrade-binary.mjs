@@ -6,7 +6,7 @@ import {execFileSync} from "node:child_process";
 import {homedir} from "node:os";
 import {join} from "node:path";
 import {createInterface} from "node:readline/promises";
-import {Keypair,PublicKey,Transaction} from "@solana/web3.js";
+import {Keypair,PublicKey,Transaction,VersionedTransaction} from "@solana/web3.js";
 import {utils} from "@coral-xyz/anchor";
 import {helius,requireCluster,pause} from "../live/runtime.mjs";
 import {configuredGovernor} from "../market-data/governor.mjs";
@@ -121,12 +121,13 @@ async function main(){
  const fee=quote.value;assert.ok(quote.context.slot>=floor&&safe(fee)&&fee>0&&fee<=20000&&fee===fresh.fees.finalizeFee,"Fee bound");
  tx.sign(key("deployer"),key("upgrade"));
  assert.ok(tx.verifySignatures(),"Invalid signature");
- const sim=await c.simulateTransaction(new (await import("@solana/web3.js")).VersionedTransaction(tx.compileMessage(),tx.signatures.map(x=>Uint8Array.from(x.signature))),{sigVerify:true,commitment:"finalized",minContextSlot:floor});
+ const wire=tx.serialize();
+ const sim=await c.simulateTransaction(VersionedTransaction.deserialize(wire),{sigVerify:true,commitment:"finalized",minContextSlot:floor});
  assert.ok(sim.context.slot>=floor&&sim.value.err===null&&safe(sim.value.unitsConsumed)&&sim.value.unitsConsumed>0,"Signed loader simulation rejected");
  const signature=utils.bytes.bs58.encode(tx.signature);
  const intent={signature,buffer:buffer.toBase58(),recovery,recoveryReport:fresh.recovery,inventoryDigest:digest,messageSha:sha256(tx.serializeMessage()),fee,context:floor,lastValidBlockHeight:block.value.lastValidBlockHeight,signedSimulationCU:sim.value.unitsConsumed};
  persist(intentPath,intent);phase="submission";emit("H53C2_UPGRADE_INTENT",intent);
- assert.equal(await c.sendRawTransaction(tx.serialize(),{skipPreflight:false,maxRetries:0,preflightCommitment:"finalized",minContextSlot:floor}),signature,"Signature mismatch; reconcile only");
+ assert.equal(await c.sendRawTransaction(wire,{skipPreflight:false,maxRetries:0,preflightCommitment:"finalized",minContextSlot:floor}),signature,"Signature mismatch; reconcile only");
  await reconcile(intent);
 }
 main().catch(e=>{emit("H53C2_BLOCKED",{phase,reason:e instanceof assert.AssertionError?String(e.message).split("\n")[0]:e?.message==="Pinned preflight blocked"?"Pinned preflight blocked":"RPC, custody or configuration error",next:existsSync(intentPath)?"RECONCILE_ONLY":"NO_SUBMISSION_INTENT"});process.exitCode=1;});
