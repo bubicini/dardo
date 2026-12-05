@@ -49,7 +49,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
   const [executionConsent, setExecutionConsent] = useState(false);
 
   useEffect(() => {
-    setReview(null); setLifecycleReview(null); setInventory(null); setTarget(null); setMinimumPayout(""); setInitialConsent(false); setMakerConsent(false); setAccepted(false); setCoClose(false); setSessionExpiry(0); setBusy(false); setStatus("");
+    setReview(null); setLifecycleReview(null); setInventory(null); setMakerOpen(false); setTarget(null); setMinimumPayout(""); setInitialConsent(false); setMakerConsent(false); setAccepted(false); setCoClose(false); setSessionExpiry(0); setBusy(false); setStatus("");
     setReceipt(null); setReceiptChecked(false); setExecutionConsent(false);
     if (!session) return;
     const adapter = createHybridWalletAdapter({ session, assertCurrent: s => assert.current(s), origin: window.location.origin, allowExecution });
@@ -111,7 +111,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
       } else if (action === "receipt") {
         if (!authenticated || !instance.execution) return;
         const row = await instance.execution.receipt();
-        if(live()){setReceipt(row);setReceiptChecked(true);if(row?.state.startsWith("FINALIZED_")){setInventory(null);setTarget(null);}}
+        if(live()){setReceipt(row);setReceiptChecked(true);if(row?.state.startsWith("FINALIZED_")){setTarget(null);const inv=await instance.client.inventory({owner:session.owner,mint});if(live())acceptInventory(inv);}}
       } else if (action === "prepare") {
         if (!authenticated || !valid || unresolved) return;
         clearReview();
@@ -190,7 +190,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
           <button className="primary hybrid-open" type="button" disabled={tradeFrozen||!valid} onClick={()=>void run("prepare")}>{busy?"Working…":riskCap===0?"Market unavailable":leverage>riskCap?"Reduce leverage":`Review ${side==="long"?"Long":"Short"}`}</button>
           <div className="row between tiny muted"><span>{allowExecution?"Devnet · Test SOL":"Simulation only"}</span><button type="button" disabled={frozen} onClick={()=>void run("inventory")}>Refresh</button></div>
           {riskCap===0&&<p className="detail-note">{!freshInventory?"Refresh market to check availability":`New positions unavailable · ${inventory?.oracleStatus==="Active"?"risk limits":inventory?.oracleStatus}`}</p>}
-          {allowExecution&&unresolved&&<div className="quote"><span>Previous transaction unresolved.</span><button type="button" disabled={frozen} onClick={()=>void run("receipt")}>Check receipt</button>{receipt&&<a href={"https://explorer.solana.com/tx/"+receipt.signature+"?cluster=devnet"} target="_blank" rel="noreferrer">View transaction</a>}</div>}
+          {allowExecution&&(unresolved||receipt)&&<div className="quote"><span>{receipt?receipt.state.replaceAll("_"," "):"Check previous transaction"}</span><button type="button" disabled={frozen} onClick={()=>void run("receipt")}>Check receipt</button>{receipt&&<a href={"https://explorer.solana.com/tx/"+receipt.signature+"?cluster=devnet"} target="_blank" rel="noreferrer">View transaction</a>}</div>}
           {inventoryHost&&createPortal(<div className="hybrid-position-content"><div className="row between"><b>Positions &amp; orders</b><div className="row"><button type="button" disabled={frozen} onClick={()=>{clearReview();setTarget(null);setMakerOpen(true);}}>Maker order</button><button type="button" disabled={frozen} onClick={()=>void run("inventory")}>Refresh</button></div></div><HybridOwnerInventory inventory={inventory} disabled={frozen} refresh={()=>void run("inventory")} choose={choose} compact /></div>,inventoryHost)}
           <dialog className="hybrid-action-dialog" ref={dialog} aria-label="Trade review" onCancel={e=>{if(busy)e.preventDefault();else{clearReview();setTarget(null);setMakerOpen(false);}}}>
           {status&&<p className="detail-note" role="status">{status}</p>}
