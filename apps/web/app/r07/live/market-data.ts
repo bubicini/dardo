@@ -4,9 +4,11 @@ import { useEffect, useState } from "react";
 import { DEFAULT_MINT } from "./devnet";
 
 export type Interval = "1m" | "5m" | "15m" | "1h" | "4h" | "1D";
+export type NativeUsdCap = {marketCapUsd:number;usdPerSolPrice:number;solUsd:number;publishTime:number;supply:string;supplyDecimals:number;supplySlot:number;basis:"current-total-supply-and-sol-usd";executionAuthorized:false};
 export type Token = {
   mint: string; pool: string; symbol: string; name: string;
   reference?: { price: string; depth: string; slot: number };
+  usdCap?:NativeUsdCap|null;
 };
 export type Candle = { time: number; open: string; high: string; low: string; close: string; quote: string; trades: number };
 type Snapshot = {
