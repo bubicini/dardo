@@ -6,7 +6,7 @@ import {HYBRID_PROGRAM_ID,hybridPairAddress} from "../../packages/sdk/hybrid.ts"
 import {splitPair} from "../../packages/sdk/hybrid-math.ts";
 import {U64_MAX,PRICE_MAX} from "../../packages/sdk/quote.ts";
 import {reviewHybridOpening,reviewHybridLifecycle,reviewHybridOpeningV2,reviewHybridLifecycleV2} from "./admission.mjs";
-import {RISK_V2_ELF_SHA,RISK_V2_IDL_SHA} from "../../packages/sdk/hybrid-risk-v2.ts";
+import {RISK_V2_ELF_SHA,RISK_V2_IDL_SHA,RELEASE_SCALING_ELF_SHA,RELEASE_SCALING_IDL_SHA} from "../../packages/sdk/hybrid-risk-v2.ts";
 export const HYBRID_ELF_SHA="ef34d7b211126a366d60c3dd0df8f62aeb4b6f82c7d658e82f93fd93ad6d1057";
 const GENESIS="EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 const WSOL=new PublicKey("So11111111111111111111111111111111111111112");
@@ -25,6 +25,7 @@ const TTL=20_000,MAX_REVIEWS=64,COMPUTE_UNITS=400_000,FEE_BUDGET=20_000n;
 // slot, authority, length and allocation capacity. No pin exists by default.
 export async function verifyHybridDeployment(connection,pin,minContextSlot=0){return verifyDeployment(connection,pin,minContextSlot,HYBRID_ELF_SHA);}
 export async function verifyHybridV2Deployment(connection,pin,minContextSlot=0){return verifyDeployment(connection,pin,minContextSlot,RISK_V2_ELF_SHA);}
+export async function verifyHybridReleaseDeployment(connection,pin,minContextSlot=0){return verifyDeployment(connection,pin,minContextSlot,RELEASE_SCALING_ELF_SHA);}
 async function verifyDeployment(connection,pin,minContextSlot,expectedElf){
  req(pin&&safeSlot(pin.slot)&&pin.slot>0&&safeSlot(pin.elfLength)&&pin.elfLength>0&&safeSlot(pin.capacity)&&pin.capacity>=pin.elfLength&&pin.capacity<=pin.elfLength+1048576&&pin.elfSha===expectedElf,"Unapproved deployment pin");
  const authority=key(pin.authority);
@@ -74,13 +75,13 @@ function planFor(s,r,intent,v2){
  const lifecycle=v2?reviewHybridLifecycleV2:reviewHybridLifecycle,opening=v2?reviewHybridOpeningV2:reviewHybridOpening;
  return r.action?lifecycle(s,r,intent,{networkFeeBudget:FEE_BUDGET}):opening(s,requestFor(r,intent),{networkFeeBudget:FEE_BUDGET});
 }
-function descriptionFor(s,r,plan,intent,v2){
+function descriptionFor(s,r,plan,intent,v2,release=false){
  const description=r.action?plan.description:describe(s,r,plan,intent);
  if(!v2)return description;
  // Bind exact policy identity and economic ceilings on admissions, never
  // mistake a locally reviewed digest for source independence or approval.
  const opens=!r.action||r.action==="place-order";
- return {...description,policyVersion:2,elfSha:RISK_V2_ELF_SHA,idlSha:RISK_V2_IDL_SHA,
+ return {...description,policyVersion:2,elfSha:release?RELEASE_SCALING_ELF_SHA:RISK_V2_ELF_SHA,idlSha:release?RELEASE_SCALING_IDL_SHA:RISK_V2_IDL_SHA,
   ...(opens?{riskPolicy:{evidenceHash:s.riskV2.evidenceHash,stressPositionNotional:s.riskV2.stressPositionNotional,stressGrossOi:s.riskV2.stressGrossOi,expiresAtSlot:s.riskV2.expiresAtSlot,limits:s.limits,sourceCap:s.sourceCap}}:{}),
   executionAuthorized:false};
 }
@@ -132,18 +133,22 @@ export function createHybridV2ReviewGateway(options){
  req(options&&options.submitReviewed===undefined&&options.pilotOpeningReady===undefined,"V2 submission disabled");
  return gateway(options,true);
 }
-function gateway({connection,readSnapshot,deploymentPin,now=Date.now,submitReviewed,pilotOpeningReady},v2){
+export function createHybridReleaseReviewGateway(options){
+ req(options&&options.submitReviewed===undefined&&options.pilotOpeningReady===undefined,"Release submission disabled");
+ return gateway(options,true,true);
+}
+function gateway({connection,readSnapshot,deploymentPin,now=Date.now,submitReviewed,pilotOpeningReady},v2,release=false){
  req(connection&&typeof readSnapshot==="function","Missing trusted transport");
  req(submitReviewed===undefined||typeof submitReviewed==="function","Invalid private submission dependency");
  const pin=Object.freeze({...deploymentPin}),reviews=new Map();
- const verifyPin=v2?verifyHybridV2Deployment:verifyHybridDeployment;
+ const verifyPin=release?verifyHybridReleaseDeployment:v2?verifyHybridV2Deployment:verifyHybridDeployment;
  const troll=new PublicKey("5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2");
  const clean=()=>{for(const [id,x] of reviews)if(x.deadline<=now())reviews.delete(id);};
  const snapshot=async(r,floor)=>{
   const market=PublicKey.findProgramAddressSync([Buffer.from("market"),r.mint.toBytes(),WSOL.toBytes(),Buffer.from([1,0])],HYBRID_PROGRAM_ID)[0];
-  if(v2)req(eq(r.mint,troll),"V2 pilot only");
+  if(v2&&!release)req(eq(r.mint,troll),"V2 pilot only");
   const s=await readSnapshot({owner:r.owner,mint:r.mint,minContextSlot:floor});
-  req(s&&eq(s.market,market)&&eq(s.owner,r.owner)&&safeSlot(s.context)&&s.context>=floor&&s.executionAuthorized===false&&(v2?s.riskV2?.version===2&&s.mode==="live":!s.riskV2&&["live","dual"].includes(s.mode)),"Snapshot scope");
+  req(s&&eq(s.market,market)&&eq(s.owner,r.owner)&&safeSlot(s.context)&&s.context>=floor&&s.executionAuthorized===false&&(v2?s.riskV2?.version===2&&(release?s.releaseRevision===RELEASE_SCALING_IDL_SHA&&(eq(r.mint,troll)?s.mode==="live":s.mode==="dual"):!s.releaseRevision&&s.mode==="live"):!s.riskV2&&!s.releaseRevision&&["live","dual"].includes(s.mode)),"Snapshot scope");
   return s;
  };
  async function inventory(body){
@@ -185,7 +190,7 @@ function gateway({connection,readSnapshot,deploymentPin,now=Date.now,submitRevie
   req(safeSlot(block.context.slot)&&block.context.slot>=s.context&&safeSlot(block.value.lastValidBlockHeight),"Invalid blockhash context");
   const packet=compile(r.owner,block.value.blockhash,plan);
   const networkFee=await fee(connection,packet.message,block.context.slot);
-  const review=descriptionFor(s,r,plan,intent,v2),description=json(review),digest=hash(Buffer.concat([Buffer.from(v2?"DARDO_HYBRID_REVIEW_V2\0":execute?"DARDO_HYBRID_EXECUTION_V1\0":"DARDO_HYBRID_REVIEW_V1\0"),Buffer.from(description),packet.bytes]));
+  const review=descriptionFor(s,r,plan,intent,v2,release),description=json(review),digest=hash(Buffer.concat([Buffer.from(release?"DARDO_HYBRID_RELEASE_REVIEW_V2\0":v2?"DARDO_HYBRID_REVIEW_V2\0":execute?"DARDO_HYBRID_EXECUTION_V1\0":"DARDO_HYBRID_REVIEW_V1\0"),Buffer.from(description),packet.bytes]));
   clean();req(reviews.size<MAX_REVIEWS,"Review capacity");
   const id=randomBytes(24).toString("hex"),deadline=now()+TTL;
   reviews.set(id,{r,intent,description,digest,bytes:packet.bytes,blockhash:block.value.blockhash,lastValidBlockHeight:block.value.lastValidBlockHeight,context:block.context.slot,deadline,networkFee,execute});
@@ -210,7 +215,7 @@ function gateway({connection,readSnapshot,deploymentPin,now=Date.now,submitRevie
   req(safeSlot(height)&&height<=x.lastValidBlockHeight&&now()<x.deadline,"Review expired");
   const plan=planFor(s,x.r,x.intent,v2);
   const rebuilt=compile(x.r.owner,x.blockhash,plan);
-  req(rebuilt.bytes.equals(x.bytes)&&json(descriptionFor(s,x.r,plan,x.intent,v2))===x.description,"Route changed: review again");
+  req(rebuilt.bytes.equals(x.bytes)&&json(descriptionFor(s,x.r,plan,x.intent,v2,release))===x.description,"Route changed: review again");
   req(await fee(connection,rebuilt.message,s.context)===x.networkFee,"Network fee changed");
   const sim=await connection.simulateTransaction(tx,{sigVerify:true,replaceRecentBlockhash:false,commitment:"confirmed",minContextSlot:s.context});
   req(safeSlot(sim.context.slot)&&sim.context.slot>=s.context&&sim.value.err===null&&safeSlot(sim.value.unitsConsumed)&&sim.value.unitsConsumed>0&&sim.value.unitsConsumed<=COMPUTE_UNITS,"Signed simulation rejected");
