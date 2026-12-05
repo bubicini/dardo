@@ -60,13 +60,13 @@ export function Trade({
                   <b id="maxLev">{market.max ? `${market.max}×` : "—"}</b>
                 </div>
               </div>
-              <span className="market-health" data-health={watchOnly || health === "Active" ? "active" : /^stale|warmup|reduce only|reading/i.test(health) ? "warning" : "error"}>
+              <span className="market-health" data-health={watchOnly || health === "Active" || health === "Private review" ? "active" : /^stale|warmup|reduce only|reading/i.test(health) ? "warning" : "error"}>
                 <i className="dot" /> {health}
               </span>
             </div>
             {nativeChart ?? <Chart {...chart} />}
           </section>
-          {hybridMode ? <section className="panel hybrid-position-note"><b>Positions</b><p className="muted tiny">Open Positions & maker orders in the private trade ticket to load your verified accounts. No live orders are submitted.</p></section> : !watchOnly && <Positions {...positions} />}
+          {hybridMode ? <section className="panel hybrid-position-note" id="hybrid-positions-host"><b>Positions</b></section> : !watchOnly && <Positions {...positions} />}
         </div>
         {hybridMode ? hybridTicket : !watchOnly && <Ticket {...ticket} />}
       </div>
