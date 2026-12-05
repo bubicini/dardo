@@ -5,7 +5,7 @@ import {PublicKey,ComputeBudgetProgram,Transaction,VersionedTransaction,PACKET_D
 import {HYBRID_PROGRAM_ID,hybridPairAddress} from "../../packages/sdk/hybrid.ts";
 import {splitPair} from "../../packages/sdk/hybrid-math.ts";
 import {U64_MAX,PRICE_MAX} from "../../packages/sdk/quote.ts";
-import {reviewHybridOpening} from "./admission.mjs";
+import {reviewHybridOpening,reviewHybridLifecycle} from "./admission.mjs";
 export const HYBRID_ELF_SHA="ef34d7b211126a366d60c3dd0df8f62aeb4b6f82c7d658e82f93fd93ad6d1057";
 const GENESIS="EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 const WSOL=new PublicKey("So11111111111111111111111111111111111111112");
@@ -43,6 +43,35 @@ function normalize(body){
  req(margin>=10000000n&&limitPrice>0n&&(!body.allowVault||vaultProfitBps>0n),"Invalid route size");
  return Object.freeze({owner:key(body.owner),mint:key(body.mint),side:body.side,margin,leverage:body.leverage,limitPrice,
   allowPair:body.allowPair,allowVault:body.allowVault,vaultProfitBps,minProfitCap:int(body.minProfitCap),minMatchedNotional:int(body.minMatchedNotional),maxTotalOpenFee:int(body.maxTotalOpenFee)});
+}
+function normalizeLifecycle(body){
+ const base=["action","owner","mint"];
+ const owner=key(body.owner),mint=key(body.mint),action=body.action;
+ if(action==="cancel-order"){
+  fields(body,[...base,"address"]);
+  return Object.freeze({action,owner,mint,address:key(body.address)});
+ }
+ if(action==="close-position"||action==="close-pair"){
+  fields(body,[...base,"address","minPayout",...(action==="close-pair"?["acceptCoClose"]:[])]);
+  req(action!=="close-pair"||body.acceptCoClose===true,"Explicit atomic co-close consent");
+  return Object.freeze({action,owner,mint,address:key(body.address),minPayout:int(body.minPayout),acceptCoClose:body.acceptCoClose===true});
+ }
+ req(action==="place-order","Unknown lifecycle action");
+ fields(body,[...base,"side","makerMargin","makerLeverage","takerMargin","takerLeverage","makerCap","takerCap","limitPrice","validForSlots","maxOpenFee","acceptCoClose"]);
+ req(body.acceptCoClose===true&&["long","short"].includes(body.side)&&[body.makerLeverage,body.takerLeverage].every(v=>Number.isInteger(v)&&v>=1&&v<=100)&&Number.isInteger(body.validForSlots)&&body.validForSlots>=1&&body.validForSlots<=128,"Invalid maker terms");
+ return Object.freeze({action,owner,mint,side:body.side,makerMargin:int(body.makerMargin),makerLeverage:body.makerLeverage,takerMargin:int(body.takerMargin),takerLeverage:body.takerLeverage,makerCap:int(body.makerCap),takerCap:int(body.takerCap),limitPrice:int(body.limitPrice,PRICE_MAX),validForSlots:body.validForSlots,maxOpenFee:int(body.maxOpenFee)});
+}
+function intentFor(s,r){
+ if(r.action==="cancel-order")return {};
+ if(r.action==="place-order")return {nonce:s.traderNonce??0n,expiresAtSlot:s.slot+BigInt(r.validForSlots)};
+ if(r.action)return {sequence:s.oracle.sequence,expiresAtSlot:s.slot+64n};
+ return {nonce:s.traderNonce??0n,sequence:s.oracle.sequence,expiresAtSlot:s.slot+64n,limitPrice:r.limitPrice,maxOpenFee:r.maxTotalOpenFee};
+}
+function planFor(s,r,intent){
+ return r.action?reviewHybridLifecycle(s,r,intent,{networkFeeBudget:FEE_BUDGET}):reviewHybridOpening(s,requestFor(r,intent),{networkFeeBudget:FEE_BUDGET});
+}
+function descriptionFor(s,r,plan,intent){
+ return r.action?plan.description:describe(s,r,plan,intent);
 }
 function requestFor(r,intent){
  return {side:r.side,margin:r.margin,leverage:r.leverage,intent,allowPair:r.allowPair,allowVault:r.allowVault,minProfitCap:r.minProfitCap,minMatchedNotional:r.minMatchedNotional,maxTotalOpenFee:r.maxTotalOpenFee,
@@ -97,16 +126,16 @@ export function createHybridReviewGateway({connection,readSnapshot,deploymentPin
   return s;
  };
  async function prepare(body){
-  const r=normalize(body);clean();req(reviews.size<MAX_REVIEWS,"Review capacity");
+  const r=body&&Object.hasOwn(body,"action")?normalizeLifecycle(body):normalize(body);clean();req(reviews.size<MAX_REVIEWS,"Review capacity");
   const deployment=await verifyHybridDeployment(connection,pin);
   const s=await snapshot(r,deployment.context);
-  const intent={nonce:s.traderNonce??0n,sequence:s.oracle.sequence,expiresAtSlot:s.slot+64n,limitPrice:r.limitPrice,maxOpenFee:r.maxTotalOpenFee};
-  const plan=reviewHybridOpening(s,requestFor(r,intent),{networkFeeBudget:FEE_BUDGET});
+  const intent=intentFor(s,r);
+  const plan=planFor(s,r,intent);
   const block=await connection.getLatestBlockhashAndContext({commitment:"confirmed",minContextSlot:s.context});
   req(safeSlot(block.context.slot)&&block.context.slot>=s.context&&safeSlot(block.value.lastValidBlockHeight),"Invalid blockhash context");
   const packet=compile(r.owner,block.value.blockhash,plan);
   const networkFee=await fee(connection,packet.message,block.context.slot);
-  const review=describe(s,r,plan,intent),description=json(review),digest=hash(Buffer.concat([Buffer.from("DARDO_HYBRID_REVIEW_V1\0"),Buffer.from(description),packet.bytes]));
+  const review=descriptionFor(s,r,plan,intent),description=json(review),digest=hash(Buffer.concat([Buffer.from("DARDO_HYBRID_REVIEW_V1\0"),Buffer.from(description),packet.bytes]));
   clean();req(reviews.size<MAX_REVIEWS,"Review capacity");
   const id=randomBytes(24).toString("hex"),deadline=now()+TTL;
   reviews.set(id,{r,intent,description,digest,bytes:packet.bytes,blockhash:block.value.blockhash,lastValidBlockHeight:block.value.lastValidBlockHeight,context:block.context.slot,deadline,networkFee});
@@ -127,9 +156,9 @@ export function createHybridReviewGateway({connection,readSnapshot,deploymentPin
   const s=await snapshot(x.r,Math.max(x.context,deployment.context));
   const height=await connection.getBlockHeight({commitment:"confirmed",minContextSlot:s.context});
   req(safeSlot(height)&&height<=x.lastValidBlockHeight&&now()<x.deadline,"Review expired");
-  const plan=reviewHybridOpening(s,requestFor(x.r,x.intent),{networkFeeBudget:FEE_BUDGET});
+  const plan=planFor(s,x.r,x.intent);
   const rebuilt=compile(x.r.owner,x.blockhash,plan);
-  req(rebuilt.bytes.equals(x.bytes)&&json(describe(s,x.r,plan,x.intent))===x.description,"Route changed: review again");
+  req(rebuilt.bytes.equals(x.bytes)&&json(descriptionFor(s,x.r,plan,x.intent))===x.description,"Route changed: review again");
   req(await fee(connection,rebuilt.message,s.context)===x.networkFee,"Network fee changed");
   const sim=await connection.simulateTransaction(tx,{sigVerify:true,replaceRecentBlockhash:false,commitment:"confirmed",minContextSlot:s.context});
   req(safeSlot(sim.context.slot)&&sim.context.slot>=s.context&&sim.value.err===null&&safeSlot(sim.value.unitsConsumed)&&sim.value.unitsConsumed>0&&sim.value.unitsConsumed<=COMPUTE_UNITS,"Signed simulation rejected");
