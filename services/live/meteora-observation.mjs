@@ -52,5 +52,30 @@ export function observeStonk(expected,values){
  // Q64.64 raw Y/X; normalize decimals and invert if WSOL is X.
  const mark=p.baseIsX ? price*SCALE*10n**BigInt(dx)/(Q*10n**BigInt(dy)) : Q*SCALE*10n**BigInt(dy)/(price*10n**BigInt(dx));
  check(mark>0n&&mark<1n<<128n,"dlmm-price-range");
- return {mint:String(STONK),pool:String(STONK_POOL),activeId:p.activeId,binStep:p.binStep,mark,activeBinBase:p.baseIsX?amountX:amountY,activeBinQuote:p.baseIsX?amountY:amountX,physicalQuote:p.baseIsX?reserveY:reserveX,depth:null,executionAuthorized:false};
+ // Count only MM inventory in the authenticated active array, on the
+ // correct side of the active bin. No unobserved arrays or limit orders.
+ // This is a local, pre-fee liquidity estimate, NOT executable depth.
+ const active=p.activeId-Number(p.index)*70;
+ let buyQuote=0n,sellQuote=0n,sumX=0n,sumY=0n,previous=0n,coveredBins=0;
+ for(let i=0;i<70;i++){
+  const o=56+i*144,x=d.readBigUInt64LE(o),y=d.readBigUInt64LE(o+8),q=u128(d,o+16),l=u128(d,o+32);
+  if(!x&&!y)continue;
+  check(q>0n&&l>0n&&q>=previous,"dlmm-bin-inventory");
+  previous=q;sumX+=x;sumY+=y;
+  // In raw Y/X space, compare ratios without floating-point rounding.
+  const within=p.baseIsX?q*100n>=price*99n&&q*100n<=price*101n
+    : price*100n>=q*99n&&price*100n<=q*101n;
+  if(!within)continue;
+  coveredBins++;
+  if(p.baseIsX){
+   if(i>=active)buyQuote+=x*q/Q;
+   if(i<=active)sellQuote+=y;
+  }else{
+   if(i<=active)buyQuote+=y*Q/q;
+   if(i>=active)sellQuote+=x;
+  }
+ }
+ check(sumX<=reserveX&&sumY<=reserveY,"dlmm-array-unbacked");
+ const localDepth=buyQuote<sellQuote?buyQuote:sellQuote;
+ return {mint:String(STONK),pool:String(STONK_POOL),activeId:p.activeId,binStep:p.binStep,mark,activeBinBase:p.baseIsX?amountX:amountY,activeBinQuote:p.baseIsX?amountY:amountX,physicalQuote:p.baseIsX?reserveY:reserveX,localOnePercent:{buyQuote,sellQuote,minimum:localDepth,coveredBins,scope:"active-array-mm-only-pre-fee"},depth:null,executionAuthorized:false};
 }

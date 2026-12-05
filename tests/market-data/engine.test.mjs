@@ -33,7 +33,7 @@ const retainedEvidence = { base: 3270700000n, gross: 1033626064n, lp: 2067253n,
   protocol: 516814n, creator: 516814n, buyback: 258407n };
 
 function receipt({ swaps = ["buy", "sell"], nested = false, multi = false, mutate, extra = 0,
-  variant = "buy", sellVariant = "sell", canonical = expected, amounts, argumentLength } = {}) {
+  variant = "buy", sellVariant = "sell", canonical = expected, amounts, argumentLength, virtualQuote = 0n } = {}) {
   const accountKeys = [];
   const index = address => {
     const name = String(address);
@@ -92,6 +92,7 @@ function receipt({ swaps = ["buy", "sell"], nested = false, multi = false, mutat
     data.writeBigUInt64LE(creatorFee, 344);
     if (side === "buy") { data.writeUInt32LE(instruction.length, 393); data.set(instruction, 397); }
     if (data.length >= tail + 32) data.writeBigUInt64LE(buyback, tail + 24);
+    if(data.length>=tail+89){data.writeBigUInt64LE(virtualQuote&((1n<<64n)-1n),tail+32);data.writeBigInt64LE(virtualQuote>>64n,tail+40);if(mutate==="holder")data.writeBigUInt64LE(1n,tail+65);}
     return ix(AMM, [mutate === "authority" ? signer : authority], Buffer.concat([Buffer.from("e445a52e51cb9a1d", "hex"),
       tag(side === "buy" ? "event:BuyEvent" : "event:SellEvent"), data]), depth);
   };
@@ -720,4 +721,16 @@ test("new observed revision candidate requires the exact standard 89-byte event 
  for(const options of [{extra:88},{extra:89,multi:true},{extra:89,mutate:"decimals"}]) {
   assert.throws(()=>decodeSwaps({...receipt(options),slot:pin.slot+1},second,market,0,pin));
  }
+});
+
+test("positive virtual receipt observation is explicit, pinned and CPI reconciled",()=>{
+ const pin={...observedAmm,slot:477469907,payloadSha:"f805e0e4f4af4113e4b131b845de63d4c3562c0c7dc26a7d92b1717253e2f47e"};
+ const tx=(options={})=>({...receipt({extra:89,nested:true,variant:"buy_exact_quote_in",virtualQuote:17315764254n,...options}),slot:pin.slot+1});
+ assert.throws(()=>decodeSwaps(tx(),second,market,0,pin),/unsupported-swap-fee-mode/);
+ const rows=decodeSwaps(tx(),second,market,0,pin,{virtualObservation:true});
+ assert.equal(rows.length,2);assert.ok(rows.every(x=>x.observationOnly&&x.amountProof==="spl-cpi"&&x.virtualEvidence.virtualQuote==="17315764254"));
+ for(const options of [{virtualQuote:-1n},{mutate:"holder"},{mutate:"quote-cpi"},{multi:true}]){
+  assert.throws(()=>decodeSwaps(tx(options),second,market,0,pin,{virtualObservation:true}));
+ }
+ assert.throws(()=>decodeSwaps(tx(),second,market,0,{...pin,payloadSha:"0".repeat(64)},{virtualObservation:true}));
 });

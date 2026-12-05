@@ -27,3 +27,11 @@ test("rejects mismatched bin, reserves, mint, status, backing, and layout",()=>{
   const v=fixture(),p=readStonkPair(v[0]);mutate(v);assert.throws(()=>observeStonk(p,v));
  }
 });
+
+test("local depth counts only directional market-making bins and remains observation-only",()=>{
+ const v=fixture(),p=readStonkPair(v[0]),q=observeStonk(p,v);
+ assert.equal(q.localOnePercent.buyQuote,200n);assert.equal(q.localOnePercent.sellQuote,200n);assert.equal(q.localOnePercent.minimum,200n);
+ const o=56+68*144;v[1].data.writeBigUInt64LE(100n,o+8);v[1].data.writeBigUInt64LE(2n,o+24);v[1].data.writeBigUInt64LE(1n,o+32);
+ const next=observeStonk(p,v);assert.equal(next.localOnePercent.sellQuote,300n);assert.equal(next.depth,null);
+ v[1].data.writeBigUInt64LE(1001n,o+8);assert.throws(()=>observeStonk(p,v),/dlmm-array-unbacked/);
+});

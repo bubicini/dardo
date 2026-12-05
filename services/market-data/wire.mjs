@@ -211,6 +211,7 @@ function swapEvent(payload, side, market, user, target, receiptSlot, revision) {
   }
   const extra = payload.length - tail;
   const candidate = candidateStandardAmm(revision,receiptSlot);
+  let virtualEvidence;
   // The new revision is not allowed to fall back to unproved event fields.
   // Standard zero-virtual/no-holder/no-cashback swaps only, exact IDL tail.
   if(candidate) {
@@ -219,9 +220,10 @@ function swapEvent(payload, side, market, user, target, receiptSlot, revision) {
       cashbackBps:String(payload.readBigUInt64LE(tail)),cashback:String(payload.readBigUInt64LE(tail+8)),
       holderBps:String(payload.readBigUInt64LE(tail+57)),holder:String(payload.readBigUInt64LE(tail+65)),
       creatorUnclaimed:String(payload.readBigUInt64LE(tail+81)),boost:payload[tail+48]};
-    if(feeMode.virtual!=="0"||feeMode.cashbackBps!=="0"||feeMode.cashback!=="0"||feeMode.holderBps!=="0"||feeMode.holder!=="0"||feeMode.boost>1){
+    if((feeMode.virtual!=="0"&&!(target.virtualObservation&&BigInt(feeMode.virtual)>0n))||feeMode.cashbackBps!=="0"||feeMode.cashback!=="0"||feeMode.holderBps!=="0"||feeMode.holder!=="0"||feeMode.boost>1){
       const error=new Error("unsupported-swap-fee-mode");error.feeMode=feeMode;throw error;
     }
+    if(feeMode.virtual!=="0") virtualEvidence={virtualQuote:feeMode.virtual,eventBaseReserve:String(payload.readBigUInt64LE(40)),eventQuoteReserve:String(payload.readBigUInt64LE(48)),canBoost:feeMode.boost};
   }
   const reviewed = reviewedAmm(revision, receiptSlot);
   const reconciled = (reviewed || candidate) && !target.multi;
@@ -244,6 +246,7 @@ function swapEvent(payload, side, market, user, target, receiptSlot, revision) {
   assert(price > 0n, "swap-below-price-resolution");
   return { base: String(base), quote: String(quote), price: String(price), side,
     ...(candidate && { candidateRevision: true }),
+    ...(virtualEvidence && { virtualEvidence, observationOnly:true }),
     ...(evidence && { amountProof: "spl-cpi", instruction: evidence.instruction,
       userQuote: evidence.userQuote, vaultQuote: evidence.vaultQuote, buyback: evidence.buyback }) };
 }
@@ -307,7 +310,7 @@ function decodeBoost(target, market, receiptSlot, revision) {
     ...(extra.length && { boostVaultClosed: true }) };
 }
 
-export function decodeSwaps(tx, signature, market, order, revision) {
+export function decodeSwaps(tx, signature, market, order, revision, { virtualObservation = false } = {}) {
   if (tx?.meta?.err) return [];
   assert(tx?.transaction?.signatures?.[0] === signature && Number.isSafeInteger(tx?.slot) &&
     Number.isSafeInteger(tx.blockTime) && tx.blockTime > 0 && Number.isSafeInteger(order) && order >= 0, "invalid-swap-receipt");
@@ -390,7 +393,7 @@ export function decodeSwaps(tx, signature, market, order, revision) {
     assert(ix.accounts[3] === market.mint && ix.accounts[4] === wsol &&
       ix.accounts[7] === expected.baseVault.toBase58() && ix.accounts[8] === expected.quoteVault.toBase58() &&
       ix.accounts[tokenIndex] === baseProgram && ix.accounts[tokenIndex + 1] === tokenProgram, "swap-account-identity");
-    swaps.set(ix, { side: trade.buy ? "buy" : "sell", trade, parent: ix, decimals: market.decimals, tokenCalls: [], nestedTokenCalls: [], events: [] });
+    swaps.set(ix, { side: trade.buy ? "buy" : "sell", trade, parent: ix, virtualObservation, decimals: market.decimals, tokenCalls: [], nestedTokenCalls: [], events: [] });
   }
   return [...swaps].flatMap(([parent, swap]) => {
     assert(swap.events.length, "swap-event-missing");
