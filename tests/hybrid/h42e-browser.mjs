@@ -35,8 +35,43 @@ child.on("error",error=>{childError=error;});
 for(const stream of [child.stdout,child.stderr])stream.on("data",d=>{logs=(logs+d.toString()).slice(-24000);});
 let browser;
 const reviews=new Map();let serial=0,prepares=0,validates=0,logins=0,signs=0,sendAttempts=0,shortReview=false;
+const posAddress=Keypair.generate().publicKey.toBase58(),pairAddress=Keypair.generate().publicKey.toBase58(),orderAddress=Keypair.generate().publicKey.toBase58();
+let inventoryReads=0;
 const gateway={
+ async inventory(body){
+  assert.equal(body.owner,owner);assert.equal(body.mint,TROLL);inventoryReads++;
+  const base={side:"long",margin:"100000000",leverage:1,notional:"100000000",profitCap:"10000000"};
+  return {owner,mint:TROLL,context:1,slot:"1",oracleStatus:"Active",active:true,complete:false,executionAuthorized:false,rows:[
+   {...base,kind:"position",address:posAddress,entry:"1000000000000000"},
+   {...base,kind:"pair",address:pairAddress,entry:"1000000000000000"},
+   {...base,kind:"order",address:orderAddress,escrow:"100060000",limitPrice:"1000000000000000",expiresAtSlot:"65"}]};
+ },
  async prepare(body){
+  if(body.action){
+   assert.equal(body.owner,owner);assert.equal(body.mint,TROLL);
+   const id=(++serial).toString(16).padStart(48,"0");
+   const tx=new Transaction({feePayer:key.publicKey,recentBlockhash:Keypair.generate().publicKey.toBase58()}).add(ComputeBudgetProgram.setComputeUnitLimit({units:400000}));
+   const unsignedWire=tx.serialize({requireAllSignatures:false,verifySignatures:false}).toString("base64");
+   const digest=createHash("sha256").update(unsignedWire).digest("hex"),expiresAt=Date.now()+20000;
+   const common={owner,mint:TROLL,market:Keypair.generate().publicKey.toBase58(),mode:"live",action:body.action,address:body.address??orderAddress,notional:"100000000",networkFeeBudget:"20000",maxWalletDebit:"20000",executionAuthorized:false};
+   const terms={nonce:"1",makerSide:"long",makerMargin:"100000000",makerLeverage:1,takerMargin:"100000000",takerLeverage:1,makerCap:"10000000",takerCap:"10000000",limitPrice:"1000000000000000",expiresAtSlot:"65",atomicCloseConsent:true};
+   let review;
+   if(body.action==="close-position"){
+    assert.equal(body.address,posAddress);assert.equal(body.minPayout,"90000000");
+    review={...common,coClose:false,nonce:"1",side:"long",margin:"100000000",leverage:1,entry:terms.limitPrice,mark:terms.limitPrice,profitCap:"10000000",pnl:"0",closeFee:"60000",payout:"99940000",reason:"VOLUNTARY",minPayout:body.minPayout,sequence:"1",expiresAtSlot:"65"};
+   }else if(body.action==="close-pair"){
+    assert.equal(body.address,pairAddress);assert.equal(body.acceptCoClose,true);
+    review={...common,coClose:true,maker:owner,taker:maker,terms,entry:terms.limitPrice,mark:terms.limitPrice,makerPnl:"0",takerPnl:"0",makerFee:"60000",takerFee:"60000",makerPayout:"99940000",takerPayout:"99940000",payout:"99940000",minPayout:body.minPayout,sequence:"1",expiresAtSlot:"65"};
+   }else if(body.action==="cancel-order"){
+    assert.equal(body.address,orderAddress);
+    review={...common,coClose:false,maker:owner,terms,escrow:"100060000",fee:"60000",rent:"1000000",minimumReviewedRefund:"101060000"};
+   }else{
+    assert.equal(body.action,"place-order");assert.equal(body.acceptCoClose,true);assert.equal(body.makerCap,"10000000");
+    review={...common,coClose:true,terms,openingFee:"60000",escrow:"100060000",rent:"1000000",traderRent:"0",maxWalletDebit:"101080000"};
+   }
+   prepares++;reviews.set(id,{digest,expiresAt,message:tx.serializeMessage()});
+   return {id,digest,expiresAt,review,quoteMark:terms.limitPrice,networkFee:"5000",unsignedWire,executionAuthorized:false};
+  }
   assert.equal(body.owner,owner);assert.equal(body.mint,TROLL);assert.equal(body.side,"long");
   assert.equal(body.margin,"100000000");assert.equal(body.leverage,1);assert.equal(body.limitPrice,"1000000000000000");
   assert.equal(body.allowPair,true);assert.equal(body.allowVault,true);
@@ -72,7 +107,7 @@ try{
  await ready();
  // Real Next route, no intercepted requests. All hybrid actions must be
  // denied with an empty environment and without any credentials.
- for(const action of ["auth/challenge","auth/verify","auth/logout","review/prepare","review/validate","review/submit"]){
+ for(const action of ["auth/challenge","auth/verify","auth/logout","review/prepare","review/validate","review/inventory","review/submit"]){
   const r=await fetch(origin+"/api/hybrid/"+action,{method:"POST",headers:{origin,"sec-fetch-site":"same-origin","content-type":"application/json"},body:"{}",signal:AbortSignal.timeout(60000)});
   assert.equal(r.status,403,action);assert.equal((await r.json()).code,"PRIVATE_HYBRID_UNAVAILABLE");
  }
@@ -173,6 +208,47 @@ try{
  await expect(ticket.getByText("Expired",{exact:true})).toBeVisible({timeout:8000});
  await expect(signButton).toBeDisabled();
  assert.equal(signs,1);assert.equal(validates,1);
+ // H4.3b: authenticated owner inventory and all four lifecycle actions.
+ await ticket.getByText("Positions & maker orders",{exact:true}).click();
+ await ticket.getByRole("button",{name:"Refresh inventory"}).click();
+ await expect(ticket.getByRole("button",{name:"Review close",exact:true})).toBeVisible();
+ assert.equal(inventoryReads,1);
+ await ticket.getByRole("button",{name:"Review close",exact:true}).click();
+ await ticket.getByLabel("Minimum payout · SOL").fill("0.09");
+ await ticket.getByRole("button",{name:"Review selected action"}).click();
+ let life=ticket.getByLabel("Exact lifecycle review");
+ await expect(life.getByText("Review independent close",{exact:true})).toBeVisible();
+ await life.getByLabel("I accept these exact reviewed terms.").check();
+ await life.getByRole("button",{name:"Sign & simulate"}).click();
+ await expect(ticket.getByText(/Signed simulation passed/)).toBeVisible();
+ await ticket.getByRole("button",{name:"Review close both",exact:true}).click();
+ await ticket.getByLabel("Minimum payout · SOL").fill("0.09");
+ await expect(ticket.getByRole("button",{name:"Review selected action"})).toBeDisabled();
+ await ticket.getByLabel("I understand this closes both legs.").check();
+ await ticket.getByRole("button",{name:"Review selected action"}).click();
+ await expect(life.getByText("Review atomic pair close",{exact:true})).toBeVisible();
+ await life.getByLabel("I accept these exact reviewed terms.").check();
+ await expect(life.getByRole("button",{name:"Sign & simulate"})).toBeDisabled();
+ await life.getByLabel("I explicitly accept atomic co-close of both legs.").check();
+ await life.getByRole("button",{name:"Sign & simulate"}).click();
+ await expect(ticket.getByText(/Signed simulation passed/)).toBeVisible();
+ await ticket.getByRole("button",{name:"Review cancellation",exact:true}).click();
+ await ticket.getByRole("button",{name:"Review selected action"}).click();
+ await expect(life.getByText("Reviewed refund incl. rent",{exact:true})).toBeVisible();
+ await life.getByLabel("I accept these exact reviewed terms.").check();
+ await life.getByRole("button",{name:"Sign & simulate"}).click();
+ await expect(ticket.getByText(/Signed simulation passed/)).toBeVisible();
+ await ticket.getByText("Place maker order",{exact:true}).click();
+ await ticket.getByLabel("Gross cap per leg · SOL").fill("0.01");
+ await ticket.getByLabel("I accept atomic co-close when matched.").check();
+ await ticket.getByRole("button",{name:"Review maker order",exact:true}).click();
+ await expect(life.getByText("Review maker order",{exact:true})).toBeVisible();
+ await life.getByLabel("I accept these exact reviewed terms.").check();
+ await life.getByLabel("I explicitly accept atomic co-close of both legs.").check();
+ await life.getByRole("button",{name:"Sign & simulate"}).click();
+ await expect(ticket.getByText(/Signed simulation passed/)).toBeVisible();
+ assert.deepEqual({signs,validates,sendAttempts,inventoryReads},{signs:5,validates:5,sendAttempts:0,inventoryReads:1});
+ console.log("H43B_R07_LIFECYCLE_BROWSER_FIXTURE_PASS");
  // Market switch removes the hybrid UI and restores legacy ticket.
  await page.locator("#marketTrigger").click();
  await page.getByRole("button",{name:"Select TCG",exact:true}).click();
