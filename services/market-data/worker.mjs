@@ -248,18 +248,15 @@ async function main() {
           console.log(JSON.stringify({mode,state:"inventory-catalog",...result}));
         }
         if(partialCandidate&&env.DARDO_PARTIAL_HISTORY==="1"&&now>=nextHistory&&governor.status().open){
-          nextHistory=now+45_000;
-          const coverage=store.get(`coverage:${TROLL}`),progress=store.get(`backfill:${TROLL}`);
-          // Up to 24 additional pages per foreground worker session.
-          // Historical data never upgrades the partial chart into execution proof.
-          const flight=Boolean(store.get(`sync:${TROLL}`)?.flight),pages=historyRuns.get(TROLL)??0;
-          const reason=pages>=24?"session-page-limit":!coverage?.partialCandidate||!coverage.verifiedAt?"awaiting-verified-head":!coverage.since||!coverage.through?"missing-coverage":coverage.through-coverage.since>=86460?"24h-window-reached":!progress?.before?"missing-history-cursor":progress.done?"history-revision-floor-or-end":flight?"head-catchup":"ready";
-          console.log(JSON.stringify({kind:"PARTIAL_HISTORY_STATUS",mint:TROLL,reason,pages,coverage,historyCursorPresent:Boolean(progress?.before),historyDone:Boolean(progress?.done),candles5m:store.snapshot(TROLL,"5m")?.candles.length??0,executionAuthorized:false}));
+          nextHistory=now+5000;
+          const progress=store.get(`partial-audit-v2:${TROLL}`),coverage=store.get(`coverage:${TROLL}`),flight=Boolean(store.get(`sync:${TROLL}`)?.flight);
+          const pages=historyRuns.get(TROLL)??0;
+          const reason=pages>=120?"session-page-limit":!coverage?.verifiedAt?"awaiting-verified-head":progress?.done?"reviewed-revision-swept":flight?"head-catchup":"ready";
           if(reason==="ready"){
-            historyRuns.set(TROLL,(historyRuns.get(TROLL)??0)+1);
-            const result=await source.backfill(TROLL);
-            if(result)console.log(JSON.stringify({kind:"PARTIAL_HISTORY_PAGE",mint:TROLL,...result,coverage:store.get(`coverage:${TROLL}`),executionAuthorized:false}));
-          }
+            historyRuns.set(TROLL,pages+1);
+            const result=await source.auditHistory(TROLL);
+            if(result)console.log(JSON.stringify({kind:"PARTIAL_HISTORY_PAGE",mint:TROLL,...result,candles5m:store.snapshot(TROLL,"5m")?.candles.length??0}));
+          }else if(now%60000<6000)console.log(JSON.stringify({kind:"PARTIAL_HISTORY_STATUS",mint:TROLL,reason,pages,progress,coverage,candles5m:store.snapshot(TROLL,"5m")?.candles.length??0,audit:store.receiptAudit(TROLL),executionAuthorized:false}));
         }
         if (!partialCandidate && now >= nextHistory && governor.status().open) {
           nextHistory = Date.now() + 45_000;
