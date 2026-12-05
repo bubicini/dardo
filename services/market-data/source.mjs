@@ -468,7 +468,7 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
           const observation = await receipt(row);
           try { const events=(await verifiedSwaps(observation,row.signature,item,checked)).events;output.push(...events);auditRows.push({signature:row.signature,slot:row.slot,time:row.blockTime,state:events.length?"indexed":"non-swap"}); }
           catch(error){
-            if(!partialCandidate || !["unsupported-swap-fee-mode","unsupported-event-layout","unsupported-boost-revision","unreviewed-pool-instruction","unsupported-hop-layout"].includes(error.message))throw error;
+            if(!partialCandidate || !/^(unsupported-|unreviewed-|ambiguous-|unmatched-|short-|missing-swap-|swap-|boost-|historical-swap-|historical-amount-proof|zero-swap)/.test(error.message))throw error;
             skipped++;auditRows.push({signature:row.signature,slot:row.slot,time:row.blockTime,state:"excluded",reason:error.message});
             console.log(JSON.stringify({kind:"PARTIAL_RECEIPT_EXCLUDED",mint,signature:row.signature,slot:row.slot,reason:error.message,feeMode:error.feeMode}));
           }
