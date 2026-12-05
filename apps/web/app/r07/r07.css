@@ -4664,3 +4664,9 @@ body:has(> .r07) {
 .r07 .hybrid-ticket .hybrid-consent { display:flex; align-items:flex-start; gap:8px; font-size:12px; line-height:1.5; }
 .r07 .hybrid-ticket .hybrid-consent input { flex:none; accent-color:#00FF8D; margin-top:3px; }
 .r07 .hybrid-position-note { padding:14px; }
+
+.r07 .hybrid-ticket .hybrid-inventory { display:grid; gap:8px; }
+.r07 .hybrid-ticket .hybrid-inventory[open] > :not(summary) { margin-top:8px; }
+.r07 .hybrid-ticket .hybrid-inventory .hybrid-leg { display:grid; gap:7px; padding:10px 0; }
+.r07 .hybrid-ticket .hybrid-inventory .row { flex-wrap:wrap; gap:6px; }
+.r07 .hybrid-ticket .mono { overflow-wrap:anywhere; }
