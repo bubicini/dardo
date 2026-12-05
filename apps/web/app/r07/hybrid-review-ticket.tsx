@@ -48,6 +48,26 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
   const [status, setStatus] = useState("");
   const [clock, setClock] = useState(0);
   const [receipt, setReceipt] = useState<HybridReceipt | null>(null);
+  const [receiptHistory,setReceiptHistory]=useState<HybridReceipt[]>([]);
+  const historyKey=session?"dardo:hybrid:receipts:v1:"+session.owner+":"+mint:null;
+  const historyScope=useRef<string|null>(null);
+  useEffect(()=>{
+    historyScope.current=historyKey;
+    setReceiptHistory([]);
+    if(!historyKey||!session)return;
+    try{
+      const saved=JSON.parse(localStorage.getItem(historyKey)??"[]");
+      if(Array.isArray(saved))setReceiptHistory(saved.filter((r:HybridReceipt)=>r?.owner===session.owner&&r.mint===mint&&/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(r.signature)&&["FINALIZED_OK","FINALIZED_ERR"].includes(r.state)).slice(0,50));
+    }catch{}
+  },[historyKey]);
+  useEffect(()=>{
+    if(!historyKey||historyScope.current!==historyKey||!session||receipt?.owner!==session.owner||receipt.mint!==mint||!receipt.state.startsWith("FINALIZED_"))return;
+    setReceiptHistory(previous=>{
+      const next=[receipt,...previous.filter(r=>r.signature!==receipt.signature)].slice(0,50);
+      try{localStorage.setItem(historyKey,JSON.stringify(next));}catch{}
+      return next;
+    });
+  },[historyKey,receipt,session,mint]);
   const [receiptChecked, setReceiptChecked] = useState(false);
   const [executionConsent, setExecutionConsent] = useState(false);
 
@@ -181,6 +201,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
   return (
     <aside className="panel ticket hybrid-ticket" aria-label="Private hybrid review">
       <div className="ticket-head"><h2>Trade</h2><span className="muted tiny">Hybrid · private Devnet</span></div>
+      {!authenticated&&inventoryHost&&createPortal(<Positions live={{rows:[],empty:session?"Connecting wallet session":"Connect a wallet to view positions"}}/>,inventoryHost)}
       {!session ? <button className="primary" type="button" disabled={disabled} onClick={connect}>Connect wallet</button> : !authenticated ? <button className="primary" type="button" disabled={frozen} onClick={()=>void run("auth")}>{busy?"Connecting…":"Reconnect wallet session"}</button> : <>
           <div className="seg">
             <button type="button" aria-pressed={side==="long"} disabled={frozen} onClick={()=>{clearReview();setSide("long");}}>Long</button>
@@ -202,7 +223,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
           <div className="row between tiny muted"><span>{allowExecution?"Devnet · Test SOL":"Simulation only"}</span><button type="button" disabled={frozen} onClick={()=>void run("inventory")}>Refresh</button></div>
           {riskCap===0&&<p className="detail-note">{!freshInventory?"Refresh market to check availability":`New positions unavailable · ${inventory?.oracleStatus==="Active"?"risk limits":inventory?.oracleStatus}`}</p>}
           {allowExecution&&(unresolved||receipt)&&<div className="quote"><span>{receipt?receipt.state.replaceAll("_"," "):"Check previous transaction"}</span><button type="button" disabled={frozen} onClick={()=>void run("receipt")}>Check receipt</button>{receipt&&<a href={"https://explorer.solana.com/tx/"+receipt.signature+"?cluster=devnet"} target="_blank" rel="noreferrer">View transaction</a>}</div>}
-          {inventoryHost&&createPortal(<Positions live={{rows:positionRows,empty:inventory?"No open positions":"Positions not verified",stale:!freshInventory,history:receipt?.state.startsWith("FINALIZED_")?<div className="position-history"><ul className="receipt-history"><li><span>{receipt.state==="FINALIZED_OK"?"Confirmed transaction":"Failed transaction"}</span> <a href={"https://explorer.solana.com/tx/"+receipt.signature+"?cluster=devnet"} target="_blank" rel="noreferrer">Receipt ↗</a></li></ul></div>:undefined,orders:<><div className="row between hybrid-order-tools"><span className="muted tiny">Maker orders</span><button type="button" disabled={frozen} onClick={()=>{clearReview();setTarget(null);setMakerOpen(true);}}>New order</button></div><div className="scroll"><table className="table"><thead><tr><th>Market</th><th>Side</th><th>Size</th><th>Limit</th><th>Action</th></tr></thead><tbody>{orderRows.map(row=><tr key={row.address}><td>{marketLabel}</td><td data-side={row.side.toUpperCase()}>{row.side.toUpperCase()} · {row.leverage}×</td><td>{showSol(row.notional)}</td><td>{formatUnits(BigInt(row.limitPrice),18)}</td><td><button type="button" disabled={frozen} onClick={()=>choose(row)}>Cancel</button></td></tr>)}</tbody></table></div>{orderRows.length===0&&<div className="empty"><b>No open orders</b></div>}</>,tools:<button type="button" disabled={frozen} onClick={()=>void run("inventory")}>Refresh</button>}}/>,inventoryHost)}
+          {inventoryHost&&createPortal(<Positions live={{rows:positionRows,empty:inventory?"No open positions":"Positions not verified",stale:!freshInventory,history:receiptHistory.length?<div className="position-history"><ul className="receipt-history">{receiptHistory.map(r=><li key={r.signature}><span>{r.state==="FINALIZED_OK"?"Confirmed transaction":"Failed transaction"}</span> <a href={"https://explorer.solana.com/tx/"+r.signature+"?cluster=devnet"} target="_blank" rel="noreferrer">Receipt ↗</a></li>)}</ul><p className="history-note">Finalized receipts saved on this device.</p></div>:undefined,orders:<><div className="row between hybrid-order-tools"><span className="muted tiny">Maker orders</span><button type="button" disabled={frozen} onClick={()=>{clearReview();setTarget(null);setMakerOpen(true);}}>New order</button></div><div className="scroll"><table className="table"><thead><tr><th>Market</th><th>Side</th><th>Size</th><th>Limit</th><th>Action</th></tr></thead><tbody>{orderRows.map(row=><tr key={row.address}><td>{marketLabel}</td><td data-side={row.side.toUpperCase()}>{row.side.toUpperCase()} · {row.leverage}×</td><td>{showSol(row.notional)}</td><td>{formatUnits(BigInt(row.limitPrice),18)}</td><td><button type="button" disabled={frozen} onClick={()=>choose(row)}>Cancel</button></td></tr>)}</tbody></table></div>{orderRows.length===0&&<div className="empty"><b>No open orders</b></div>}</>,tools:<button type="button" disabled={frozen} onClick={()=>void run("inventory")}>Refresh</button>}}/>,inventoryHost)}
           <dialog className="hybrid-action-dialog" ref={dialog} aria-label="Trade review" onCancel={e=>{if(busy)e.preventDefault();else{clearReview();setTarget(null);setMakerOpen(false);}}}>
           {status&&<p className="detail-note" role="status">{status}</p>}
           <div className="row between"><b>{makerOpen?"Maker order":target?"Position action":"Confirm trade"}</b><button type="button" disabled={busy} onClick={()=>{clearReview();setTarget(null);setMakerOpen(false);}}>×</button></div>
