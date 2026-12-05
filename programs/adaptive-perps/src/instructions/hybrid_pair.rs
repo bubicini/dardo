@@ -32,7 +32,7 @@ fn check_entry(config:&GlobalConfig,master:&HybridMasterVault,bucket:&HybridMark
     let risk=MarketRisk{capital:master.capital,reserved:master.reserved,long_oi:bucket.long_oi,short_oi:bucket.short_oi,
         depth:p.depth,age:p.age,volatility_bps:p.volatility_bps,global_cap:config.max_leverage,
         market_cap:book.max_leverage.min(bucket.limits.max_leverage),source_cap:p.source_cap,healthy:true};
-    let allowed=match entry_v2(policy,book.market)?{
+    let allowed=match entry_v2(policy,book,p)?{
         Some(e)=>paired_allowed_v2_candidate(risk,n,t.maker_cap,t.taker_cap,t.maker_leverage,t.taker_leverage,l,e),
         None=>paired_allowed(risk,n,t.maker_cap,t.taker_cap,t.maker_leverage,t.taker_leverage,l),
     };
