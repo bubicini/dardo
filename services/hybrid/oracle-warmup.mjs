@@ -18,6 +18,7 @@ import {verifyHybridDeployment,HYBRID_ELF_SHA} from "./review-gateway.mjs";
 import {candidateCoder,assessHybridFeed} from "./snapshot.mjs";
 import {readCoherentOracleBatch} from "./oracle-clock.mjs";
 import {waitOracleReceipt} from "./oracle-receipt.mjs";
+import {expiredOracleAttempt} from "./oracle-expiry.mjs";
 import {HYBRID_PROGRAM_ID,hybridMarketAccounts} from "../../packages/sdk/hybrid.ts";
 const pin={slot:529699715,authority:APPROVED.upgrade,elfLength:1133984,capacity:1133984,elfSha:HYBRID_ELF_SHA};
 const market=new PublicKey("6tHufjgeaZdhTvDqSv1aMGBEVz69isf1aEavZqfY8WgB"),mint=new PublicKey(CANDIDATE.mint),publisher=new PublicKey(APPROVED.oracle);
@@ -43,18 +44,29 @@ async function main(){
  let records=existsSync(journal)?readFileSync(journal,"utf8").trim().split("\n").filter(Boolean).map(JSON.parse):[];
  const intents=new Map(),receipts=new Map();
  for(const row of records){
-  assert.ok(row&&["intent","confirmed","finalized"].includes(row.kind)&&typeof row.signature==="string","Invalid journal");
+  assert.ok(row&&["intent","confirmed","finalized","expired"].includes(row.kind)&&typeof row.signature==="string","Invalid journal");
   if(row.kind==="intent"){
-   assert.ok(!intents.has(row.signature)&&/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(row.signature)&&safe(row.context)&&safe(row.fee)&&row.fee>0&&row.fee<=MAX_FEE&&/^[0-9a-f]{64}$/.test(row.messageSha)&&/^[0-9]+$/.test(row.sequence)&&/^[0-9]+$/.test(row.sourceSlot),"Invalid intent");
+   assert.ok(!intents.has(row.signature)&&/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(row.signature)&&safe(row.context)&&safe(row.lastValidBlockHeight)&&safe(row.fee)&&row.fee>0&&row.fee<=MAX_FEE&&/^[0-9a-f]{64}$/.test(row.messageSha)&&/^[0-9]+$/.test(row.sequence)&&/^[0-9]+$/.test(row.sourceSlot),"Invalid intent");
    const previous=[...intents.values()].at(-1);
-   if(previous)assert.ok(BigInt(row.sequence)===BigInt(previous.sequence)+1n&&BigInt(row.sourceSlot)>BigInt(previous.sourceSlot),"Journal sequence");
+   if(previous){
+    const disposition=receipts.get(previous.signature)?.kind;
+    assert.ok(["confirmed","finalized","expired"].includes(disposition),"Previous attempt unresolved");
+    assert.ok(BigInt(row.sequence)===BigInt(previous.sequence)+(disposition==="expired"?0n:1n)&&BigInt(row.sourceSlot)>BigInt(previous.sourceSlot),"Journal sequence");
+   }
    intents.set(row.signature,row);
   }else {
    assert.ok(intents.has(row.signature)&&safe(row.slot)&&row.slot>=intents.get(row.signature).context,"Unknown receipt");
-   assert.ok(receipts.get(row.signature)?.kind!=="finalized","Receipt already finalized");receipts.set(row.signature,row);
+   assert.ok(!["finalized","expired"].includes(receipts.get(row.signature)?.kind),"Receipt already terminal");
+   if(row.kind==="expired"){
+    const attempt=intents.get(row.signature),prev=intents.get(row.previousSignature);
+    assert.ok(!receipts.has(row.signature)&&prev&&receipts.get(prev.signature)?.kind==="finalized"&&safe(row.expiryHeight)&&row.expiryHeight>attempt.lastValidBlockHeight&&safe(row.expirySlot)&&row.expirySlot>=attempt.context&&row.slot>=row.expirySlot&&prev.sequence===row.previousSequence&&prev.sourceSlot===row.previousSourceSlot&&BigInt(attempt.sequence)===BigInt(prev.sequence)+1n,"Invalid expired receipt");
+   }
+   receipts.set(row.signature,row);
   }
  }
  const pending=()=>[...intents.values()].filter(r=>!receipts.has(r.signature));
+ const latestFinalized=()=>[...intents.values()].reverse().find(r=>receipts.get(r.signature)?.kind==="finalized");
+ const terminal=row=>["finalized","expired"].includes(receipts.get(row.signature)?.kind);
  class ReceiptReadUnavailable extends Error{}
  async function receiptRead(fn){try{return await fn();}catch{throw new ReceiptReadUnavailable("Oracle receipt RPC unavailable");}}
  async function receipt(row,finalized=false){
@@ -79,17 +91,38 @@ async function main(){
  async function waitReceipt(row,finalized=false){
   return waitOracleReceipt({read:()=>receipt(row,finalized),sleep:pause,timeoutMs:90000,intervalMs:1000,retryable:e=>e instanceof ReceiptReadUnavailable,onWait:x=>log("H53E1_RECEIPT_WAIT",{sequence:row.sequence,finalized,...x})});
  }
+ async function recoverExpired(row){
+  if(receipts.has(row.signature))return false;
+  const previous=latestFinalized();if(!previous)return false;
+  const statusBefore=await c.getSignatureStatuses([row.signature],{searchTransactionHistory:true});
+  if(statusBefore.value?.[0]!==null)return false;
+  const epoch=await c.getEpochInfo({commitment:"finalized",minContextSlot:Math.max(row.context,checked.context)});
+  if(!safe(epoch.blockHeight)||epoch.blockHeight<=row.lastValidBlockHeight)return false;
+  checked=await verifyHybridDeployment(c,pin,epoch.absoluteSlot);checkedAt=Date.now();
+  const {context,value}=await c.getMultipleAccountsInfoAndContext([a.feed,source],{commitment:"finalized",minContextSlot:Math.max(checked.context,epoch.absoluteSlot)});
+  assert.ok(Array.isArray(value)&&value.length===2&&value.every(x=>x&&x.owner.equals(HYBRID_PROGRAM_ID)&&!x.executable),"Expiry feed identity");
+  assert.equal(value[0].data.length,2256);assert.equal(value[1].data.length,147);
+  const feed=coder.decode("priceFeed",value[0].data),src=coder.decode("sourceConfig",value[1].data);
+  assert.ok(feed.market.equals(market)&&feed.source.equals(source)&&feed.publisher.equals(publisher)&&src.market.equals(market)&&src.pool.toBase58()===CANDIDATE.pool&&src.sourceProgram.equals(AMM)&&src.publisher.equals(publisher)&&bi(src.createdAt)===1745173826n&&bi(feed.sourceCreatedAt)===1745173826n&&src.version===1&&"mainnet" in src.network,"Expiry source pin mismatch");
+  const transaction=await c.getTransaction(row.signature,{commitment:"finalized",maxSupportedTransactionVersion:0});
+  const statusAfter=await c.getSignatureStatuses([row.signature],{searchTransactionHistory:true});
+  const proof=expiredOracleAttempt({intent:row,previous,previousReceipt:receipts.get(previous.signature),statusBefore,epoch,feed:{context:context.slot,sequence:String(feed.latest.sequence),sourceSlot:String(feed.sourceSlot)},transaction,statusAfter});
+  if(!proof){log("H53E1_EXPIRY_NOT_PROVEN",{sequence:row.sequence,finalizedHeight:epoch.blockHeight,lastValidBlockHeight:row.lastValidBlockHeight,feedSequence:String(feed.latest.sequence),feedSourceSlot:String(feed.sourceSlot)});return false;}
+  append(proof);receipts.set(row.signature,proof);stateFloor=Math.max(stateFloor,proof.slot);
+  log("H53E1_EXPIRED_NO_FEED_EFFECT",proof);return true;
+ }
  if(mode==="reconcile"||mode==="resume"){
   assert.ok(intents.size>0,"No oracle intent");
-  for(const row of intents.values())if(receipts.get(row.signature)?.kind!=="finalized"){
-   if(!await waitReceipt(row,true)){log("H53E1_UNRESOLVED",{signature:row.signature,sequence:row.sequence});process.exitCode=2;return;}
+  for(const row of intents.values())if(!terminal(row)){
+   if(!await recoverExpired(row)&&!await waitReceipt(row,true)&&!await recoverExpired(row)){log("H53E1_UNRESOLVED",{signature:row.signature,sequence:row.sequence});process.exitCode=2;return;}
   }
-  log("H53E1_ORACLE_JOURNAL_FINALIZED",{intents:intents.size});if(mode==="reconcile")return;
+  log("H53E1_ORACLE_JOURNAL_RECONCILED",{intents:intents.size,finalized:[...receipts.values()].filter(x=>x.kind==="finalized").length,expired:[...receipts.values()].filter(x=>x.kind==="expired").length});if(mode==="reconcile")return;
  }
  if(mode==="warmup")assert.ok(!existsSync(journal),"Existing warmup journal; reconcile or resume explicitly");
  assert.ok(intents.size<MAX_WRITES,"Warmup write budget exhausted");
- const prior=[...intents.values()].at(-1);
- if(prior)stateFloor=Math.max(stateFloor,receipts.get(prior.signature).slot);
+ const prior=latestFinalized();
+ const lastAttempt=[...intents.values()].at(-1);
+ if(lastAttempt)stateFloor=Math.max(stateFloor,receipts.get(lastAttempt.signature).slot);
  const main=helius("mainnet");await requireCluster(main);
  const raw=mainnetRead(process.env.HELIUS_API_KEY,governor);
  const pins=JSON.parse(readFileSync("services/market-data/census-observed-pins.json","utf8"));
@@ -126,15 +159,16 @@ async function main(){
  try{assert.equal(await rl.question("Keep trading and old keeper stopped; authorize only TROLL price updates on Devnet. Type WARMUP_DEVNET_TROLL: "),"WARMUP_DEVNET_TROLL");}finally{rl.close();}
  privatePath(join(root,"dardo-oracle-keypair.json"));const actor=await signer("oracle");assert.ok(actor.publicKey.equals(publisher));
  if(mode==="warmup"){const fd=openSync(journal,"wx",0o600);fsyncSync(fd);closeSync(fd);const d=openSync(dir,"r");fsyncSync(d);closeSync(d);}
- const deadline=Date.now()+MAX_MS;let count=intents.size,ready=false,lastConfirmed=prior?{sequence:BigInt(prior.sequence),sourceSlot:BigInt(prior.sourceSlot)}:null;
+ const deadline=Date.now()+MAX_MS;let count=intents.size,ready=false,latestAttempt=lastAttempt,lastConfirmed=prior?{sequence:BigInt(prior.sequence),sourceSlot:BigInt(prior.sourceSlot)}:null;
  while(!halt.signal.aborted&&Date.now()<deadline&&count<MAX_WRITES){
   const start=Date.now();
   if(Date.now()-checkedAt>=60000){checked=await verifyHybridDeployment(c,pin);checkedAt=Date.now();}
   await guard.check();
-  let observation;
-  const published=await relayStep({reader,expected,createdAt,standardOnly:true,readFeed:async()=>(await state()).feed,readClock:async()=>(await state()).now,report:x=>observation=x,
+  let observation,landed=false;
+  await relayStep({reader,expected,createdAt,standardOnly:true,readFeed:async()=>(await state()).feed,readClock:async()=>(await state()).now,report:x=>observation=x,
    publish:async obs=>{
     if(halt.signal.aborted||Date.now()>=deadline)return;
+    if(latestAttempt&&obs.sourceSlot<=BigInt(latestAttempt.sourceSlot))return;
     await guard.check();
     const s=await state();assert.equal(bi(s.feed.latest.sequence)+1n,obs.sequence,"Feed sequence changed");
     if(lastConfirmed)assert.ok(bi(s.feed.latest.sequence)===lastConfirmed.sequence&&bi(s.feed.sourceSlot)===lastConfirmed.sourceSlot,"Confirmed feed changed; stop and reconcile");
@@ -150,21 +184,28 @@ async function main(){
     assert.ok(sim.context.slot>=s.context&&sim.value.err===null,"Oracle simulation rejected");
     if(halt.signal.aborted||Date.now()>=deadline)return;
     const signature=utils.bytes.bs58.encode(tx.signature),row={kind:"intent",signature,context:sim.context.slot,sequence:String(obs.sequence),sourceSlot:String(obs.sourceSlot),fee:fee.value,lastValidBlockHeight:block.value.lastValidBlockHeight,messageSha:hash(tx.serializeMessage())};
-    append(row);intents.set(signature,row);count++;
+    append(row);intents.set(signature,row);latestAttempt=row;count++;
     // A lost/mismatched transport response is not evidence of failure.
     // Reconcile the precomputed exact signature, never retransmit the packet.
     try{
      const returned=await c.sendRawTransaction(wire,{skipPreflight:false,maxRetries:0,preflightCommitment:"confirmed",minContextSlot:sim.context.slot});
      if(returned!==signature)log("H53E1_SEND_RESPONSE_UNCERTAIN",{sequence:row.sequence});
     }catch{log("H53E1_SEND_RESPONSE_UNCERTAIN",{sequence:row.sequence});}
-    assert.ok(await waitReceipt(row),"Oracle receipt pending after bounded reconciliation; stop and reconcile");
+    if(!await waitReceipt(row)){
+     // A new sample is safe only after every predecessor has finalized and
+     // this specific packet is proven expired with no feed advancement.
+     for(const earlier of intents.values())if(earlier!==row&&!terminal(earlier))assert.ok(await waitReceipt(earlier,true),"Earlier oracle receipt unresolved");
+     assert.ok(await recoverExpired(row),"Oracle receipt unresolved; stop and reconcile");
+     return;
+    }
+    landed=true;
     stateFloor=Math.max(stateFloor,receipts.get(signature).slot);
     lastConfirmed={sequence:obs.sequence,sourceSlot:obs.sourceSlot};
    }});
   const after=await state(),q=after.assessment;
   if(lastConfirmed)assert.ok(q.sequence===lastConfirmed.sequence&&bi(after.feed.sourceSlot)===lastConfirmed.sourceSlot,"Confirmed feed changed; stop and reconcile");
   const eligible=q.status==="Active"&&q.depth>=10000000000n&&q.age>=2592000n&&q.volatility<=25n&&q.spotFast<=10n&&q.fastSlow<=20n;
-  log("H53E1_ORACLE_TICK",{published,observation,assessment:q,eligible,writes:count,balance:after.balance,hybridActivated:false});
+  log("H53E1_ORACLE_TICK",{published:landed,observation,assessment:q,eligible,writes:count,balance:after.balance,hybridActivated:false});
   if(eligible&&!ready){ready=true;log("HYBRID_H53E1_TROLL_ORACLE_100X_WINDOW_PASS",{sequence:q.sequence,context:after.context,hybridActivated:false});}
   if(!eligible)ready=false;
   await pause(Math.max(250,RELAY_POLL_MS-(Date.now()-start)));
