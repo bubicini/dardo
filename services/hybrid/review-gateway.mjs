@@ -115,8 +115,9 @@ async function fee(connection,message,context){
 }
 // readSnapshot is a server-owned callback: it must enforce the reviewed
 // registry and discover/reread actual accounts; it is never supplied by a client.
-export function createHybridReviewGateway({connection,readSnapshot,deploymentPin,now=Date.now}){
+export function createHybridReviewGateway({connection,readSnapshot,deploymentPin,now=Date.now,submitReviewed}){
  req(connection&&typeof readSnapshot==="function","Missing trusted transport");
+ req(submitReviewed===undefined||typeof submitReviewed==="function","Invalid private submission dependency");
  const pin=Object.freeze({...deploymentPin}),reviews=new Map();
  const clean=()=>{for(const [id,x] of reviews)if(x.deadline<=now())reviews.delete(id);};
  const snapshot=async(r,floor)=>{
@@ -138,7 +139,8 @@ export function createHybridReviewGateway({connection,readSnapshot,deploymentPin
   const orders=s.orders.filter(o=>eq(o.maker,r.owner)).map(o=>({kind:"order",address:o.address.toBase58(),side:o.terms.makerSide,margin:o.terms.makerMargin,leverage:o.terms.makerLeverage,notional:o.notional,profitCap:o.terms.makerCap,escrow:o.escrow,limitPrice:o.terms.limitPrice,expiresAtSlot:o.terms.expiresAtSlot}));
   return JSON.parse(json({owner:body.owner,mint:body.mint,context:s.context,slot:s.slot,oracleStatus:s.oracle.status,active:s.active,complete:false,rows:[...positions,...pairs,...orders],executionAuthorized:false}));
  }
- async function prepare(body){
+ async function prepare(body,execute=false){
+  req(!execute||submitReviewed,"Submission disabled");
   const r=body&&Object.hasOwn(body,"action")?normalizeLifecycle(body):normalize(body);clean();req(reviews.size<MAX_REVIEWS,"Review capacity");
   const deployment=await verifyHybridDeployment(connection,pin);
   const s=await snapshot(r,deployment.context);
@@ -151,16 +153,17 @@ export function createHybridReviewGateway({connection,readSnapshot,deploymentPin
   const review=descriptionFor(s,r,plan,intent),description=json(review),digest=hash(Buffer.concat([Buffer.from("DARDO_HYBRID_REVIEW_V1\0"),Buffer.from(description),packet.bytes]));
   clean();req(reviews.size<MAX_REVIEWS,"Review capacity");
   const id=randomBytes(24).toString("hex"),deadline=now()+TTL;
-  reviews.set(id,{r,intent,description,digest,bytes:packet.bytes,blockhash:block.value.blockhash,lastValidBlockHeight:block.value.lastValidBlockHeight,context:block.context.slot,deadline,networkFee});
-  return {id,digest,expiresAt:deadline,quoteMark:String(s.oracle.mark),review:JSON.parse(description),networkFee:String(networkFee),unsignedWire:packet.unsigned.toString("base64"),executionAuthorized:false};
+  reviews.set(id,{r,intent,description,digest,bytes:packet.bytes,blockhash:block.value.blockhash,lastValidBlockHeight:block.value.lastValidBlockHeight,context:block.context.slot,deadline,networkFee,execute});
+  return {id,digest,expiresAt:deadline,quoteMark:String(s.oracle.mark),review:JSON.parse(description),networkFee:String(networkFee),unsignedWire:packet.unsigned.toString("base64"),executionAuthorized:false,...(execute?{submissionRequested:true}:{})};
  }
- async function validate(body){
+ async function validate(body,execute=false){
   fields(body,["id","digest","signedWire"]);
   req(typeof body.id==="string"&&/^[0-9a-f]{48}$/.test(body.id),"Invalid review ID");
   clean();const x=reviews.get(body.id);req(x,"Review missing or expired");
   // Consume before the first await, including on failure. No replay, no
   // automatic retry, and no simultaneous use of a review.
   reviews.delete(body.id);
+  req(x.execute===execute,"Review purpose mismatch");
   req(body.digest===x.digest,"Review digest mismatch");
   const tx=decodeSigned(body.signedWire,x.bytes,x.r.owner);
   // Finalized deployment read need not be ahead of a confirmed quote;
@@ -176,7 +179,12 @@ export function createHybridReviewGateway({connection,readSnapshot,deploymentPin
   const sim=await connection.simulateTransaction(tx,{sigVerify:true,replaceRecentBlockhash:false,commitment:"confirmed",minContextSlot:s.context});
   req(safeSlot(sim.context.slot)&&sim.context.slot>=s.context&&sim.value.err===null&&safeSlot(sim.value.unitsConsumed)&&sim.value.unitsConsumed>0&&sim.value.unitsConsumed<=COMPUTE_UNITS,"Signed simulation rejected");
   req(now()<x.deadline,"Review expired");
+  if(execute){
+   req(submitReviewed,"Submission disabled");
+   const receipt=await submitReviewed({owner:x.r.owner.toBase58(),mint:x.r.mint.toBase58(),reviewId:body.id,digest:x.digest,wire:Uint8Array.from(tx.serialize()),signature:Uint8Array.from(tx.signatures[0]),context:sim.context.slot,lastValidBlockHeight:x.lastValidBlockHeight,deadline:x.deadline,networkFee:Number(x.networkFee),connection,pin});
+   return {validated:true,reviewId:body.id,context:sim.context.slot,unitsConsumed:sim.value.unitsConsumed,executionAuthorized:false,receipt};
+  }
   return {validated:true,reviewId:body.id,context:sim.context.slot,unitsConsumed:sim.value.unitsConsumed,executionAuthorized:false};
  }
- return Object.freeze({prepare,validate,inventory});
+ return Object.freeze({prepare:body=>prepare(body),validate:body=>validate(body),inventory,...(submitReviewed?{prepareExecution:body=>prepare(body,true),submit:body=>validate(body,true)}:{})});
 }
