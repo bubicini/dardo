@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
-  CandlestickSeries, ColorType, HistogramSeries, createChart, type IChartApi, type IPriceLine,
+  CandlestickSeries, ColorType, HistogramSeries, PriceScaleMode, createChart, type IChartApi, type IPriceLine,
   type ISeriesApi, type Time, type UTCTimestamp,
 } from "lightweight-charts";
 import { intervals, useNativeSeries, type Candle, type Interval } from "../../live/market-data";
@@ -22,6 +22,9 @@ const volume = (row: Candle) => ({ time: row.time as UTCTimestamp, value: Number
 
 export function NativeChart({ mint, active, overlays, marks, markStatus, capBasis }: { mint: string; active: boolean; overlays: Overlay[]; marks?: MarkPoint[]; markStatus?: string; capBasis?: CommercialCap }) {
   const [timeframe, setTimeframe] = useState<Interval>("5m");
+  const [autoScale,setAutoScale]=useState(true);
+  const [logScale,setLogScale]=useState(false);
+  const scaleRef=useRef({autoScale,logScale});scaleRef.current={autoScale,logScale};
   const { snapshot, connection } = useNativeSeries(mint, timeframe, active);
   const mount = useRef<HTMLDivElement>(null);
   const hover = useRef<HTMLOutputElement>(null);
@@ -37,7 +40,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus, capBasi
     const chart = createChart(mount.current, {
       autoSize: true, layout: { background: { type: ColorType.Solid, color: "#060607" }, textColor: "#a5aca8", attributionLogo: true },
       grid: { vertLines: { color: "#151719" }, horzLines: { color: "#151719" } },
-      rightPriceScale: { borderColor: "#242426" }, timeScale: { timeVisible: true, borderColor: "#242426", rightOffset: 3 },
+      rightPriceScale: { borderColor: "#242426", autoScale:scaleRef.current.autoScale, mode:scaleRef.current.logScale?PriceScaleMode.Logarithmic:PriceScaleMode.Normal, scaleMargins:{top:0.14,bottom:0.14} }, timeScale: { timeVisible: true, borderColor: "#242426", rightOffset: 4, barSpacing:7, minBarSpacing:2 },
       localization: { locale: "en-GB", timeFormatter: (time: Time) => typeof time === "number" ? timeFormat.format(time * 1000) + " UTC" : String(time) },
     });
     const trades = chart.addSeries(CandlestickSeries, {
@@ -76,8 +79,8 @@ export function NativeChart({ mint, active, overlays, marks, markStatus, capBasi
       const range = previous?.timeframe === timeframe ? view.chart.timeScale().getVisibleRange() : null;
       view.trades.setData(rows.map(row=>candlestick(row, factor)));
       view.volume.setData(rows.map(volume));
-      if (range) view.chart.timeScale().setVisibleRange(range);
-      else view.chart.timeScale().fitContent();
+      if (range && (old?.length??0)>=40) view.chart.timeScale().setVisibleRange(range);
+      else view.chart.timeScale().setVisibleLogicalRange({from:rows.length-65,to:rows.length+4});
     }
     rendered.current = { timeframe, rows };
   }, [snapshot, timeframe, hasData, factor]);
@@ -90,6 +93,8 @@ export function NativeChart({ mint, active, overlays, marks, markStatus, capBasi
       view.trades.createPriceLine({ price: decimal(row.price)*factor, color: row.color, title: row.label, lineWidth: 1, axisLabelVisible: true }));
   }, [overlayKey, hasData, mint, factor]);
 
+  useEffect(()=>{current.current?.trades.priceScale().applyOptions({autoScale,mode:logScale?PriceScaleMode.Logarithmic:PriceScaleMode.Normal});},[autoScale,logScale,hasData]);
+  function resetView(){const view=current.current,rows=rendered.current?.rows;if(!view||!rows?.length)return;setAutoScale(true);view.trades.priceScale().applyOptions({autoScale:true});view.chart.timeScale().setVisibleLogicalRange({from:rows.length-65,to:rows.length+4});}
   const state = connection === "disconnected" || snapshot?.state === "stale" ? snapshot?.candles.length ? "Stale / disconnected" : "Source unavailable" :
     connection === "loading" ? "Loading" : snapshot?.state === "partial" ? "Recovering historical coverage" :
       snapshot?.state === "empty" ? "No verified swaps in coverage" : "Finalized";
@@ -106,7 +111,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus, capBasi
         <b>{capBasis ? `Market cap ${capText(capBasis.marketCapUsd)}` : "Market cap unavailable"}</b>
         <span className="muted">{factor > 0 ? "USD · current conversion basis" : "USD conversion unavailable"}</span>
       </div>
-      {hasData ? <><output className="native-ohlc" ref={hover}/><div ref={mount} className="native-chart-surface" data-interval={timeframe} /></> :
+      {hasData ? <><output className="native-ohlc" ref={hover}/><div ref={mount} className="native-chart-surface" data-interval={timeframe} /><div className="row native-scale-controls"><button type="button" onClick={resetView} title="Reset to latest candles">Reset</button><button type="button" aria-pressed={logScale} onClick={()=>setLogScale(v=>!v)}>Log</button><button type="button" aria-pressed={autoScale} onClick={()=>setAutoScale(v=>!v)}>Auto</button></div></> :
         markFallback ? <OracleMarkChart mint={mint} marks={marks!} status={markStatus} overlays={overlays} factor={factor} /> :
         <p className="native-chart-empty muted">{factor > 0 ? "Historical candles unavailable" : "Market cap chart unavailable · no verified USD conversion"}</p>}
       {snapshot?.coverage?.through && <p className="native-coverage muted">
