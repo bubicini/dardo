@@ -5,7 +5,8 @@ import type { HybridLifecycleReview, HybridInventory, HybridInventoryRow } from 
 const money = (v: string) => sol(BigInt(v));
 const px = (v: string) => formatUnits(BigInt(v),18) + " SOL";
 function Value({name,value}: {name:string;value:string}) { return <div className="row between"><span>{name}</span><b>{value}</b></div>; }
-export function HybridOwnerInventory({ inventory, disabled, refresh, choose }: {inventory:HybridInventory|null;disabled:boolean;refresh:()=>void;choose:(row:HybridInventoryRow)=>void}) {
+export function HybridOwnerInventory({ inventory, disabled, refresh, choose, compact=false }: {inventory:HybridInventory|null;disabled:boolean;refresh:()=>void;choose:(row:HybridInventoryRow)=>void;compact?:boolean}) {
+  if(compact)return <div className="hybrid-inventory-table">{!inventory?<p className="muted tiny">Connect and refresh to load positions.</p>:inventory.rows.length===0?<p className="muted tiny">No positions or orders found.</p>:<table className="table"><thead><tr><th>Side</th><th>Size</th><th>Margin</th><th>Profit cap</th><th>Action</th></tr></thead><tbody>{inventory.rows.map(row=><tr key={row.address}><td><b className={row.side==="long"?"green":"red"}>{row.side.toUpperCase()} · {row.leverage}×</b></td><td>{money(row.notional)}</td><td>{money(row.margin)}</td><td>{money(row.profitCap)}</td><td><button type="button" disabled={disabled||(row.kind!=="order"&&!["Active","Reduce only"].includes(inventory.oracleStatus))} onClick={()=>choose(row)}>{row.kind==="order"?"Cancel":row.kind==="pair"?"Close pair":"Close"}</button></td></tr>)}</tbody></table>}</div>;
   return <details className="hybrid-inventory">
     <summary>Positions &amp; maker orders</summary>
     <button type="button" disabled={disabled} onClick={refresh}>Refresh inventory</button>
@@ -57,6 +58,6 @@ export function HybridLifecycleDetails({review}: {review:HybridLifecycleReview})
     <Value name="Network fee / max" value={money(review.networkFee)+" / "+money(r.networkFeeBudget)}/>
     <Value name="Maximum wallet debit" value={money(r.maxWalletDebit)}/>
     <details><summary>Account and market</summary><p className="mono">{r.address}</p><p className="mono">{r.market}</p></details>
-    <p className="detail-note">Simulation only; no operation will be submitted. Signed packets may be broadcastable outside Dardo.</p>
+    <p className="detail-note">Review these exact terms before authorizing the wallet signature.</p>
   </>;
 }
