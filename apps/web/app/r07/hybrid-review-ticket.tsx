@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { PRICE_MAX, U64_MAX } from "@adaptive-perps/sdk/quote";
 import { amount, formatUnits, sol } from "./live/admission";
 import type { WalletSession } from "./live/wallet-provider";
-import { createHybridReviewClient, type HybridReview } from "./hybrid-review-client.mjs";
+import { createHybridReviewClient, type HybridReview, type HybridLifecycleReview, type HybridLifecycleRequest, type HybridInventory, type HybridInventoryRow } from "./hybrid-review-client.mjs";
+import { HybridOwnerInventory, HybridLifecycleDetails } from "./hybrid-lifecycle";
 import { createHybridWalletAdapter } from "./hybrid-wallet-adapter.mjs";
 
 type Adapter = ReturnType<typeof createHybridWalletAdapter>;
@@ -33,6 +34,13 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
   const [minimumMatched, setMinimumMatched] = useState("0");
   const [sessionExpiry, setSessionExpiry] = useState(0);
   const [review, setReview] = useState<HybridReview | null>(null);
+  const [lifecycleReview, setLifecycleReview] = useState<HybridLifecycleReview | null>(null);
+  const [inventory, setInventory] = useState<HybridInventory | null>(null);
+  const [target, setTarget] = useState<HybridInventoryRow | null>(null);
+  const [minimumPayout, setMinimumPayout] = useState("");
+  const [makerCap, setMakerCap] = useState("");
+  const [initialConsent, setInitialConsent] = useState(false);
+  const [makerConsent, setMakerConsent] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [coClose, setCoClose] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -40,7 +48,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
   const [clock, setClock] = useState(0);
 
   useEffect(() => {
-    setReview(null); setAccepted(false); setCoClose(false); setSessionExpiry(0); setBusy(false); setStatus("");
+    setReview(null); setLifecycleReview(null); setInventory(null); setTarget(null); setMinimumPayout(""); setInitialConsent(false); setMakerConsent(false); setAccepted(false); setCoClose(false); setSessionExpiry(0); setBusy(false); setStatus("");
     if (!session) return;
     const adapter = createHybridWalletAdapter({ session, assertCurrent: s => assert.current(s), origin: window.location.origin });
     const client = createHybridReviewClient({ connectedOwner: () => {
@@ -61,7 +69,9 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
     return () => clearInterval(timer);
   }, []);
   const authenticated = sessionExpiry > clock && sessionExpiry > 0;
-  const expired = Boolean(review && (review.expiresAt <= clock || !authenticated));
+  const activeReview = lifecycleReview ?? review;
+  const expired = Boolean(activeReview && (activeReview.expiresAt <= clock || !authenticated));
+  const requiresCoClose = lifecycleReview?.review.coClose === true || Boolean(review?.review.legs.some(l=>l.coClose));
   const margin = amount(marginInput, "sol"), limitPrice = priceUnits(limitInput);
   const notional = margin * BigInt(leverage);
   const bps = /^\d{1,5}$/.test(vaultBps) ? BigInt(vaultBps) : 0n;
@@ -70,17 +80,19 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
   const valid = margin >= 10_000_000n && notional <= U64_MAX && limitPrice > 0n &&
     (route === "pair" || (bps >= 1n && bps <= 10_000n)) && validDecimal(minimumCap, minCap) &&
     validDecimal(minimumMatched, minMatched) && minMatched <= notional && (route !== "vault" || minMatched === 0n);
+  const payout = amount(minimumPayout, "sol"), cap = amount(makerCap, "sol");
+  const makerValid = margin >= 10_000_000n && notional <= U64_MAX && limitPrice > 0n && cap > 0n && cap <= margin && makerConsent;
   function clearReview() {
-    current.current?.client.clear(); setReview(null); setAccepted(false); setCoClose(false); setStatus("");
+    current.current?.client.clear(); setReview(null); setLifecycleReview(null); setAccepted(false); setCoClose(false); setStatus("");
   }
-  async function run(action: "auth" | "prepare" | "sign" | "logout") {
+  async function run(action: "auth" | "prepare" | "sign" | "logout" | "inventory" | "lifecycle", request?: HybridLifecycleRequest) {
     const instance = current.current;
     if (!instance || busy || disabled || !session) return;
     setBusy(true); setStatus("");
     const live = () => current.current === instance;
     try {
       if (action === "auth") {
-        clearReview(); const result = await instance.adapter.authenticate();
+        clearReview(); setInventory(null); setTarget(null); const result = await instance.adapter.authenticate();
         if (live()) setSessionExpiry(result.expiresAt);
       } else if (action === "prepare") {
         if (!authenticated || !valid) return;
@@ -92,18 +104,43 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
           maxTotalOpenFee: String((notional * 6n + 9999n) / 10000n + 3n),
         });
         if (live()) setReview(result);
+      } else if (action === "inventory") {
+        if (!authenticated) return;
+        clearReview(); setInventory(null); setTarget(null);
+        const result = await instance.client.inventory({ owner:session.owner, mint });
+        if (live()) setInventory(result);
+      } else if (action === "lifecycle") {
+        if (!authenticated || !request) return;
+        clearReview();
+        const result = await instance.client.prepare(request);
+        if (live()) setLifecycleReview(result);
       } else if (action === "sign") {
-        if (!review || expired || !accepted || (review.review.legs.some(l => l.coClose) && !coClose)) return;
-        const result = await instance.client.signAndValidate({ review, acceptedDigest: review.digest, acceptCoClose: coClose, signWire: instance.adapter.signWire });
+        if (!activeReview || expired || !accepted || (requiresCoClose && !coClose)) return;
+        const result = await instance.client.signAndValidate({ review:activeReview, acceptedDigest: activeReview.digest, acceptCoClose: coClose, signWire: instance.adapter.signWire });
         if (live()) { clearReview(); setStatus("Signed simulation passed · " + result.unitsConsumed + " compute units. No transaction submitted."); }
       } else {
-        clearReview(); setSessionExpiry(0); await instance.adapter.logout();
+        clearReview(); setInventory(null); setTarget(null); setSessionExpiry(0); await instance.adapter.logout();
       }
     } catch {
       if (live()) { clearReview(); setStatus("Private review unavailable. Check the wallet, deployment and market eligibility, then review again."); }
     } finally { if (live()) setBusy(false); }
   }
   const frozen = busy || disabled;
+  function choose(row: HybridInventoryRow) { clearReview(); setTarget(row); setMinimumPayout(""); setInitialConsent(false); }
+  function reviewTarget() {
+    if (!session || !target) return;
+    const base={owner:session.owner,mint,address:target.address};
+    if (target.kind==="order") void run("lifecycle",{...base,action:"cancel-order"});
+    else if (validDecimal(minimumPayout,payout)) {
+      if(target.kind==="pair"){if(initialConsent)void run("lifecycle",{...base,action:"close-pair",minPayout:String(payout),acceptCoClose:true});}
+      else void run("lifecycle",{...base,action:"close-position",minPayout:String(payout)});
+    }
+  }
+  function reviewMaker(){
+    if(!session||!makerValid)return;
+    setTarget(null);
+    void run("lifecycle",{action:"place-order",owner:session.owner,mint,side,makerMargin:String(margin),makerLeverage:leverage,takerMargin:String(margin),takerLeverage:leverage,makerCap:String(cap),takerCap:String(cap),limitPrice:String(limitPrice),validForSlots:64,maxOpenFee:String((notional*6n+9999n)/10000n),acceptCoClose:true});
+  }
   return (
     <aside className="panel ticket hybrid-ticket" aria-label="Private hybrid review">
       <div className="ticket-head"><h2>Trade</h2><span className="muted tiny">Hybrid · private Devnet</span></div>
@@ -128,6 +165,27 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
           <details><summary>Route limits</summary><label className="field">Minimum gross profit cap · SOL<input value={minimumCap} inputMode="decimal" disabled={frozen} onChange={e => {clearReview();setMinimumCap(e.target.value);}} /></label>
             {route !== "vault" && <label className="field">Minimum matched notional · SOL<input value={minimumMatched} inputMode="decimal" disabled={frozen} onChange={e => {clearReview();setMinimumMatched(e.target.value);}} /></label>}</details>
           <button className={review ? "" : "primary"} type="button" disabled={frozen || !valid} onClick={() => void run("prepare")}>{busy ? "Working…" : "Review route"}</button>
+          <details className="hybrid-inventory"><summary>Place maker order</summary>
+            <p className="detail-note">Uses the side, margin, leverage and limit above. Counterparty margin and leverage are equal to yours; no matching is guaranteed. Valid for 64 slots.</p>
+            <label className="field">Gross cap per leg · SOL<input inputMode="decimal" value={makerCap} disabled={frozen} onChange={e=>{clearReview();setMakerCap(e.target.value);}} /></label>
+            <label className="hybrid-consent"><input type="checkbox" checked={makerConsent} disabled={frozen} onChange={e=>{clearReview();setMakerConsent(e.target.checked);}}/>I accept atomic co-close when matched.</label>
+            <button type="button" disabled={frozen||!makerValid} onClick={reviewMaker}>Review maker order</button>
+          </details>
+          <HybridOwnerInventory inventory={inventory} disabled={frozen} refresh={()=>void run("inventory")} choose={choose}/>
+          {target&&<div className="quote hybrid-reviewed" aria-label="Selected lifecycle action">
+            <div className="row between"><b>{target.kind==="order"?"Cancel maker order":target.kind==="pair"?"Close matched pair":"Close position"}</b><button type="button" disabled={frozen} onClick={()=>{clearReview();setTarget(null);}}>Clear</button></div>
+            <p className="detail-note">{target.side.toUpperCase()} · {target.leverage}× · {showSol(target.notional)}</p>
+            {target.kind!=="order"&&<label className="field">Minimum payout · SOL<input inputMode="decimal" placeholder="Enter minimum (0 allowed)" value={minimumPayout} disabled={frozen} onChange={e=>{clearReview();setMinimumPayout(e.target.value);}}/></label>}
+            {target.kind==="pair"&&<label className="hybrid-consent"><input type="checkbox" checked={initialConsent} disabled={frozen} onChange={e=>{clearReview();setInitialConsent(e.target.checked);}}/>I understand this closes both legs.</label>}
+            <button type="button" disabled={frozen||(target.kind!=="order"&&!validDecimal(minimumPayout,payout))||(target.kind==="pair"&&!initialConsent)} onClick={reviewTarget}>Review selected action</button>
+          </div>}
+          {lifecycleReview&&<div className="quote hybrid-reviewed" aria-label="Exact lifecycle review">
+            <span className="muted tiny">{expired?"Expired":Math.max(0,Math.ceil((lifecycleReview.expiresAt-clock)/1000))+"s"}</span>
+            <HybridLifecycleDetails review={lifecycleReview}/>
+            <label className="hybrid-consent"><input type="checkbox" checked={accepted} disabled={frozen||expired} onChange={e=>setAccepted(e.target.checked)}/>I accept these exact reviewed terms.</label>
+            {requiresCoClose&&<label className="hybrid-consent"><input type="checkbox" checked={coClose} disabled={frozen||expired} onChange={e=>setCoClose(e.target.checked)}/>I explicitly accept atomic co-close of both legs.</label>}
+            <button className="primary" type="button" disabled={frozen||expired||!accepted||(requiresCoClose&&!coClose)} onClick={()=>void run("sign")}>Sign &amp; simulate</button>
+          </div>}
           {review && <div className="quote hybrid-reviewed" aria-label="Exact reviewed route">
             <div className="row between"><b>Reviewed route</b><span className="muted tiny">{expired ? "Expired" : Math.max(0,Math.ceil((review.expiresAt-clock)/1000))+"s"}</span></div>
             <div className="row between"><span>Indicative mark</span><b>{formatUnits(BigInt(review.quoteMark),18)} SOL</b></div>
