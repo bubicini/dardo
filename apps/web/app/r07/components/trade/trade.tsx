@@ -40,7 +40,7 @@ export function Trade({
               <MarketPicker {...picker} />
               <div className="stats">
                 <div className="stat mark">
-                  <div className="label">{nativeChart ? "Market cap · USD" : "Mark price · SOL"}</div>
+                  <div className="label">Mark price · SOL</div>
                   <b className="mono" id="markPrice">
                     {market.price}
                   </b>
