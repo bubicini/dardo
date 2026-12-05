@@ -1,7 +1,7 @@
 // H5.3f1: actual private Devnet keeper, default read-only preflight.
 // No activation instruction, no owner trading, no auto-renewal or journal reset.
 import assert from "node:assert/strict";
-import {readFileSync,lstatSync,existsSync} from "node:fs";
+import {readFileSync,lstatSync} from "node:fs";
 import {homedir} from "node:os";
 import {join} from "node:path";
 import {createHash} from "node:crypto";
@@ -80,7 +80,9 @@ async function main(){
   assert.ok(armed(),"Keeper disarmed");
   const tx=VersionedTransaction.deserialize(wire);tx.sign([key]);return tx.serialize();
  };
- const execution=createHybridKeeperExecution({manifest,idlBytes:idl,actor,signWire,connectionFor:t.connectionFor,sendExact:t.sendExact,assertArmed:armed,approval,journalPath,createJournal:mode==="run"&&!existsSync(journalPath)});
+ // Journal must have been explicitly provisioned, never recreate a missing journal.
+ privatePath(journalPath);
+ const execution=createHybridKeeperExecution({manifest,idlBytes:idl,actor,signWire,connectionFor:t.connectionFor,sendExact:t.sendExact,assertArmed:armed,approval,journalPath,createJournal:false});
  try{
   if(mode==="reconcile"){
    if(execution.status().pending)log("H53F1_KEEPER_RECONCILIATION",await execution.tick());
