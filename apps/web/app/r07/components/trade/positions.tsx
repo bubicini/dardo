@@ -1,15 +1,17 @@
 import { useState, type ReactNode } from "react";
 
-const tabs = ["positions", "history", "activity"] as const;
+const tabs = ["positions", "history", "activity", "orders"] as const;
 
 export function Positions({ live }: {
   live?: {
     rows: { id: string; market: string; side: string; size: string; entry: string; pnl: string;
-      disabled: boolean; reason?: string; close: () => void }[];
+      disabled: boolean; reason?: string; close: () => void; actionLabel?:string }[];
     empty: string;
     history?: ReactNode;
     latestReceipt?: ReactNode;
     stale?: boolean;
+    orders?:ReactNode;
+    tools?:ReactNode;
   };
 }) {
   const [tab, setTab] = useState<(typeof tabs)[number]>("positions");
@@ -18,7 +20,7 @@ export function Positions({ live }: {
     <section className={live ? "panel live-positions" : "panel"}>
       <div className="section-head row between">
         <div className="tabs" id="positionTabs">
-          {(live ? tabs.slice(0, 2) : tabs).map((id) => (
+          {(live ? (live.orders ? ["positions","orders","history"] as const : tabs.slice(0,2)) : tabs.slice(0,3)).map((id) => (
             <button
               key={id}
               className={id === tab ? "active" : undefined}
@@ -39,6 +41,7 @@ export function Positions({ live }: {
         <div className="position-tools">
           {tab === "positions" && live?.stale && rows.length > 0 && <span className="position-snapshot-label">Last verified</span>}
           {live?.latestReceipt}
+          {live?.tools}
         </div>
       </div>
       {(tab === "positions" || !live) && <div className="scroll">
@@ -62,14 +65,14 @@ export function Positions({ live }: {
                   <td role="cell"><span className="position-caption" aria-hidden="true">Size</span>{row.size}</td>
                   <td role="cell"><span className="position-caption" aria-hidden="true">Entry</span>{row.entry}</td>
                   <td role="cell"><span className="position-caption" aria-hidden="true">Unrealized PnL</span>{row.pnl}</td>
-                  <td role="cell"><button disabled={row.disabled} title={row.reason} onClick={row.close}>Review close</button></td>
+                  <td role="cell"><button disabled={row.disabled} title={row.reason} onClick={row.close}>{row.actionLabel??"Review close"}</button></td>
                 </tr>
               ))}
             </tbody>
           )}
         </table>
       </div>}
-      {tab === "history" && live?.history ? live.history : rows.length === 0 && <div className="empty" id="positionEmpty">
+      {tab === "orders" && live?.orders ? live.orders : tab === "history" && live?.history ? live.history : rows.length === 0 && <div className="empty" id="positionEmpty">
         {live ? (tab === "positions" ? <b>{live.empty}</b> :
           <b>No confirmed transactions saved on this device</b>) : <>
         <b>{tab === "positions" ? "No open positions" : `No ${tab} yet`}</b>
