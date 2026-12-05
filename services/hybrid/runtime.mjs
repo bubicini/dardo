@@ -4,7 +4,7 @@ import {createHybridPrivateHost} from "./private-host.mjs";
 import {createHybridReviewGateway} from "./review-gateway.mjs";
 import {candidateCoder,hybridRentSizes,discoverHybridCandidates,readHybridSnapshot} from "./snapshot.mjs";
 const methods=["getGenesisHash","getMultipleAccountsInfoAndContext","getProgramAccounts","getMinimumBalanceForRentExemption","getLatestBlockhashAndContext","getFeeForMessage","getBlockHeight","simulateTransaction"];
-export function createHybridRuntime({manifest,origin,idlBytes,connectionFor,ownerSubmission,now=Date.now}){
+export function createHybridRuntime({manifest,origin,idlBytes,connectionFor,ownerSubmission,pilotOpeningReady,now=Date.now}){
  if(typeof connectionFor!=="function")throw Error("Private transport required");
  if(ownerSubmission&&!["assertReady","submitReviewed","pending","receipt"].every(k=>typeof ownerSubmission[k]==="function"))throw Error("Invalid private submission dependency");
  const coder=candidateCoder(idlBytes),scope=new AsyncLocalStorage();
@@ -13,7 +13,7 @@ export function createHybridRuntime({manifest,origin,idlBytes,connectionFor,owne
   return s.connection[name](...args);
  }])));
  const registry=new Map(manifest.markets.map(m=>[m.mint.toBase58(),m]));
- const gateway=createHybridReviewGateway({connection,deploymentPin:manifest.deployment,now,...(ownerSubmission?{submitReviewed:e=>{scope.getStore().signal.throwIfAborted();return ownerSubmission.submitReviewed({...e,signal:scope.getStore().signal});}}:{}),readSnapshot:async({mint,owner,minContextSlot})=>{
+ const gateway=createHybridReviewGateway({connection,deploymentPin:manifest.deployment,now,pilotOpeningReady,...(ownerSubmission?{submitReviewed:e=>{scope.getStore().signal.throwIfAborted();return ownerSubmission.submitReviewed({...e,signal:scope.getStore().signal});}}:{}),readSnapshot:async({mint,owner,minContextSlot})=>{
   const market=registry.get(mint.toBase58());if(!market)throw Error("Unreviewed market");
   const s=scope.getStore();if(!s)throw Error("RPC outside request");
   s.rents??=Promise.all(hybridRentSizes.map(async size=>{
