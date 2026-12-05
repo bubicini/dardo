@@ -116,8 +116,8 @@ function inventory(entries, idl, nativeRent) {
 
 async function main() {
   const [previousPath,candidatePath,mode,bufferAddress] = process.argv.slice(2);
-  assert.ok((mode==="quote"&&!bufferAddress&&process.argv.length===5)||(["absent","staged"].includes(mode)&&bufferAddress&&process.argv.length===6),"Invalid candidate preflight mode");
-  const installed="previous",recovery=new PublicKey("BrNhqJaxXVWg36d64TFFtB1XLgFRcmNTMYyARnFe7ZEj"),prior=new PublicKey("DqMsLKoPV77wQiYKAyh9c4AsrgN4H3dAmqsvdggQ19ot");
+  assert.ok((mode==="quote"&&!bufferAddress&&process.argv.length===5)||(["absent","staged","installed"].includes(mode)&&bufferAddress&&process.argv.length===6),"Invalid candidate preflight mode");
+  const installed=mode==="installed"?"candidate":"previous",recovery=new PublicKey("BrNhqJaxXVWg36d64TFFtB1XLgFRcmNTMYyARnFe7ZEj"),prior=new PublicKey("DqMsLKoPV77wQiYKAyh9c4AsrgN4H3dAmqsvdggQ19ot");
   const buffer=bufferAddress?new PublicKey(bufferAddress):null;
   assert.ok(!buffer||![program,programData,payer,authority,recovery,prior,PublicKey.default].some(k=>k.equals(buffer)),"Candidate address collision");
   const artifacts = { previous: artifact(previousPath, "previous"), candidate: artifact(candidatePath, "candidate") };
@@ -144,8 +144,10 @@ async function main() {
   assert.equal(await rpc("getGenesisHash"), genesis, "Wrong cluster");
   const keys = [program.toBase58(), programData.toBase58(), payer.toBase58(), authority.toBase58(), ...features.map(([, id]) => id)];
 
-  const state = await rpc("getMultipleAccounts", [keys, { encoding: "base64", ...finalized }]);
-  assert.ok(Number.isSafeInteger(state.context.slot)&&state.context.slot>=529696439&&state.value.length===keys.length,"Finalized context floor");
+  const minimum=mode==="installed"?Number(process.env.DARDO_FINALIZED_UPGRADE_SLOT):529698139;
+  assert.ok(Number.isSafeInteger(minimum)&&minimum>=529698139,"Invalid finalized slot floor");
+  const state = await rpc("getMultipleAccounts", [keys, { encoding: "base64", ...finalized, minContextSlot:minimum }]);
+  assert.ok(Number.isSafeInteger(state.context.slot)&&state.context.slot>=minimum&&state.value.length===keys.length,"Finalized context floor");
   const [programInfo, dataInfo, payerInfo, authorityInfo, ...tail] = state.value;
   const active = Object.fromEntries(features.map(([name], index) => {
     const info = tail[index];
@@ -176,7 +178,7 @@ async function main() {
     assert.equal(inventoryIdl.address,program.toBase58());
     // Generated IDL includes the absolute-reserve policy accounts already deployed.
     assert.ok(inventoryIdl.accounts.some(x=>x.name==="ProfitPolicy"),"Missing profit policy layout");
-    assert.equal(current.slot,529549312,"Unexpected installed wallet-first slot");
+    assert.equal(current.slot,installed==="previous"?529549312:minimum,"Unexpected installed deployment slot");
   }
   assert.ok(Array.isArray(scan.value)&&scan.value.length<=256,"Inventory exceeds reviewed private bound");
   const reconciled=inventory(scan.value,inventoryIdl,nativeRent);
@@ -188,7 +190,7 @@ async function main() {
   const recoveryAccount=decode(retained.value[0]);verifyBuffer(recoveryAccount,artifacts.previous,authority);
   assert.ok(lamports(recoveryAccount.lamports)>=lamports(previousBufferRent),"Recovery buffer rent shortfall");
   const recoveryReport={address:recovery.toBase58(),sha:OLD_SHA,lamports:recoveryAccount.lamports,authority:authority.toBase58()};
-  if(mode==="absent")assert.equal(retained.value[2],null,"Candidate exists; reconcile before continuing");
+  if(mode==="absent"||mode==="installed")assert.equal(retained.value[2],null,"Candidate buffer must be absent");
   let staged=null;
   const actualBookRows=scan.value.filter(({account})=>Buffer.from(account.data[0],"base64").subarray(0,8).equals(Buffer.from(inventoryIdl.accounts.find(x=>x.name==="MarketBook").discriminator))).map(({pubkey,account})=>{const row=new BorshAccountsCoder(inventoryIdl).decode("MarketBook",decode(account).data);return {address:pubkey,market:row.market.toBase58(),active:row.active,cap:row.terms.cap,reserved:String(row.reserved),totalLocked:String(row.total_locked),longOi:String(row.long_oi),shortOi:String(row.short_oi)};});
 
@@ -213,7 +215,7 @@ async function main() {
     assert.ok(sim.context.slot>=state.context.slot&&sim.value.err===null&&Number.isSafeInteger(sim.value.unitsConsumed)&&sim.value.unitsConsumed>0,"Unsigned loader upgrade simulation rejected");
     staged={address:buffer.toBase58(),sha:NEW_SHA,lamports:a.lamports,authority:authority.toBase58(),unsignedUpgradeCU:sim.value.unitsConsumed,simulationContext:sim.context.slot};
   }
-  const needed=mode==="staged"?remaining:peak;
+  const needed=mode==="installed"?0:mode==="staged"?remaining:peak;
   const quote={peakLamports:peak,remainingUpgradeLamports:remaining,headroomFloor:100000000,shortfallLamports:Math.max(0,needed+100000000-payerInfo.lamports),candidateBytes:artifacts.candidate.length,previousBytes:artifacts.previous.length};
   console.log(JSON.stringify({version:version["solana-core"],slot:state.context.slot,inventorySlot:scan.context.slot,current,active,payerLamports:payerInfo.lamports,authorityLamports:authorityInfo.lamports,rent:{previousRent,candidateRent,previousBufferRent,candidateBufferRent},fees:{writeFee,extensionFee,finalizeFee},inventory:reconciled,inventoryBlocker,books:actualBookRows,recovery:recoveryReport,staged,quote,calls,executionAuthorized:false},null,2));
 
