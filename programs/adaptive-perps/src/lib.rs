@@ -267,8 +267,8 @@ pub mod adaptive_perps {
         instructions::hybrid_pair::cancel_hybrid_order(ctx)
     }
 
-    pub fn fill_hybrid_order(ctx: Context<FillHybridOrder>, intent: OpenIntent, expected_cap: u64) -> Result<()> {
-        instructions::hybrid_pair::fill_hybrid_order(ctx, intent, expected_cap)
+    pub fn fill_hybrid_order(ctx: Context<FillHybridOrder>, intent: OpenIntent, expected_cap: u64, accept_co_close: bool) -> Result<()> {
+        instructions::hybrid_pair::fill_hybrid_order(ctx, intent, expected_cap, accept_co_close)
     }
 
     pub fn close_hybrid_pair(ctx: Context<FinishHybridPair>, intent: CloseIntent) -> Result<()> {

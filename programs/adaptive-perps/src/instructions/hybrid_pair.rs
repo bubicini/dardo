@@ -62,11 +62,12 @@ pub fn cancel_hybrid_order(ctx:Context<CancelHybridOrder>)->Result<()>{
     // Anchor closes the escrow to its immutable maker, returning rent and
     // all unused collateral/fees. Cancellation never requires an oracle.
 }
-pub fn fill_hybrid_order(ctx:Context<FillHybridOrder>,intent:OpenIntent,expected_cap:u64)->Result<()>{
+pub fn fill_hybrid_order(ctx:Context<FillHybridOrder>,intent:OpenIntent,expected_cap:u64,accept_co_close:bool)->Result<()>{
     enabled()?;
     let a=ctx.accounts;
     verify(&a.master,&a.margin_vault,&a.treasury,&a.bucket)?;
     let t=a.order.terms;
+    require!(accept_co_close,HybridError::InvalidPair);
     require_keys_neq!(a.maker.key(),a.taker.key(),HybridError::InvalidPair);
     require!(a.trader.next_nonce==intent.nonce,CustodyError::WrongNonce);
     require!(Clock::get()?.slot<t.expires_at_slot,CustodyError::QuoteExpired);
