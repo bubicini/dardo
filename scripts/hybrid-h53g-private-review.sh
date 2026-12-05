@@ -13,7 +13,7 @@ export NODE_USE_ENV_PROXY=1
 export DARDO_HELIUS_BUDGET_DB="${DARDO_HELIUS_BUDGET_DB:-$PWD/.dardo-data/helius.sqlite}"
 test -f "$DARDO_HELIUS_BUDGET_DB"
 : "${HELIUS_API_KEY:?Existing Helius configuration required}"
-unset DARDO_UPGRADE_RPC DARDO_HYBRID_EXECUTION DARDO_HYBRID_EXECUTION_APPROVAL DARDO_HYBRID_OWNER_JOURNAL DARDO_WALLET_CLOSE_CANDIDATE DARDO_EXECUTION_MINTS DARDO_DEVNET_TCG_PILOT DARDO_DEVNET_100X_PILOT DARDO_EXPLICIT_PROFIT_REVIEW DARDO_LOCAL_READS
+unset DARDO_UPGRADE_RPC DARDO_HYBRID_EXECUTION DARDO_HYBRID_PILOT_EXECUTION DARDO_HYBRID_EXECUTION_APPROVAL DARDO_HYBRID_OWNER_JOURNAL DARDO_WALLET_CLOSE_CANDIDATE DARDO_EXECUTION_MINTS DARDO_DEVNET_TCG_PILOT DARDO_DEVNET_100X_PILOT DARDO_EXPLICIT_PROFIT_REVIEW DARDO_LOCAL_READS
 export DARDO_PRIVATE_RPC=1 DARDO_PRIVATE_HYBRID=1 DARDO_HYBRID_ONLY=1
 export DARDO_MARKET_DATA_PORT=3180
 export DARDO_SOURCE_PINS="$PWD/services/market-data/census-observed-pins.json"
@@ -44,7 +44,17 @@ case "$1" in
   exec 7>"$KEEPER/review-market-worker.lock"; flock -n 7
   exec corepack pnpm market:serve
   ;;
- --review-web)
+ --pilot-prepare)
+  test -t 0
+  exec 9< "$RUN"; flock -n 9
+  exec 8< "$KEEPER"; flock -n 8
+  node --test tests/hybrid/pilot-health.test.mjs
+  node --check services/deploy/hybrid-pilot-prepare.mjs
+  node --check services/deploy/hybrid-pilot-owner-prepare.mjs
+  node --experimental-strip-types services/deploy/hybrid-pilot-prepare.mjs prepare
+  node --experimental-strip-types services/deploy/hybrid-pilot-owner-prepare.mjs
+  ;;
+ --review-web|--pilot-web)
   test -t 0
   test "$(sha256sum "$DARDO_HYBRID_MANIFEST" | cut -d' ' -f1)" = 38dcfd5d07e8cbfe48a5344e8476e60c9afa8fda90ffaeb4f7c60c081be19f1c
   test "$(sha256sum "$DARDO_HYBRID_IDL" | cut -d' ' -f1)" = 7fd1fbd75a58d0242017b70136778f0a7d4a49e2ef459997dca639172c9f8348
@@ -63,7 +73,18 @@ case "$1" in
   corepack pnpm --filter @adaptive-perps/web typecheck
   printf 'Verify Codespaces Ports: port 3000 visibility PRIVATE, then type PRIVATE_PORT_3000: '
   read -r consent; test "$consent" = PRIVATE_PORT_3000
-  printf 'H53G_PRIVATE_REVIEW_WEB origin=%s execution=disabled\n' "$DARDO_HYBRID_ORIGIN"
+  if [[ "$1" == --pilot-web ]]; then
+    OWNER="$HOME/.dardo-custody/hybrid-owner-runtime-v1"
+    test -d "$OWNER" && test ! -L "$OWNER"
+    test "$(stat -c '%a:%u' "$OWNER")" = "700:$(id -u)"
+    exec 6< "$OWNER"; flock -n 6
+    export DARDO_HYBRID_EXECUTION=1 DARDO_HYBRID_PILOT_EXECUTION=1
+    export DARDO_HYBRID_EXECUTION_APPROVAL="$OWNER/approval.json" DARDO_HYBRID_OWNER_JOURNAL="$OWNER/owner.sqlite"
+    test -f "$DARDO_HYBRID_EXECUTION_APPROVAL" && test -f "$DARDO_HYBRID_OWNER_JOURNAL"
+    printf 'H53H_PRIVATE_PILOT_WEB origin=%s execution=bounded\n' "$DARDO_HYBRID_ORIGIN"
+  else
+    printf 'H53G_PRIVATE_REVIEW_WEB origin=%s execution=disabled\n' "$DARDO_HYBRID_ORIGIN"
+  fi
   exec corepack pnpm --filter @adaptive-perps/web dev --hostname 127.0.0.1 --port 3000
   ;;
  *) exit 2 ;;
