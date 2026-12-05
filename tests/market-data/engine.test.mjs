@@ -734,3 +734,19 @@ test("positive virtual receipt observation is explicit, pinned and CPI reconcile
  }
  assert.throws(()=>decodeSwaps(tx(),second,market,0,{...pin,payloadSha:"0".repeat(64)},{virtualObservation:true}));
 });
+
+test("historical 2025 layouts reconcile original 304 and 352 byte PumpSwap events",()=>{
+ for(const length of [304,352]){
+  const tx=receipt({extra:16,swaps:["buy"],argumentLength:24,amounts:{base:2000000n,gross:2000n,lp:4n,protocol:1n,creator:length===304?0n:1n}});
+  tx.slot=100;
+  const parent=tx.transaction.message.instructions[0],keys=tx.transaction.message.accountKeys;
+  parent.accounts[15]=keys.indexOf(String(authority));parent.accounts[16]=keys.indexOf(String(AMM));
+  parent.accounts=parent.accounts.slice(0,length===304?17:19);
+  const group=tx.meta.innerInstructions[0].instructions,event=group.at(-1);
+  event.data=utils.bytes.bs58.encode(Buffer.from(utils.bytes.bs58.decode(event.data)).subarray(0,16+length));
+  const rows=decodeSwaps(tx,second,market,0,null,{historicalObservation:true});
+  assert.equal(rows.length,1);assert.equal(rows[0].quote,"2000");assert.equal(rows[0].amountProof,"spl-cpi");assert.equal(rows[0].observationOnly,true);
+  group.splice(0,1);
+  assert.throws(()=>decodeSwaps(tx,second,market,0,null,{historicalObservation:true}),/swap-cpi-amount-mismatch/);
+ }
+});
