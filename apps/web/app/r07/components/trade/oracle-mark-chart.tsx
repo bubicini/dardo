@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useRef} from "react";
 import {createChart,ColorType,LineSeries,type IChartApi,type ISeriesApi,type IPriceLine,type UTCTimestamp,type Time} from "lightweight-charts";
-import {capText} from "../../live/commercial-caps";
+import {tokenPriceText} from "../../live/commercial-caps";
 import type {MarkPoint} from "../../live/oracle-mark-series";
 type Overlay={label:string;price:string;color:string};
 const decimal=(s:string)=>Number(s)/1e18;
@@ -17,7 +17,7 @@ export function OracleMarkChart({mint,marks,status,overlays,factor}:{mint:string
     grid:{vertLines:{color:"#151719"},horzLines:{color:"#151719"}},rightPriceScale:{borderColor:"#242426"},
     timeScale:{timeVisible:true,secondsVisible:true,borderColor:"#242426",rightOffset:3},
     localization:{timeFormatter:(time:Time)=>typeof time==="number"?new Date(time*1000).toISOString().slice(11,19)+" UTC":String(time)}});
-   const line=chart.addSeries(LineSeries,{color:"#00FF8D",lineWidth:2,priceFormat:{type:"custom",minMove:0.01,formatter:capText}});
+   const line=chart.addSeries(LineSeries,{color:"#00FF8D",lineWidth:2,priceFormat:{type:"custom",minMove:0.000000000000000001,formatter:tokenPriceText}});
    view.current={chart,line,lines:[]};
    return()=>{chart.remove();view.current=null;history.current=[];};
  },[mint,factor]);
@@ -52,5 +52,5 @@ export function OracleMarkChart({mint,marks,status,overlays,factor}:{mint:string
    for(const line of v.lines)v.line.removePriceLine(line);
    v.lines=(JSON.parse(overlayKey) as Overlay[]).filter(o=>valid(o.price)).map(o=>v.line.createPriceLine({price:decimal(o.price)*factor,title:o.label,color:o.color,lineWidth:1,axisLabelVisible:true}));
  },[mint,overlayKey,factor]);
- return <><p className="native-coverage muted">Oracle market cap · current conversion · {status??"Unverified"} · trade candles and volume unavailable</p><div ref={host} className="native-chart-surface" data-series="oracle-marks" /></>;
+ return <><p className="native-coverage muted">Oracle price · SOL / token · {status??"Unverified"} · trade candles and volume unavailable</p><div ref={host} className="native-chart-surface" data-series="oracle-marks" /></>;
 }
