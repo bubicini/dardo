@@ -78,12 +78,12 @@ export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnl
   const usdMode=validUsdCap(capBasis);
   const compactNumber=(n:number)=>Number.isFinite(n)&&n>=0?new Intl.NumberFormat("en-US",{notation:"compact",maximumFractionDigits:2}).format(n):"—";
   const elapsed=typeof nativeMarket?.time==="number"?Math.floor(Date.now()/1000-nativeMarket.time):NaN;
-  const age=Number.isFinite(elapsed)&&elapsed>=0?(elapsed>=86400?Math.floor(elapsed/86400)+"d":elapsed>=3600?Math.floor(elapsed/3600)+"h":Math.floor(elapsed/60)+"m"):"—";
+  const age=Number.isFinite(elapsed)&&elapsed>=0?(elapsed>=365*86400?Math.floor(elapsed/(365*86400))+"Y":elapsed>=86400?Math.floor(elapsed/86400)+"D":elapsed>=3600?Math.floor(elapsed/3600)+"h":Math.floor(elapsed/60)+"m"):"—";
   const reference=nativeMarket?.reference;
   const freshReference=reference&&typeof reference.observedAt==="number"&&Math.abs(Date.now()-reference.observedAt)<=120000;
   const liquidity=freshReference&&reference?.base&&reference.quote&&typeof nativeMarket?.decimals==="number"?Number(reference.base)/10**nativeMarket.decimals*Number(reference.price)/1e18+Number(reference.quote)/1e9:NaN;
   const volume=nativeMarket?.indexedVolume24h;
-  const marketStats={price:freshReference?nativePriceText(reference?.price):"—",age,volume:volume?.lamports!=null?compactNumber(Number(volume.lamports)/1e9)+" SOL":"—",volumePartial:volume?.complete!==true,liquidity:Number.isFinite(liquidity)?(usdMode?usdCapText(liquidity*capBasis.solUsd):compactNumber(liquidity)+" SOL"):"—"};
+  const marketStats={price:freshReference?nativePriceText(reference?.price):"—",age,volume:volume?.lamports!=null&&usdMode?"~"+usdCapText(Number(volume.lamports)/1e9*capBasis.solUsd):"—",volumePartial:volume?.complete!==true,liquidity:Number.isFinite(liquidity)?(usdMode?usdCapText(liquidity*capBasis.solUsd):compactNumber(liquidity)+" SOL"):"—"};
   const marketRows: PreviewMarket[] = [{...registered,metadataUri:discovery.find(t=>t.mint===executionMint)?.metadataUri}, ...discovery.filter(token => token.mint !== executionMint).map(token => ({
     mint: token.mint, symbol: token.symbol, name: token.name, metadataUri:token.metadataUri, watchOnly: hybridOnly || !catalog.configured.includes(token.mint), watch: false,
     price: validUsdCap(token.usdCap)?usdCapText(token.usdCap.marketCapUsd):"—", change: "—", max: 0, color: "",

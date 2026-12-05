@@ -115,7 +115,7 @@ function reconciledAmounts(payload, tail, target) {
   const eventUser = payload.readBigUInt64LE(104);
   const arg1 = data.readBigUInt64LE(8), arg2 = data.readBigUInt64LE(16);
   const gross = exactIn ? eventUser : eventQuote;
-  const userAmount = exactIn ? eventQuote : eventUser;
+  let userAmount = exactIn ? eventQuote : eventUser;
   const [lpBps, protocolBps, creatorBps] = [64, 80, 336].map(offset => payload.readBigUInt64LE(offset));
   const [lp, protocol, eventCreator] = [72, 88, 344].map(offset => payload.readBigUInt64LE(offset));
   const extra = payload.length - tail;
@@ -130,6 +130,11 @@ function reconciledAmounts(payload, tail, target) {
   assert(!cashback||(!retained&&holder===0n&&cashbackBps>0n&&
     (eventCreator===0n||eventCreator===cashback&&creatorBps===cashbackBps)),"unsupported-swap-fee-mode");
   const creator=cashback||eventCreator;
+  // Finalized slot 477513439: retained exact-input budget is one lamport
+  // larger than total actual CPI spend. Keep the exact CPI/fee identities;
+  // only historical display accepts the one-lamport unused budget.
+  if(target.historicalObservation&&retained&&exactIn&&eventQuote===arg1&&
+     eventQuote===gross+lp+protocol+creator+1n)userAmount=eventQuote-1n;
   assert(new Set([userBase, userQuote, poolBase, poolQuote]).size === 4 &&
     keyAt(payload, 176) === userBase && keyAt(payload, 208) === userQuote, "swap-cpi-account-mismatch");
 
@@ -257,9 +262,22 @@ function reconciledMultiAmounts(payload,tail,market,target,side){
   leg(buy?quoteAccount:quoteVault,buy?quoteVault:quoteAccount,buy?user:pool,tokenProgram,buy?(poolPaidBuyback?userAmount:userAmount-buyback):userAmount,wsol,9);
   leg(poolPaidBuyback?quoteVault:buy?quoteAccount:quoteVault,accounts[6],poolPaidBuyback?pool:buy?user:pool,tokenProgram,buyback,wsol,9);
   const touches=ix=>[baseVault,quoteVault,quoteAccount].some(x=>ix.accounts.includes(x));
-  if(target.nestedTokenCalls.some(touches))continue;
+  const nested=target.nestedTokenCalls.filter(touches);
+  // Finalized slot 477119354: the preceding Pump hop transfers the exact
+  // base amount into the native pool through its own checked SPL CPI.
+  // Only this direct child, pinned observed Pump instruction/account shape,
+  // is permitted; every movement still consumes the expected leg exactly.
+  const pumpFundedSell=!buy&&target.historicalObservation&&hops.length===2&&neighbor&&nested.length===1&&(()=>{
+    const ix=nested[0],p=ix.nestedParent;
+    return p?.program===String(PUMP)&&p.depth===parent.depth+1&&ix.depth===p.depth+1&&
+      p.data.length===21&&p.data.subarray(0,8).toString("hex")==="e19a7516d756f667"&&p.data.readBigUInt64LE(8)===data.readBigUInt64LE(8)&&
+      p.accounts.length===18&&p.accounts[3]===user&&neighbor.every((key,i)=>p.accounts[13+i]===key)&&
+      ix.program===baseProgram&&ix.data.length===10&&ix.data[0]===12&&ix.data[9]===market.decimals&&
+      ix.accounts.length===4&&ix.accounts[0]===peer&&ix.accounts[1]===market.mint&&ix.accounts[2]===baseVault&&ix.accounts[3]===peerSigner&&ix.data.readBigUInt64LE(1)===base;
+  })();
+  if(nested.length&&!pumpFundedSell)continue;
   let ok=true;
-  for(const ix of target.tokenCalls){
+  for(const ix of [...target.tokenCalls,...(pumpFundedSell?nested:[])]){
    if(!touches(ix))continue;
    const checked=ix.data[0]===12;
    if(!(checked||ix.data[0]===3)||ix.data.length!==(checked?10:9)||ix.accounts.length!==(checked?4:3)){ok=false;break;}
@@ -424,7 +442,7 @@ export function decodeSwaps(tx, signature, market, order, revision, { virtualObs
     stack.set(ix.depth, ix);
     if (tokenPrograms.has(ix.program)) for (const invocation of stack.values()) {
       const target = swaps.get(invocation);
-      if (target && (!target.multi||target.historicalObservation)) (invocation === parent ? target.tokenCalls : target.nestedTokenCalls).push(ix);
+      if (target && (!target.multi||target.historicalObservation)) (invocation === parent ? target.tokenCalls : target.nestedTokenCalls).push(invocation===parent?ix:{...ix,nestedParent:parent});
     }
     if (ix.program !== amm) continue;
     if (ix.data.subarray(0, 8).equals(eventCpi)) {

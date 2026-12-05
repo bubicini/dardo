@@ -84,17 +84,34 @@ export async function boundedHistoricalPage(rpc,address,before,minContextSlot){
  return {rows:raw.slice(0,end),exhausted:end===raw.length&&raw.length<120};
 }
 const getTx=(rpc,row)=>rpc("getTransaction",[row.signature,{commitment:"finalized",encoding:"json",maxSupportedTransactionVersion:1}],4);
+// Use the existing four-request transport concurrency and unchanged governor.
+// A page is committed only when all receipts have been read and verified.
+async function readReceipts(rpc,rows){
+ const successful=rows.filter(r=>!r.err),out=[];
+ for(let i=0;i<successful.length;i+=4){
+  const batch=successful.slice(i,i+4);
+  out.push(...await Promise.all(batch.map(async row=>[row,await getTx(rpc,row)])));
+ }
+ return out;
+}
 export async function historicalUsdStep(rpc,store,market){
  if(!market||market.tokenProgram!==TOKEN||!market.reference?.slot||!/^\d{1,20}$/.test(market.supply??""))return null;
  const floor=market.slot,mint=market.mint;
  // Scan mint receipts first, using a finalized exact supply anchor. The
  // reverse ledger is valid only for the scanned range, never before it.
  const supplyKey="historical-supply-v1:"+mint;
- const old=store.get(supplyKey)??{slot:market.reference.slot,supply:market.supply,decimals:market.decimals,mintAuthorityRevoked:market.mintAuthorityRevoked===true,floor,covered:false,before:null,pages:0};
+ let old=store.get(supplyKey)??{slot:market.reference.slot,supply:market.supply,decimals:market.decimals,mintAuthorityRevoked:market.mintAuthorityRevoked===true,floor,covered:false,before:null,pages:0};
  assert(old.floor===floor&&old.decimals===market.decimals&&old.slot<=market.reference.slot,"historical-supply-anchor");
+ // A standard SPL mint with revoked mint authority cannot increase supply.
+ // Equal finalized supply endpoints prove no intervening burns. Extend the
+ // upper anchor even if backward traversal has not reached migration yet.
+ if(!store.get("historical-supply-refresh:"+mint)&&old.mintAuthorityRevoked&&market.mintAuthorityRevoked===true&&old.supply===market.supply&&market.reference.slot>old.slot+256){
+  old={...old,slot:market.reference.slot};
+  store.commitHistoricalUsd(supplyKey,old,[],mint,[]);
+ }
  if(!old.covered&&(!old.pages||store.get("historical-fx-v1")?.done||old.pages<=((store.get("historical-fx-v1")?.pages??0)+1))){
   const {rows,exhausted}=await boundedHistoricalPage(rpc,mint,old.before),eligible=rows.filter(r=>r.slot<=old.slot&&r.slot>=floor),changes=[];
-  for(const row of eligible)if(!row.err){const delta=decodeSupplyDelta(await getTx(rpc,row),row,mint,old.decimals);if(delta.changed)changes.push(delta);}
+  for(const [row,tx] of await readReceipts(rpc,eligible)){const delta=decodeSupplyDelta(tx,row,mint,old.decimals);if(delta.changed)changes.push(delta);}
   // Exhaustion alone does not prove we reached the known migration.
   const migrationSeen=old.migrationSeen||rows.some(r=>r.signature===market.signature&&r.slot===floor&&!r.err);
   const covered=rows.some(r=>r.slot<floor)||(exhausted&&migrationSeen);
@@ -117,7 +134,7 @@ export async function historicalUsdStep(rpc,store,market){
    assert(next.priorSlot===old.slot&&next.priorSupply===old.supply,"historical-supply-refresh-anchor");
    const {rows,exhausted}=await boundedHistoricalPage(rpc,mint,next.before),changes=[];
    let delta=BigInt(next.delta);
-   for(const row of rows)if(row.slot<=next.slot&&row.slot>old.slot&&!row.err){const c=decodeSupplyDelta(await getTx(rpc,row),row,mint,old.decimals);if(c.changed){changes.push(c);delta+=BigInt(c.delta);}}
+   for(const [row,tx] of await readReceipts(rpc,rows.filter(row=>row.slot<=next.slot&&row.slot>old.slot))){const c=decodeSupplyDelta(tx,row,mint,old.decimals);if(c.changed){changes.push(c);delta+=BigInt(c.delta);}}
    const done=rows.some(r=>r.slot<=old.slot)||exhausted;
    if(done){
     assert(BigInt(old.supply)+delta===BigInt(next.supply),"historical-supply-delta-mismatch");
@@ -130,8 +147,7 @@ export async function historicalUsdStep(rpc,store,market){
  const fxKey="historical-fx-v1",fx=store.get(fxKey)??{before:null,pages:0,oldestTime:null,oldestSlot:null,done:false,head:null,throughSlot:0};
  async function parse(rows){
   const samples=[],gaps=[];
-  for(const row of rows)if(!row.err){
-   const tx=await getTx(rpc,row);
+  for(const [row,tx] of await readReceipts(rpc,rows)){
    try{samples.push(...decodeHistoricalFx(tx,row));}
    catch(error){
     if(!/^historical-fx-/.test(error.message))throw error;

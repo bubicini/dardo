@@ -637,12 +637,12 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
   // Reconcile only explicitly excluded argument layouts, preserving the
   // live and migration cursors. A failed proof leaves its original exclusion.
   async function replayHistoricalArguments(mint, mode="arguments") {
-    assert(mode==="arguments"||mode==="amount","historical-replay-mode");
+    assert(mode==="arguments"||mode==="amount"||mode==="amount-batch","historical-replay-mode");
     assert(partialCandidate && mint === TROLL, "partial-history-scope");
     const item = store.market(mint), coverage = store.get(`coverage:${mint}`), sync = store.get(`sync:${mint}`);
     assert(item && coverage?.partialCandidate && sync?.head, "historical-replay-unavailable");
     const checked = await verify();
-    const rows = store.receiptAudit(mint).excluded.filter(row=>mode==="arguments"?row.reason==="unsupported-swap-arguments":
+    const rows = mode==="amount-batch"?store.excludedAmountBatch(mint,8):store.receiptAudit(mint).excluded.filter(row=>mode==="arguments"?row.reason==="unsupported-swap-arguments":
       row.reason==="swap-cpi-amount-mismatch"&&row.slot===477611622&&row.signature==="2PBa54BS5LMr6WpgWd7uRKU14onRfXAN7zrE5ESoofTERJjSR4BF4YiVUu9m1uNxrmWUrtuyi4MXoc5ga1V3QzFU").slice(0,12);
     const results = [];
     for (const row of rows) {
@@ -655,6 +655,7 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
         assert(decoded.length && decoded.every(x=>x.historicalObservation&&x.observationOnly&&["spl-cpi","spl-cpi-burn"].includes(x.amountProof)), "historical-amount-proof-required");
       } catch (error) {
         if(!/^(unsupported-|unreviewed-|ambiguous-|unmatched-|short-|missing-swap-|swap-|boost-|historical-swap-|historical-amount-proof|zero-swap)/.test(error.message)) throw error;
+        if(mode==="amount-batch")store.set("h53h-amount-v2:"+row.signature,true);
         results.push({signature:row.signature,slot:row.slot,state:"excluded",reason:error.message});
         continue;
       }

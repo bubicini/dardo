@@ -19,7 +19,7 @@ try {
   const source=sourceEngine(rpc,store,compatibility(rpc,pins),()=>{},{partialCandidate:true});
   const mode=process.argv[2]??"arguments";
   const result=await source.replayHistoricalArguments(TROLL,mode);
-  console.log(JSON.stringify({kind:mode==="amount"?"H53H_HISTORY_AMOUNT_REPLAY":"H53H_HISTORY_ARGUMENT_REPLAY",...result,rpcRequests:reads}));
+  console.log(JSON.stringify({kind:mode.startsWith("amount")?"H53H_HISTORY_AMOUNT_REPLAY":"H53H_HISTORY_ARGUMENT_REPLAY",...result,rpcRequests:reads}));
 } catch(error) {
   const reason=/^[a-z0-9_-]{1,100}$/.test(error?.message??"")?error.message:"historical-replay-failed";
   console.log(JSON.stringify({kind:"H53H_HISTORY_ARGUMENT_REPLAY_BLOCKED",reason,rpcRequests:reads,executionAuthorized:false}));

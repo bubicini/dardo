@@ -52,7 +52,7 @@ export function Trade({
                 {marketStats&&<>
                   <div className="stat"><div className="label">Price · SOL</div><b>{marketStats.price}</b></div>
                   <div className="stat" title="Age since verified pool migration"><div className="label">Pool age</div><b>{marketStats.age}</b></div>
-                  <div className="stat" title={marketStats.volumePartial?"Indexed trades only; incomplete 24-hour coverage":"Verified 24-hour pool volume"}><div className="label">{marketStats.volumePartial?"24h vol. (partial)":"24h volume"}</div><b>{marketStats.volume}</b></div>
+                  <div className="stat" title={marketStats.volumePartial?"Approximate USD at current SOL/USD; indexed 24h trades only, incomplete coverage":"Approximate USD at current SOL/USD; verified 24h SOL volume"}><div className="label">24h</div><b>{marketStats.volume}</b></div>
                   <div className="stat" title="Pool reserves valued at the reference price, not executable depth"><div className="label">Liquidity</div><b>{marketStats.liquidity}</b></div>
                 </>}
                 {!marketStats && market.change !== "—" && <div className="stat">

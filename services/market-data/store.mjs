@@ -166,6 +166,11 @@ export function storeAt(path) {
       }catch(error){db.exec("ROLLBACK");throw error;}
     },
     receiptAudit(mint){return {counts:auditCount.all(mint),excluded:auditExcluded.all(mint)};},
+    excludedAmountBatch(mint,limit){
+      // Bounded traversal, skip already attempted rows for this decoder revision.
+      return db.prepare("SELECT signature,slot,time,reason FROM receipt_audit WHERE mint=? AND state='excluded' AND reason='swap-cpi-amount-mismatch' ORDER BY slot DESC,signature").all(mint)
+        .filter(row=>!get("h53h-amount-v2:"+row.signature)).slice(0,limit);
+    },
     apply(mint, events, coverage, sync, refreshed = null, historical = null, audit = null) {
       db.exec("BEGIN IMMEDIATE");
       try {

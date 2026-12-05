@@ -1,6 +1,8 @@
 import { useEffect,useState } from "react";
 import type { PreviewMarket } from "../../preview/fixtures";
 const cache=new Map<string,Promise<string|null>>();
+// Exact mint-specific image published by Pump.fun (IPFS CID verified from coin page).
+const pinned:Record<string,string>={"5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2":"https://images.pump.fun/coin-image/5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2?ipfs=QmWV8QgmH1gSw41yapzsFwkC8yPbzoSreAcJbzqfvo2sVq&placeholder=none&src=https%3A%2F%2Fcf-ipfs.com%2Fipfs%2FQmWV8QgmH1gSw41yapzsFwkC8yPbzoSreAcJbzqfvo2sVq&variant=80x80"};
 function mediaUrl(value:unknown):string|null{
  if(typeof value!=="string"||value.length>2048)return null;
  let url=value.trim();
@@ -9,7 +11,7 @@ function mediaUrl(value:unknown):string|null{
  try{
   const u=new URL(url);
   if(u.protocol!=="https:"||u.username||u.password||u.port)return null;
-  if(["ipfs.io","gateway.pinata.cloud","cloudflare-ipfs.com","dweb.link","arweave.net","metadata.pump.fun","ipfs.pump.fun","cdn.pump.fun"].includes(u.hostname))return u.href;
+  if(["ipfs.io","gateway.pinata.cloud","cloudflare-ipfs.com","dweb.link","arweave.net","metadata.pump.fun","ipfs.pump.fun","cdn.pump.fun","cf-ipfs.com","pump.mypinata.cloud","images.pump.fun"].includes(u.hostname))return u.href;
  }catch{}
  return null;
 }
@@ -23,14 +25,16 @@ function resolveImage(uri:string){
   return mediaUrl(JSON.parse(body)?.image);
  }).catch(()=>null);
  if(cache.size>=256)cache.delete(cache.keys().next().value!);
- cache.set(url,pending);return pending;
+ cache.set(url,pending);void pending.then(value=>{if(!value&&cache.get(url)===pending)cache.delete(url);});return pending;
 }
 export function TokenIcon({market,id}:{market:PreviewMarket;id?:string}){
  const [resolved,setResolved]=useState<{uri:string;url:string|null}|null>(null);
  const uri=market.metadataUri;
  useEffect(()=>{let active=true;if(uri)void resolveImage(uri).then(url=>{if(active)setResolved({uri,url});});return()=>{active=false;};},[uri]);
- const image=market.icon?"/r07/"+market.icon+".svg":resolved?.uri===uri?resolved?.url:null;
+ const [failed,setFailed]=useState<string|null>(null);
+ const candidate=(resolved?.uri===uri?resolved?.url:null)??(market.mint?pinned[market.mint]:null);
+ const image=market.icon?"/r07/"+market.icon+".svg":candidate!==failed?candidate:null;
  return <span id={id} className={`token ${market.color}`}>
-  {image?<img key={image} src={image} alt="" width={34} height={34} referrerPolicy="no-referrer" onError={()=>{if(uri)setResolved({uri,url:null});}}/>:<span aria-hidden="true">{market.symbol[0]}</span>}
+  {image?<img key={image} src={image} alt="" width={34} height={34} referrerPolicy="no-referrer" onError={()=>{setFailed(image);if(uri)setResolved({uri,url:null});}}/>:<span aria-hidden="true">{market.symbol[0]}</span>}
  </span>;
 }

@@ -839,3 +839,30 @@ test("historical two-hop buy reconciles pool-paid buyback from finalized receipt
  for(const mutate of ["fee","input","destination","signer","peer","missing"])assert.throws(()=>decodeSwaps(build(mutate),sig,market,0,pin,opts),/swap-cpi-amount-mismatch/);
  assert.throws(()=>decodeSwaps(build(),sig,market,0,pin),/unsupported-event-layout/);
 });
+
+
+test("historical real retained budget and nested Pump sell reconcile exact receipts",async()=>{
+ const {readFileSync}=await import("node:fs");
+ const rows=JSON.parse(readFileSync(new URL("./fixtures/h53h-real-amount-receipts.json",import.meta.url),"utf8"));
+ const revision={...observedAmm,slot:477469907,payloadSha:"f805e0e4f4af4113e4b131b845de63d4c3562c0c7dc26a7d92b1717253e2f47e"};
+ function build(row,mutate=false){
+  const keys=[],index=x=>{if(!keys.includes(x))keys.push(x);return keys.indexOf(x)};
+  const ix=x=>{
+   const d=Buffer.from(x.dataHex,"hex");
+   if(mutate&&x.program===String(TOKEN)&&x.depth=== (row.slot===477513439?3:4)&&x.accounts.includes(TROLL)&&x.accounts.includes(String(expected.baseVault)))d.writeBigUInt64LE(d.readBigUInt64LE(1)+1n,1);
+   return {programIdIndex:index(x.program),accounts:x.accounts.map(index),data:utils.bytes.bs58.encode(d),stackHeight:x.depth};
+  };
+  const outer=ix(row.instructions[0]),children=row.instructions.slice(1).map(ix);
+  const tx={slot:row.slot,blockTime:row.time,transaction:{signatures:[row.signature],message:{accountKeys:keys,instructions:[outer]}},meta:{err:null,innerInstructions:[{index:0,instructions:children}]}};
+  return tx;
+ }
+ const expectAmounts=[["646537274","197964000","198557892","198508401","49491"],["464367498","145178648","145106058","145142353","36295"]];
+ for(let i=0;i<rows.length;i++){
+  const row=rows[i],options={historicalObservation:true,virtualObservation:true};
+  const events=decodeSwaps(build(row),row.signature,market,0,revision,options);
+  assert.equal(events.length,1);
+  assert.deepEqual([events[0].base,events[0].quote,events[0].userQuote,events[0].vaultQuote,events[0].buyback],expectAmounts[i]);
+  assert.equal(events[0].observationOnly,true);assert.equal(events[0].amountProof,"spl-cpi");
+  assert.throws(()=>decodeSwaps(build(row,true),row.signature,market,0,revision,options),/swap-cpi-amount-mismatch/);
+ }
+});

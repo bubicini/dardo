@@ -156,6 +156,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
           {intervals.map(value => <button key={value} type="button" aria-pressed={timeframe === value}
             className={timeframe === value ? "active" : undefined} onClick={() => setTimeframe(value)}>{value}</button>)}
         </div>
+        {hasData&&<div className="row native-scale-controls"><button type="button" aria-pressed={logScale} onClick={()=>setLogScale(v=>!v)}>Log</button><button type="button" aria-pressed={autoScale} onClick={toggleAuto}>Auto</button></div>}
         <div className="row native-denomination"><button type="button" aria-pressed={denomination==="USD"} onClick={()=>setDenomination("USD")}>USD</button><button type="button" aria-pressed={denomination==="SOL"} onClick={()=>setDenomination("SOL")}>SOL</button></div>
       </div>
       {hasData ? <>
@@ -163,7 +164,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
           <div ref={mount} className="native-chart-surface" data-interval={timeframe} data-usd-matched={historical.length} data-candle-count={snapshot?.candles.length??0} onPointerUp={()=>{const scale=current.current?.trades.priceScale();if(scale)setAutoScale(scale.options().autoScale);}}/>
           {usd&&!historical.length&&<p className="native-usd-empty muted">USD history unavailable. Select SOL.</p>}
         </div>
-        <div className="row native-scale-controls"><button type="button" aria-pressed={logScale} onClick={()=>setLogScale(v=>!v)}>Log</button><button type="button" aria-pressed={autoScale} onClick={toggleAuto}>Auto</button></div></> :
+      </> :
         markFallback&&!usd ? <OracleMarkChart mint={mint} marks={marks!} status={markStatus} overlays={overlays} factor={1} /> :
         <p className="native-chart-empty muted">Historical candles unavailable</p>}
     </section>
