@@ -6,6 +6,7 @@ import {PublicKey,SystemProgram,SYSVAR_CLOCK_PUBKEY} from "@solana/web3.js";
 import {HYBRID_PROGRAM_ID,hybridMarketAccounts,hybridTraderAddress,hybridPositionAddress,hybridOrderAddress,hybridPairAddress,decodeFundedOrder} from "../../packages/sdk/hybrid.ts";
 import {HYBRID_TERMS,pairEconomics} from "../../packages/sdk/hybrid-math.ts";
 import {quote,PRICE_MAX} from "../../packages/sdk/quote.ts";
+import {decodeRiskV2Tail,RISK_V2_IDL_SHA} from "../../packages/sdk/hybrid-risk-v2.ts";
 export const CANDIDATE_IDL_SHA="7fd1fbd75a58d0242017b70136778f0a7d4a49e2ef459997dca639172c9f8348";
 const GENESIS="EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",WSOL=new PublicKey("So11111111111111111111111111111111111111112"),SYSVAR=new PublicKey("Sysvar1111111111111111111111111111111111111"),TROLL=new PublicKey("5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2");
 const req=(v,m)=>{if(!v)throw Error(m)},b=x=>BigInt(x.toString()),eq=(a,b)=>a instanceof PublicKey&&a.equals(b),validKey=x=>x instanceof PublicKey&&!x.equals(PublicKey.default),min=(a,b)=>a<b?a:b,max=(a,b)=>a>b?a:b,abs=x=>x<0n?-x:x;
@@ -18,6 +19,14 @@ export function candidateCoder(idlBytes){
  req(createHash("sha256").update(idlBytes).digest("hex")===CANDIDATE_IDL_SHA,"Unreviewed hybrid IDL");
  const program=new Program(JSON.parse(idlBytes.toString()),{});
  req(program.programId.equals(HYBRID_PROGRAM_ID),"Wrong IDL program");return program.coder.accounts;
+}
+// Separate coder identity; existing deployed V1 reader remains strict.
+const v2Coders=new WeakSet();
+export function candidateV2Coder(idlBytes){
+ req(createHash("sha256").update(idlBytes).digest("hex")===RISK_V2_IDL_SHA,"Unreviewed V2 IDL");
+ const program=new Program(JSON.parse(idlBytes.toString()),{});
+ req(program.programId.equals(HYBRID_PROGRAM_ID),"Wrong V2 IDL program");
+ const coder=program.coder.accounts;v2Coders.add(coder);return coder;
 }
 const lamports=info=>{req(info&&Number.isSafeInteger(info.lamports)&&info.lamports>=0,"Unsafe lamports");return BigInt(info.lamports);};
 function decode(coder,kind,info){
@@ -87,7 +96,10 @@ export async function readHybridSnapshot({connection,coder,rents,registry,owner=
  const {context,value}=await connection.getMultipleAccountsInfoAndContext(requests.map(x=>x[1]),{commitment:"confirmed",minContextSlot});
  req(Number.isSafeInteger(context.slot)&&context.slot>=0&&(minContextSlot===undefined||context.slot>=minContextSlot)&&value.length===requests.length,"Inconsistent RPC context");
  const rows=new Map(requests.map(([name],i)=>[name,value[i]])),get=(name,kind)=>decode(coder,kind,rows.get(name));
- const config=get("config","globalConfig"),m=get("market","market"),book=get("book","marketBook"),v=get("master","hybridMasterVault"),margin=get("margin","hybridMarginVault"),treasury=get("treasury","hybridTreasury"),bucket=get("bucket","hybridMarketBucket"),policy=get("policy","hybridRiskPolicy");
+ const config=get("config","globalConfig"),m=get("market","market"),book=get("book","marketBook"),v=get("master","hybridMasterVault"),margin=get("margin","hybridMarginVault"),treasury=get("treasury","hybridTreasury"),bucket=get("bucket","hybridMarketBucket");
+ const v2=v2Coders.has(coder),policyInfo=rows.get("policy");
+ if(v2)req(policyInfo&&eq(policyInfo.owner,HYBRID_PROGRAM_ID)&&!policyInfo.executable&&policyInfo.data.length===166,"Invalid V2 policy account");
+ const policy=v2?coder.decode("hybridRiskPolicy",Buffer.from(policyInfo.data).subarray(0,102)):get("policy","hybridRiskPolicy");
  req(config.bump===pd("config")[1]&&config.maxLeverage>=1&&config.maxLeverage<=100&&m.bump===marketBump&&m.version===1&&eq(m.config,a.config)&&eq(m.baseMint,registry.mint)&&eq(book.market,market)&&eq(book.config,a.config)&&book.terms.cap===255&&!book.active&&[book.reserved,book.totalLocked,book.longOi,book.shortOi].every(x=>b(x)===0n),"Legacy route not exclusively retired");
  req(v.version===1&&v.bump===pd("hybrid-master",a.config)[1]&&eq(v.config,a.config)&&eq(margin.master,a.master)&&margin.bump===pd("hybrid-margin",a.master)[1]&&eq(treasury.master,a.master)&&treasury.bump===pd("hybrid-treasury",a.master)[1]&&eq(bucket.master,a.master)&&eq(bucket.market,market)&&bucket.bump===pd("hybrid-bucket",a.master,market)[1]&&eq(policy.bucket,a.bucket)&&policy.bump===pd("hybrid-policy",a.bucket)[1],"Wrong hybrid identity");
  const capital=b(v.capital),reserved=b(v.reserved),floor=b(v.protectedFloor),bucketReserved=b(bucket.reserved),longOi=b(bucket.longOi),shortOi=b(bucket.shortOi),paired=b(bucket.pairedNotional),locked=b(margin.locked);
@@ -101,6 +113,8 @@ export async function readHybridSnapshot({connection,coder,rents,registry,owner=
  const source=get("source","sourceConfig");pinSource(source,registry.primary,market);
  req(source.version===1&&"mainnet" in source.network,"Wrong source network/version");
  const pilot=registry.pilot===true;
+ req(!v2||pilot&&registry.mint.equals(TROLL)&&mode==="live","V2 pilot only");
+ const riskV2=v2?decodeRiskV2Tail(policyInfo.data,limits,slot):null;
  req(pilot?(registry.mint.equals(TROLL)&&mode==="live"&&book.maxLeverage===100):mode==="dual"?book.maxLeverage>10:book.maxLeverage<=10,"Wrong source mode");
  if(pilot)req(limits.maxPositionNotional<=100000000000n&&limits.maxGrossOi<=100000000000n&&limits.maxSkew<=100000000000n&&limits.maxTotalReserved<=10000000000n&&limits.minDepth>=10000000000n&&limits.minAge>=2592000n&&limits.maxVolatilityBps<=25&&limits.utilizationBps<=4000,"Pilot limits");
  let feed,created=b(source.createdAt),publishers=[source.publisher];
@@ -137,7 +151,7 @@ export async function readHybridSnapshot({connection,coder,rents,registry,owner=
  });
  req(sum(open.map(p=>p.reserve))<=bucketReserved&&sum(matched.map(p=>p.notional))<=paired&&sum(open.map(p=>p.margin))+sum(matched.map(p=>p.terms.makerMargin+p.terms.takerMargin))<=locked,"Candidate liabilities exceed ledger");
  for(const side of ["long","short"])req(sum(open.filter(p=>p.side===side).map(p=>p.notional))+sum(matched.map(p=>p.notional))<=(side==="long"?longOi:shortOi),"Candidate OI exceeds ledger");
- return {market,mode,owner,context:context.slot,slot,now,active:bucket.active,oracle,sourceCap,publishers,globalCap:config.maxLeverage,bookCap:book.maxLeverage,limits,capital,reserved,floor,bucketReserved,longOi,shortOi,paired,locked,walletSol,traderNonce,orders:funded,positions:open,pairs:matched,rents,executionAuthorized:false};
+ return {market,mode,owner,context:context.slot,slot,now,active:bucket.active,oracle,sourceCap,publishers,...(v2?{riskV2}:{}),globalCap:config.maxLeverage,bookCap:book.maxLeverage,limits,capital,reserved,floor,bucketReserved,longOi,shortOi,paired,locked,walletSol,traderNonce,orders:funded,positions:open,pairs:matched,rents,executionAuthorized:false};
 }
 
 // Discovery is advisory, never the source of financial account data. Bound
