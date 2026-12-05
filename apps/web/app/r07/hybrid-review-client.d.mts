@@ -43,7 +43,7 @@ type Client = {
   signAndValidate(input: SignInput): Promise<ReviewResult>;
   clear(): void;
 };
-type ExecutionClient = Client & {
+export type ExecutionClient = Client & {
   prepareExecution(body: HybridOpeningRequest): Promise<HybridReview>;
   prepareExecution(body: HybridLifecycleRequest): Promise<HybridLifecycleReview>;
   signAndSubmit(input: SignInput & {acceptExecution:true}): Promise<ReviewResult & {receipt:HybridReceipt}>;
