@@ -44,6 +44,12 @@ case "$1" in
   exec 7>"$KEEPER/review-market-worker.lock"; flock -n 7
   exec corepack pnpm market:serve
   ;;
+ --diagnose-history)
+  test ! -L "$KEEPER/review-market-worker.lock"
+  exec 7>"$KEEPER/review-market-worker.lock"; flock -n 7
+  node --check services/market-data/diagnose-h53h-exclusions.mjs
+  node --experimental-strip-types services/market-data/diagnose-h53h-exclusions.mjs
+  ;;
  --validate-history)
   node --experimental-strip-types --test tests/market-data/historical-usd.test.mjs
   node --experimental-strip-types --test --test-name-pattern="historical 2025 layouts|historical native multi-hop" tests/market-data/engine.test.mjs
