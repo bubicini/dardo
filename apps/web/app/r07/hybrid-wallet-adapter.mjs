@@ -3,8 +3,8 @@ const token=/^[0-9a-f]{64}$/;
 const bytesToBase64=bytes=>btoa(String.fromCharCode(...bytes));
 const base64ToBytes=wire=>Uint8Array.from(atob(wire),x=>x.charCodeAt(0));
 const equal=(a,b)=>a instanceof Uint8Array&&b instanceof Uint8Array&&a.length===b.length&&a.every((x,i)=>x===b[i]);
-const expectedMessage=(origin,owner,nonce,expiresAt)=>"Dardo private Devnet review\nOrigin: "+origin+"\nWallet: "+owner+"\nNonce: "+nonce+"\nExpires: "+new Date(expiresAt).toISOString()+"\nSign in for transaction simulation only. No transaction, transfer, or spending authorization.";
-export function createHybridWalletAdapter({session,assertCurrent,origin,fetcher=globalThis.fetch,now=Date.now}){
+const expectedMessage=(origin,owner,nonce,expiresAt,allowExecution)=>"Dardo private Devnet review\nOrigin: "+origin+"\nWallet: "+owner+"\nNonce: "+nonce+"\nExpires: "+new Date(expiresAt).toISOString()+(allowExecution?"\nSign in for private Devnet review and optional submission. Each transaction requires a separate explicit wallet signature. This login does not authorize spending.":"\nSign in for transaction simulation only. No transaction, transfer, or spending authorization.");
+export function createHybridWalletAdapter({session,assertCurrent,origin,fetcher=globalThis.fetch,now=Date.now,allowExecution=false}){
  if(!session||typeof assertCurrent!=="function"||typeof fetcher!=="function")throw Error("Wallet session required");
  const {wallet,account,owner}=session;
  const check=()=>{
@@ -25,7 +25,7 @@ export function createHybridWalletAdapter({session,assertCurrent,origin,fetcher=
   const current=()=>{check();if(generation!==epoch)throw Error("Wallet session changed");};
   try{
    const c=await post("challenge",{owner});current();
-   if(c?.owner!==owner||!token.test(c.nonce)||!Number.isSafeInteger(c.expiresAt)||c.expiresAt<=now()||c.expiresAt>now()+65_000||c.message!==expectedMessage(origin,owner,c.nonce,c.expiresAt))throw Error("Invalid login challenge");
+   if(c?.owner!==owner||!token.test(c.nonce)||!Number.isSafeInteger(c.expiresAt)||c.expiresAt<=now()||c.expiresAt>now()+65_000||c.message!==expectedMessage(origin,owner,c.nonce,c.expiresAt,allowExecution))throw Error("Invalid login challenge");
    const message=new TextEncoder().encode(c.message);
    const result=await feature.signMessage({account,message});current();
    if(now()>=c.expiresAt||!Array.isArray(result)||result.length!==1||!equal(result[0]?.signedMessage,message)||!(result[0]?.signature instanceof Uint8Array)||result[0].signature.length!==64)throw Error("Invalid signed login proof");
