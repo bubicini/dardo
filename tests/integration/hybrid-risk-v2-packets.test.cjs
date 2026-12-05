@@ -154,7 +154,7 @@ test("H6.6 V2 canonical snapshot, signed gateway packets and keeper simulation",
     }
     const c=svm.getClock(),clockData=Buffer.alloc(40);clockData.writeBigUInt64LE(c.slot,0);clockData.writeBigInt64LE(c.unixTimestamp,32);
     return {context:ctx(),value:keys.map(key=>{
-     const info=key.equals(SYSVAR_CLOCK_PUBKEY)?{data:clockData,lamports:1,owner:new PublicKey("Sysvar1111111111111111111111111111111111111111"),executable:false}:svm.getAccount(key);
+     const info=key.equals(SYSVAR_CLOCK_PUBKEY)?{data:clockData,lamports:1,owner:new PublicKey("Sysvar1111111111111111111111111111111111111"),executable:false}:svm.getAccount(key);
      return transform(key,info?{...info,data:Buffer.from(info.data),lamports:Number(info.lamports)}:null);
     })};
    },
