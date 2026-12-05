@@ -245,7 +245,10 @@ async function main() {
           const coverage=store.get(`coverage:${TROLL}`),progress=store.get(`backfill:${TROLL}`);
           // Up to 24 additional pages per foreground worker session.
           // Historical data never upgrades the partial chart into execution proof.
-          if((historyRuns.get(TROLL)??0)<24&&coverage?.partialCandidate&&coverage.verifiedAt&&coverage.since&&coverage.through-coverage.since<86460&&progress?.before&&!progress.done&&!store.get(`sync:${TROLL}`)?.flight){
+          const flight=Boolean(store.get(`sync:${TROLL}`)?.flight),pages=historyRuns.get(TROLL)??0;
+          const reason=pages>=24?"session-page-limit":!coverage?.partialCandidate||!coverage.verifiedAt?"awaiting-verified-head":!coverage.since||!coverage.through?"missing-coverage":coverage.through-coverage.since>=86460?"24h-window-reached":!progress?.before?"missing-history-cursor":progress.done?"history-revision-floor-or-end":flight?"head-catchup":"ready";
+          console.log(JSON.stringify({kind:"PARTIAL_HISTORY_STATUS",mint:TROLL,reason,pages,coverage,historyCursorPresent:Boolean(progress?.before),historyDone:Boolean(progress?.done),candles5m:store.snapshot(TROLL,"5m")?.candles.length??0,executionAuthorized:false}));
+          if(reason==="ready"){
             historyRuns.set(TROLL,(historyRuns.get(TROLL)??0)+1);
             const result=await source.backfill(TROLL);
             if(result)console.log(JSON.stringify({kind:"PARTIAL_HISTORY_PAGE",mint:TROLL,...result,coverage:store.get(`coverage:${TROLL}`),executionAuthorized:false}));
