@@ -11,6 +11,7 @@ case "$1" in
  --transition-devnet) MODE=transition; test -t 0 ;;
  --extend-transition-devnet) MODE=extend; test -t 0 ;;
  --activation-window-devnet) MODE=activation-window; test -t 0 ;;
+ --recovery-window-devnet) MODE=recovery-window; test -t 0 ;;
  --reconcile) MODE=reconcile ;;
  *) exit 2 ;;
 esac
@@ -31,7 +32,7 @@ exec 9< "$RUN"
 flock -n 9
 node --check services/hybrid/oracle-warmup.mjs
 node --test tests/hybrid/oracle-fee.test.mjs
-if [[ "$MODE" == extend || "$MODE" == activation-window ]]; then
+if [[ "$MODE" == extend || "$MODE" == activation-window || "$MODE" == recovery-window ]]; then
  : # Previously accepted transition suite; new fee tests above.
 elif [[ "$MODE" == transition ]]; then
  node --check services/hybrid/oracle-transition.mjs
