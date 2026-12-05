@@ -107,7 +107,7 @@ async function main(){
  assert.ok(block.context.slot>=s.context,"Block context");
  const tx=new Transaction({feePayer:payer,recentBlockhash:block.value.blockhash}).add(ix1,ix2);
  const msg=tx.compileMessage();assert.equal(msg.header.numRequiredSignatures,3);
- const fee=await c.getFeeForMessage(msg,{commitment:"confirmed",minContextSlot:block.context.slot});
+ const fee=await c.getFeeForMessage(msg,"confirmed");
  assert.ok(fee.context.slot>=block.context.slot&&safe(fee.value)&&fee.value>0&&fee.value<=20000,"Activation fee");
  phase="unsigned-simulation";
  const wire=tx.serialize({requireAllSignatures:false,verifySignatures:false});
