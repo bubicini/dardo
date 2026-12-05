@@ -191,6 +191,10 @@ try{
  const ticket=page.getByRole("complementary",{name:"Private hybrid review"});
  await expect(ticket).toBeVisible({timeout:30000});
  await expect(page.locator("#submit")).toHaveCount(0);
+ await expect(ticket.getByLabel("Hybrid margin in SOL")).toBeVisible();
+ await expect(ticket.getByRole("slider")).toBeEnabled();
+ await expect(ticket.locator(".hybrid-detents")).toHaveCount(0);
+ await expect(ticket.getByRole("button",{name:"Connect wallet"})).toHaveCount(1);
  await ticket.getByRole("button",{name:"Connect wallet"}).click();
  await page.getByRole("button",{name:"Phantom",exact:true}).click();
  await expect(ticket.getByLabel("Hybrid margin in SOL")).toBeVisible({timeout:15000});
@@ -198,6 +202,7 @@ try{
  await expect(ticket.getByRole("slider")).toBeEnabled({timeout:15000});
  await expect(ticket.getByRole("button",{name:"100×"})).toHaveCount(0);
  await ticket.getByLabel("Hybrid margin in SOL").fill("0.1");
+ await expect(ticket.getByRole("button",{name:"Review Long"})).toBeEnabled({timeout:15000});
  await ticket.getByRole("button",{name:"Review Long"}).click();
  const signButton=ticket.getByRole("button",{name:"Sign & simulate"});
  await expect(signButton).toBeDisabled();
@@ -211,6 +216,7 @@ try{
  await expect(ticket.getByText(/Signed simulation passed.*No transaction submitted/)).toBeVisible({timeout:10000});
  assert.deepEqual({logins,signs,prepares,validates,sendAttempts},{logins:1,signs:1,prepares:1,validates:1,sendAttempts:0});
  // Changing a term invalidates the reviewed quote before another signature.
+ await expect(ticket.getByRole("button",{name:"Review Long"})).toBeEnabled({timeout:15000});
  await ticket.getByRole("button",{name:"Review Long"}).click();
  await expect(signButton).toBeVisible();
  await ticket.getByRole("button",{name:"×",exact:true}).click();
@@ -218,6 +224,7 @@ try{
  await expect(signButton).toHaveCount(0);
  await ticket.getByLabel("Hybrid margin in SOL").fill("0.1");
  shortReview=true;
+ await expect(ticket.getByRole("button",{name:"Review Long"})).toBeEnabled({timeout:15000});
  await ticket.getByRole("button",{name:"Review Long"}).click();
  await expect(ticket.getByText("Expired",{exact:true})).toBeVisible({timeout:8000});
  await expect(signButton).toBeDisabled();
@@ -284,6 +291,7 @@ try{
  await expect(execTicket.getByLabel("Hybrid margin in SOL")).toBeVisible({timeout:15000});
  await expect(execTicket.getByRole("slider")).toBeEnabled({timeout:15000});
  await execTicket.getByLabel("Hybrid margin in SOL").fill("0.1");
+ await expect(execTicket.getByRole("button",{name:"Review Long"})).toBeEnabled({timeout:15000});
  await execTicket.getByRole("button",{name:"Review Long"}).click();
  const submit=execTicket.getByRole("button",{name:"Sign & submit"});
  await expect(submit).toBeDisabled();
