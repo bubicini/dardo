@@ -13,7 +13,7 @@ const AMM=new PublicKey("pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA");
 const CLMM=new PublicKey("CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK");
 const TROLL=new PublicKey("5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2");
 const TROLL_POOL=new PublicKey("4w2cysotX6czaUGmmWg13hDpY4QEMG2CzeKYEQyK9Ama");
-test("H4.3a owner lifecycle and exact signed simulation against three source modes",async()=>{
+test("H4.4b owner lifecycle and durable keeper execution against three source modes",async()=>{
  assert.ok(process.env.DARDO_HYBRID_IDL&&process.env.DARDO_HYBRID_ELF);
  const gatewayModule=await import("../../services/hybrid/review-gateway.mjs");
  const reader=await import("../../services/hybrid/snapshot.mjs"),admission=await import("../../services/hybrid/admission.mjs"),sdk=await import("../../packages/sdk/hybrid.ts");
@@ -409,7 +409,53 @@ test("H4.3a owner lifecycle and exact signed simulation against three source mod
   // Execute exact signed packet only against the local SVM to verify actual
   // lamport costs and settlement. No network transport has a send method.
   const keeperBefore=BigInt(svm.getAccount(other.publicKey).lamports);
-  assert.ok(svm.sendTransaction(Transaction.from(simulateWires.at(-1))) instanceof TransactionMetadata);
+  // H4.4b: route the real locally simulated expiry packet through the
+  // persistent execution boundary. Sender is LiteSVM only; simulate an RPC
+  // response loss after successful local execution, then restart/reconcile.
+  const {createHybridKeeperExecution}=await import("../../services/hybrid/keeper-execution.mjs");
+  const {mkdtempSync,rmSync}=require("node:fs"),{tmpdir}=require("node:os"),{join}=require("node:path");
+  const journalDir=mkdtempSync(join(tmpdir(),"dardo-keeper-"));
+  let armed=true,sends=0,finalized=false,expiredHeight=false,execution;
+  const origHeight=connection.getBlockHeight;
+  connection.getBlockHeight=async opts=>opts?.commitment==="finalized"&&expiredHeight?1001:origHeight(opts);
+  connection.getSignatureStatuses=async signatures=>{
+   assert.equal(signatures.length,1);
+   return {context:{slot:Number(svm.getClock().slot)},value:[finalized?{slot:Number(svm.getClock().slot),confirmationStatus:"finalized",confirmations:null,err:null}:null]};
+  };
+  const executionOptions={manifest:{deployment:pin,markets:[registry],allowedOwners:[owner.publicKey.toBase58()]},idlBytes:idl,actor:other.publicKey,signWire:keeperSign,connectionFor:()=>connection,assertArmed:()=>armed,
+   approval:{mode:"devnet-keeper-execution",id:"ab".repeat(32),expiresAt:nowMs+60000,budgetLamports:40000},journalPath:join(journalDir,"keeper.sqlite"),now:()=>nowMs,
+   sendExact:async(wire,options)=>{
+    sends++;assert.equal(options.maxRetries,0);assert.equal(options.skipPreflight,false);
+    assert.ok(Buffer.from(wire).equals(simulateWires.at(-1)));
+    assert.ok(svm.sendTransaction(Transaction.from(Buffer.from(wire))) instanceof TransactionMetadata);
+    throw Error("Fixture response lost after local settlement");
+   }};
+  try{
+   execution=createHybridKeeperExecution({...executionOptions,createJournal:true});
+   const sent=await execution.tick();
+   assert.equal(sent.executionReceipt.state,"PENDING_UNKNOWN");
+   const signature=sent.executionReceipt.signature;
+   assert.equal(execution.status().pending.signature,signature);
+   assert.equal(execution.status().reserved,20000);assert.equal(sends,1);
+   assert.equal(svm.getAccount(exp),null);check();
+   execution.close();execution=null;
+   armed=false;expiredHeight=true;
+   execution=createHybridKeeperExecution(executionOptions);
+   const uncertain=await execution.tick();
+   assert.equal(uncertain.reconciliation.state,"EXPIRED_UNRESOLVED");
+   assert.equal(execution.status().pending.signature,signature);assert.equal(sends,1);
+   finalized=true;
+   const confirmed=await execution.tick();
+   assert.equal(confirmed.reconciliation.state,"FINALIZED_OK");
+   assert.equal(confirmed.reconciliation.signature,signature);
+   assert.equal(execution.status().pending,null);assert.equal(execution.status().reserved,20000);
+   await assert.rejects(execution.tick(),/Keeper execution disarmed/);
+   assert.equal(sends,1);
+   console.log("H44B_DURABLE_KEEPER_RECONCILIATION_PASS "+mode);
+  }finally{
+   execution?.close();rmSync(journalDir,{recursive:true,force:true});
+   connection.getBlockHeight=origHeight;
+  }
   const expiryFee=keeperBefore-BigInt(svm.getAccount(other.publicKey).lamports);
   assert.equal(expiryFee,BigInt(expiredReport.simulated[0].fee));
   console.log("H44A_EXPIRE_CU "+mode+" "+expiredReport.simulated[0].unitsConsumed+" LOCAL_FEE "+expiryFee);
