@@ -248,10 +248,10 @@ test("H4.4b owner lifecycle and durable keeper execution against three source mo
   const origin="https://private.dardo.test",ownerAddress=owner.publicKey.toBase58();
   const handle=createHybridPrivateHost({gateway,origin,allowedOwners:[ownerAddress],now:()=>nowMs});
   const key=createPrivateKey({key:Buffer.concat([Buffer.from("302e020100300506032b657004220420","hex"),Buffer.from(owner.secretKey.subarray(0,32))]),format:"der",type:"pkcs8"});
-  function browser(){
+  function browser(host=handle){
    const jar=new Map();
    const fetcher=async(path,opts)=>{
-    const response=await handle(new Request(origin+path,{...opts,headers:{...opts.headers,origin,cookie:[...jar].map(([k,v])=>k+"="+v).join("; ")}}));
+    const response=await host(new Request(origin+path,{...opts,headers:{...opts.headers,origin,cookie:[...jar].map(([k,v])=>k+"="+v).join("; ")}}));
     for(const cookie of response.headers.getSetCookie()){
      const [name,value]=cookie.split(";")[0].split("=");if(value)jar.set(name,value);else jar.delete(name);
     }
@@ -292,8 +292,49 @@ test("H4.4b owner lifecycle and durable keeper execution against three source mo
   // Both signed simulations must leave the actual balances and accounts unchanged.
   assert.ok(svm.getAccount(order));
   assert.equal(value("hybridTrader",trader,"nextNonce"),nonce);assert.equal(value("hybridMasterVault",master,"reserved"),0n);check();
-  // Actual mixed route from the previously accepted admission test.
-  await send(owner,plan.instructions);
+  // H5.2a: actual exact mixed route through private authenticated submit,
+  // using an injected LiteSVM sender and persistent owner receipt.
+  const {openOwnerSubmission}=await import("../../services/hybrid/owner-submission.mjs");
+  const fs=require("node:fs"),path=require("node:path"),os=require("node:os");
+  const ownerDir=fs.mkdtempSync(path.join(os.tmpdir(),"dardo-owner-submit-"));
+  let submission,ownerSends=0,ownerFinalized=false;
+  const ownerOptions={path:path.join(ownerDir,"owner.sqlite"),approval:{id:"ac".repeat(32),expiresAt:nowMs+60000,maxAttempts:4},allowedOwners:[ownerAddress],deploymentPin:pin,assertArmed:()=>true,now:()=>nowMs,
+   sendExact:async(wire,opts)=>{
+    ownerSends++;assert.equal(opts.maxRetries,0);assert.equal(opts.skipPreflight,false);
+    const tx=Transaction.from(Buffer.from(wire));
+    const result=svm.sendTransaction(tx);assert.ok(result instanceof TransactionMetadata,result.meta?.().logs().join("\\n"));
+    throw Error("Fixture lost response after local owner settlement");
+   }};
+  try{
+   submission=openOwnerSubmission({...ownerOptions,create:true});
+   const executable=gatewayModule.createHybridReviewGateway({connection,deploymentPin:pin,now:()=>nowMs,submitReviewed:e=>submission.submitReviewed(e),readSnapshot:({owner:who,mint:requested,minContextSlot})=>{
+    assert.ok(requested.equals(mint));return get({owner:who,orders:[order],minContextSlot});
+   }});
+   connection.getSignatureStatuses=async signatures=>({context:{slot:Number(svm.getClock().slot)},value:[ownerFinalized?{slot:Number(svm.getClock().slot),confirmationStatus:"finalized",confirmations:null,err:null}:null]});
+   const execHost=createHybridPrivateHost({gateway:{...executable,prepareExecution:b=>{submission.assertReady(b.owner);return executable.prepareExecution(b);},receipt:(who,id)=>id===null?submission.pending(who):submission.receipt(who,id,connection)},origin,allowedOwners:[ownerAddress],now:()=>nowMs});
+   const wallet=browser(execHost),foreign=browser(execHost);
+   await wallet.adapter.authenticate();await foreign.adapter.authenticate();
+   assert.equal((await post(wallet,"/api/hybrid/review/submit",payload(mixed))).status,400);
+   const prepared=await post(wallet,"/api/hybrid/review/prepare-execution",body);assert.equal(prepared.status,200);
+   const reviewed=(await prepared.json()).result;assert.equal(reviewed.submissionRequested,true);
+   const ownerPayload={id:reviewed.id,digest:reviewed.digest,signedWire:await wallet.adapter.signWire(reviewed.unsignedWire),acceptExecution:true};
+   assert.equal((await post(foreign,"/api/hybrid/review/submit",ownerPayload)).status,404);
+   assert.equal((await post(wallet,"/api/hybrid/review/validate",payload(reviewed))).status,404);
+   assert.equal((await post(wallet,"/api/hybrid/review/submit",{...ownerPayload,acceptExecution:false})).status,400);
+   const response=await post(wallet,"/api/hybrid/review/submit",ownerPayload);assert.equal(response.status,200);
+   const receipt=(await response.json()).result.receipt;assert.equal(receipt.state,"PENDING_UNKNOWN");assert.equal(ownerSends,1);
+   assert.equal((await post(wallet,"/api/hybrid/review/submit",ownerPayload)).status,404);
+   assert.equal((await post(wallet,"/api/hybrid/review/prepare-execution",body)).status,409);
+   submission.close();submission=null;
+   submission=openOwnerSubmission(ownerOptions);
+   assert.equal(submission.pending(ownerAddress).signature,receipt.signature);
+   ownerFinalized=true;
+   const confirmed=await post(wallet,"/api/hybrid/review/receipt",{owner:ownerAddress,reviewId:reviewed.id});
+   assert.equal(confirmed.status,200);assert.equal((await confirmed.json()).result.receipt.state,"FINALIZED_OK");
+   assert.equal(submission.pending(ownerAddress),null);assert.equal(ownerSends,1);
+   console.log("H52A_OWNER_EXACT_SUBMISSION_LOCAL_PASS "+mode);
+  }finally{submission?.close();fs.rmSync(ownerDir,{recursive:true,force:true});}
+
   const pair=plan.fills[0].address,position=plan.fills[1].address;
   let after=await get({orders:[order],positions:[position],pairs:[pair]});
   assert.equal(after.orders.length,0);assert.equal(after.positions.length,1);assert.equal(after.pairs.length,1);
