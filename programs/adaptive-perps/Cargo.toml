@@ -15,6 +15,8 @@ gate2-fixtures = []
 devnet-troll-pilot = []
 # H2 candidate only. Never deploy this feature to Mainnet.
 hybrid-devnet-candidate = []
+# Stage-only policy experiment. No opening instruction consumes this PDA.
+hybrid-risk-v2-candidate = ["hybrid-devnet-candidate", "devnet-troll-pilot"]
 cpi = ["no-entrypoint"]
 no-entrypoint = []
 no-idl = []

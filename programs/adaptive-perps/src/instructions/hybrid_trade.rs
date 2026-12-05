@@ -3,7 +3,7 @@
 use anchor_lang::{prelude::*, system_program};
 use crate::{
     math::{self, pnl::{Position, Reason}},
-    risk::{adaptive_allowed, valid_profit_limits, MarketRisk},
+    risk::{adaptive_allowed, valid_profit_limits, valid_v2_stage, MarketRisk},
     state::{GlobalConfig, CONFIG_SEED, custody::*, hybrid::*},
 };
 use super::{
@@ -57,6 +57,32 @@ pub(super) fn policy_fits(bucket: &HybridMarketBucket, p: &ProfitLimits) -> bool
     valid_profit_limits(p) && p.max_position_notional <= b.max_position_notional &&
         p.max_position_reserve <= b.max_position_reserve && p.max_total_reserved <= b.max_total_reserved &&
         p.max_gross_oi <= b.max_gross_oi && p.max_skew <= b.max_skew && p.max_leverage <= b.max_leverage
+}
+
+/// Stage an immutable V2 proposal for review only. Does not activate V2,
+/// modify V1, move vault funds, or grant permission to open.
+pub fn stage_hybrid_risk_v2(ctx: Context<StageHybridRiskV2>, evidence_hash:[u8;32],
+    stress_position_notional:u64, stress_gross_oi:u64, expires_at_slot:u64) -> Result<()> {
+    enabled()?;
+    require!(cfg!(feature="hybrid-risk-v2-candidate"),HybridError::CandidateDisabled);
+    let a=ctx.accounts;
+    verify_master(&a.master)?;
+    require!(devnet_pilot_market(a.bucket.market) && a.book.terms.cap==HYBRID_EXCLUSIVE_CAP &&
+        !a.book.active && a.book.reserved==0 && a.book.total_locked==0 && a.book.long_oi==0 && a.book.short_oi==0 &&
+        a.bucket.active && a.bucket.reserved==0 && a.bucket.long_oi==0 && a.bucket.short_oi==0 &&
+        a.bucket.paired_notional==0 && a.master.reserved==0 &&
+        a.master.free_capacity().is_some(),HybridError::InvalidLimits);
+    require_keys_neq!(a.admin.key(),a.risk_authority.key(),HybridError::InvalidLimits);
+    let l=a.policy.limits;
+    let slot=Clock::get()?.slot;
+    require!(policy_fits(&a.bucket,&l) && devnet_pilot_limits(&l) &&
+        l.max_leverage<=a.config.max_leverage.min(a.book.max_leverage) &&
+        valid_v2_stage(&l,stress_position_notional,stress_gross_oi,evidence_hash,slot,expires_at_slot),
+        HybridError::InvalidLimits);
+    a.stage.set_inner(HybridRiskV2Stage{bucket:a.bucket.key(),v1_policy:a.policy.key(),v1_limits:l,
+        evidence_hash,stress_position_notional,stress_gross_oi,staged_at_slot:slot,expires_at_slot,
+        version:HYBRID_RISK_POLICY_VERSION_V2,bump:ctx.bumps.stage});
+    Ok(())
 }
 
 pub fn activate_hybrid_bucket(ctx: Context<ActivateHybridBucket>, limits: ProfitLimits) -> Result<()> {
@@ -208,6 +234,27 @@ fn finish(a:&mut FinishHybridPosition<'_>,nonce:u64,intent:Option<CloseIntent>)-
     emit!(HybridSettled{master:a.master.key(),bucket:a.bucket.key(),owner:a.owner.key(),nonce,
         mark:p.mark,sequence:p.sequence,pnl:r.pnl,fee:r.close_fee,payout:r.payout,reason});
     Ok(())
+}
+
+#[derive(Accounts)]
+#[instruction(evidence_hash:[u8;32])]
+pub struct StageHybridRiskV2<'info> {
+    #[account(seeds=[CONFIG_SEED],bump=config.bump,has_one=admin,has_one=risk_authority)]
+    pub config:Box<Account<'info,GlobalConfig>>,
+    #[account(seeds=[HYBRID_MASTER,config.key().as_ref()],bump=master.bump,has_one=config)]
+    pub master:Box<Account<'info,HybridMasterVault>>,
+    #[account(seeds=[HYBRID_BUCKET,master.key().as_ref(),bucket.market.as_ref()],bump=bucket.bump,has_one=master)]
+    pub bucket:Box<Account<'info,HybridMarketBucket>>,
+    #[account(seeds=[HYBRID_POLICY,bucket.key().as_ref()],bump=policy.bump,has_one=bucket)]
+    pub policy:Box<Account<'info,HybridRiskPolicy>>,
+    #[account(seeds=[BOOK,bucket.market.as_ref()],bump,has_one=config,constraint=book.market==bucket.market)]
+    pub book:Box<Account<'info,MarketBook>>,
+    #[account(init,payer=admin,space=8+HybridRiskV2Stage::INIT_SPACE,seeds=[HYBRID_RISK_V2_STAGE,bucket.key().as_ref(),evidence_hash.as_ref()],bump)]
+    pub stage:Box<Account<'info,HybridRiskV2Stage>>,
+    #[account(mut)]
+    pub admin:Signer<'info>,
+    pub risk_authority:Signer<'info>,
+    pub system_program:Program<'info,System>,
 }
 
 #[derive(Accounts)]

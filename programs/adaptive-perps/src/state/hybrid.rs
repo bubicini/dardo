@@ -114,6 +114,26 @@ mod tests {
 }
 
 pub const HYBRID_POLICY: &[u8] = b"hybrid-policy";
+pub const HYBRID_RISK_V2_STAGE: &[u8] = b"hybrid-risk-v2-stage";
+pub const HYBRID_RISK_POLICY_VERSION_V2: u8 = 2;
+
+/// Immutable stage-only record of a proposed policy. Not an admission
+/// authority. Existing V1 account layouts and position terms are unchanged.
+#[account]
+#[derive(InitSpace)]
+pub struct HybridRiskV2Stage {
+    pub bucket: Pubkey,
+    pub v1_policy: Pubkey,
+    pub v1_limits: ProfitLimits,
+    pub evidence_hash: [u8;32],
+    pub stress_position_notional: u64,
+    pub stress_gross_oi: u64,
+    pub staged_at_slot: u64,
+    pub expires_at_slot: u64,
+    pub version: u8,
+    pub bump: u8,
+}
+
 pub const HYBRID_TRADER: &[u8] = b"hybrid-trader";
 pub const HYBRID_POSITION: &[u8] = b"hybrid-position";
 

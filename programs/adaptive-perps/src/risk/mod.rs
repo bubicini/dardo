@@ -366,3 +366,26 @@ mod v2_pair_tests {
         assert!(!paired_allowed_v2_candidate(MarketRisk{long_oi:1,..m},s,s,s,1,1,&l,e));
     }
 }
+
+/// Structural checks only; a nonzero evidence digest is NOT proof of source
+/// integrity. Activation requires separately reviewed evidence and new code.
+pub fn valid_v2_stage(l:&ProfitLimits,n:u64,g:u64,digest:[u8;32],slot:u64,expires:u64)->bool{
+    valid_profit_limits(l) && n>0 && n<=l.max_position_notional && n<=g &&
+    g<=l.max_gross_oi && digest!=[0;32] &&
+    expires.checked_sub(slot).is_some_and(|x|(1..=1_000_000).contains(&x))
+}
+#[cfg(test)]
+mod v2_stage_tests{
+    use super::*;
+    #[test]
+    fn v2_stage_rejects_missing_evidence_and_unbounded_budgets(){
+        let l=ProfitLimits{max_position_reserve:1_000_000_000,max_total_reserved:2_000_000_000,
+            max_position_notional:1_000_000_000,max_gross_oi:2_000_000_000,max_skew:1_000_000_000,
+            min_depth:10_000_000_000,min_age:2_592_000,max_volatility_bps:25,max_leverage:100,utilization_bps:4000};
+        let h=[1;32];let n=1_000_000_000;let g=2*n;
+        assert!(valid_v2_stage(&l,n,g,h,100,200));
+        for (a,b,c,d) in [(0,g,h,200),(n,0,h,200),(n+1,g,h,200),(n,g+1,h,200),(n,n-1,h,200),(n,g,[0;32],200),(n,g,h,100),(n,g,h,99),(n,g,h,1_000_101)] {
+            assert!(!valid_v2_stage(&l,a,b,c,100,d));
+        }
+    }
+}
