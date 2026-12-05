@@ -36,6 +36,18 @@ case "$1" in
   test -t 0
   test "$(sha256sum "$DARDO_HYBRID_MANIFEST" | cut -d' ' -f1)" = 38dcfd5d07e8cbfe48a5344e8476e60c9afa8fda90ffaeb4f7c60c081be19f1c
   test "$(sha256sum "$DARDO_HYBRID_IDL" | cut -d' ' -f1)" = 7fd1fbd75a58d0242017b70136778f0a7d4a49e2ef459997dca639172c9f8348
+  # Keep the accepted generated IDL untouched. The Next private loader requires
+  # a non-group/world-writable, operator-owned artifact; stage a private copy.
+  REVIEW_IDL="$KEEPER/review-idl.json"
+  if [[ ! -e "$REVIEW_IDL" && ! -L "$REVIEW_IDL" ]]; then
+    (set -o noclobber; cat "$DARDO_HYBRID_IDL" > "$REVIEW_IDL")
+  fi
+  test -f "$REVIEW_IDL" && test ! -L "$REVIEW_IDL"
+  test "$(stat -c '%a:%u' "$REVIEW_IDL")" = "600:$(id -u)"
+  test "$(sha256sum "$REVIEW_IDL" | cut -d' ' -f1)" = 7fd1fbd75a58d0242017b70136778f0a7d4a49e2ef459997dca639172c9f8348
+  export DARDO_HYBRID_IDL="$REVIEW_IDL"
+  test -z "${VERCEL:-}" || { echo H53G_PRIVATE_CONFIG_BLOCKED:vercel_environment >&2; exit 1; }
+  corepack pnpm --filter @adaptive-perps/web typecheck
   printf 'Verify Codespaces Ports: port 3000 visibility PRIVATE, then type PRIVATE_PORT_3000: '
   read -r consent; test "$consent" = PRIVATE_PORT_3000
   printf 'H53G_PRIVATE_REVIEW_WEB origin=%s execution=disabled\n' "$DARDO_HYBRID_ORIGIN"
