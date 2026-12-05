@@ -29,6 +29,7 @@ test("H4.1 verified snapshots, conservative admission and keeper candidates agai
  const master=derive("hybrid-master",config),treasury=derive("hybrid-treasury",master),marginVault=derive("hybrid-margin",master),systemProgram=SystemProgram.programId;
  const gov={config,master,admin:admin.publicKey,riskAuthority:risk.publicKey};
  const run=async(payer,name,args,accounts,extra=[])=>{
+  assert.ok(Array.isArray(extra),name+": additional signers must be an array");
   const ix=await program.methods[name](...args).accountsStrict(accounts).instruction();
   svm.expireBlockhash();const tx=new Transaction({feePayer:payer.publicKey,recentBlockhash:svm.latestBlockhash()}).add(ix);tx.sign(payer,...extra);return svm.sendTransaction(tx);
  };
@@ -195,7 +196,7 @@ test("H4.1 verified snapshots, conservative admission and keeper candidates agai
   after=await get({positions:[position],pairs:[pair]});
   assert.equal(after.oracle.status,"Active");
   assert.equal(admission.keeperCandidates(after,oracle.publicKey).length,0);
-  await call(risk,"pauseHybridBucket",[],{config,master,bucket,authority:risk.publicKey},risk);
+  await call(risk,"pauseHybridBucket",[],{config,master,bucket,authority:risk.publicKey});
   after=await get({positions:[position],pairs:[pair]});
   assert.equal(after.active,false);
   const tasks=admission.keeperCandidates(after,other.publicKey);
