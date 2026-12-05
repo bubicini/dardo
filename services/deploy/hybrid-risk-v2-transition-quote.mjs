@@ -67,7 +67,15 @@ try{
  assert.ok(feed&&feed.owner.equals(HYBRID_PROGRAM_ID)&&!feed.executable&&feed.data.length===2256,"Feed identity");
  const decodedFeed=coder.decode("priceFeed",feed.data);
  assert.equal(String(decodedFeed.latest.sequence),last.sequence);assert.equal(String(decodedFeed.sourceSlot),last.sourceSlot);
- const balances=Object.fromEntries(roles.map((k,i)=>{const x=wallets[i];assert.ok(x&&x.owner.equals(SystemProgram.programId)&&!x.executable&&x.data.length===0&&safe(x.lamports),"Role balance unavailable");return [k,BigInt(x.lamports)];}));
+ // A finalized null account is an unfunded address, not a malformed
+ // system account. This is a quote only: zero does not authorize a signer.
+ const missingRoles=[];
+ const balances=Object.fromEntries(roles.map((k,i)=>{
+  const x=wallets[i];
+  if(x===null){missingRoles.push(k);return [k,0n];}
+  assert.ok(x&&x.owner.equals(SystemProgram.programId)&&!x.executable&&x.data.length===0&&safe(x.lamports),"Invalid role account: "+k);
+  return [k,BigInt(x.lamports)];
+ }));
  const capacity=newElf.length<=pin.capacity?pin.capacity:Math.max(newElf.length,pin.capacity+MINIMUM_EXTEND_BYTES);
  const [oldBufferRent,newBufferRent,programRent,policyRent]=await Promise.all([rent(METADATA.buffer+oldElf.length),rent(METADATA.buffer+newElf.length),rent(METADATA.programData+capacity),rent(166)]);
  const extensionRent=programRent>BigInt(pd.lamports)?programRent-BigInt(pd.lamports):0n;
@@ -75,6 +83,6 @@ try{
  const feeEstimate=(BigInt(Math.ceil(oldElf.length/512)+Math.ceil(newElf.length/512)+200)*10000n)+80000n;
  const peak=oldBufferRent+newBufferRent+extensionRent+feeEstimate,headroom=100000000n;
  const shortfall=peak+headroom>balances.deployer?peak+headroom-balances.deployer:0n;
- console.log(json({kind:"DARDO_RISK_V2_TRANSITION_QUOTE",context:context.slot,oldDeployment:pin,candidate:{elfSha:RISK_V2_ELF_SHA,idlSha:RISK_V2_IDL_SHA,bytes:newElf.length,proposedCapacity:capacity},flat:true,journals:{owner,keeper,oracleAttempts:prefix.ordered.length,oracleDigest:prefix.digest},source:{sequence:last.sequence,status:s.oracle.status},balances,quote:{oldBufferRent,newBufferRent,extensionRent,policyRentDelta,feeEstimate,peak,headroom,shortfall,feesAreEstimate:true,excludesStageRentAndWorkerRenewal:true},proposal:{scope:"devnet-only-technical-pilot",stressPositionNotional:"1000000000",stressGrossOi:"2000000000",maxPositionReserve:String(s.limits.maxPositionReserve),sourceCapRule:"existing-coherent-window-only",independentSourceProven:false,sourceErrorCalibrated:false,approved:false},executionAuthorized:false}));
+ console.log(json({kind:"DARDO_RISK_V2_TRANSITION_QUOTE",context:context.slot,oldDeployment:pin,candidate:{elfSha:RISK_V2_ELF_SHA,idlSha:RISK_V2_IDL_SHA,bytes:newElf.length,proposedCapacity:capacity},flat:true,journals:{owner,keeper,oracleAttempts:prefix.ordered.length,oracleDigest:prefix.digest},source:{sequence:last.sequence,status:s.oracle.status},balances,missingRoles,quote:{oldBufferRent,newBufferRent,extensionRent,policyRentDelta,feeEstimate,peak,headroom,shortfall,feesAreEstimate:true,excludesStageRentAndWorkerRenewal:true},proposal:{scope:"devnet-only-technical-pilot",stressPositionNotional:"1000000000",stressGrossOi:"2000000000",maxPositionReserve:String(s.limits.maxPositionReserve),sourceCapRule:"existing-coherent-window-only",independentSourceProven:false,sourceErrorCalibrated:false,approved:false},executionAuthorized:false}));
 }catch(e){console.log(json({kind:"DARDO_RISK_V2_TRANSITION_BLOCKED",phase,reason:e instanceof assert.AssertionError?String(e.message).split("\n")[0]:"read-or-custody-unavailable",executionAuthorized:false}));process.exitCode=1;}
 finally{governor?.close();}
