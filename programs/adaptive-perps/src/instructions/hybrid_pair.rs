@@ -29,11 +29,13 @@ fn check_entry(config:&GlobalConfig,master:&HybridMasterVault,bucket:&HybridMark
     if devnet_pilot_market(book.market) && book.max_leverage==100 {
         require!(devnet_pilot_limits(l),HybridError::InvalidLimits);
     }
+    let evidence=entry_v2(policy,book,p)?;
+    let single=evidence.is_some_and(|(_,single)|single);
     let risk=MarketRisk{capital:master.capital,reserved:master.reserved,long_oi:bucket.long_oi,short_oi:bucket.short_oi,
         depth:p.depth,age:p.age,volatility_bps:p.volatility_bps,global_cap:config.max_leverage,
-        market_cap:book.max_leverage.min(bucket.limits.max_leverage),source_cap:p.source_cap,healthy:true};
-    let allowed=match entry_v2(policy,book,p)?{
-        Some(e)=>paired_allowed_v2_candidate(risk,n,t.maker_cap,t.taker_cap,t.maker_leverage,t.taker_leverage,l,e),
+        market_cap:if single {bucket.limits.max_leverage} else {book.max_leverage.min(bucket.limits.max_leverage)},source_cap:if single {p.single_source_cap} else {p.source_cap},healthy:true};
+    let allowed=match evidence{
+        Some((e,_))=>paired_allowed_v2_candidate(risk,n,t.maker_cap,t.taker_cap,t.maker_leverage,t.taker_leverage,l,e),
         None=>paired_allowed(risk,n,t.maker_cap,t.taker_cap,t.maker_leverage,t.taker_leverage,l),
     };
     require!(allowed,CustodyError::RiskLimit);
