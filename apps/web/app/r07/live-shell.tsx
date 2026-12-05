@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { HYBRID_TERMS } from "@adaptive-perps/sdk/hybrid-math";
 import { PRICE_MAX, quote as protocolQuote, type Side } from "@adaptive-perps/sdk/quote";
 import { useNavigation } from "./use-navigation";
 import { Header, Footer } from "./components/layout/chrome";
@@ -149,7 +150,24 @@ export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnl
     quote.disabled = wallet.switching || terminal.busy || terminal.pending;
     quote.action = wallet.switching ? "Connecting…" : "Connect wallet";
   }
-  const overlays = !watchOnly && !stale && owner && state ? state.trades.slice(0, 8).flatMap(position => {
+  const hybridOverlays=hybridSnapshot?.rows.filter(row=>row.kind!=="order").slice(0,8).flatMap((row,index)=>{
+    const entry=BigInt(row.entry),n=BigInt(row.notional),margin=BigInt(row.margin),reserve=BigInt(row.profitCap);
+    if(entry<=0n||n<=0n)return [];
+    const levels=[{price:row.entry,label:"Entry #"+(index+1),color:"#00ff8d"}];
+    // A paired leg can settle because of the other trader's terms. Do not
+    // depict independent liquidation/target levels for that route.
+    if(row.kind==="position"){
+      try{
+        const q=protocolQuote({margin,leverage:BigInt(row.leverage),entry,mark:entry,side:row.side,terms:HYBRID_TERMS,permissionless:false,profitReserve:reserve});
+        const ko=liquidationLevel(row.side,entry,margin,n,HYBRID_TERMS.koBps,q.closeFee);
+        const distance=(reserve*entry+n-1n)/n,cap=row.side==="long"?entry+distance:entry-distance;
+        if(ko>0n&&ko<=PRICE_MAX)levels.push({price:String(ko),label:"Est. liquidation #"+(index+1),color:"#ff676e"});
+        if(cap>0n&&cap<=PRICE_MAX)levels.push({price:String(cap),label:"Profit cap #"+(index+1),color:"#00ff8d"});
+      }catch{}
+    }
+    return levels;
+  })??[];
+  const overlays = hybridMode ? hybridOverlays : !watchOnly && !stale && owner && state ? state.trades.slice(0, 8).flatMap(position => {
     const { closeFee } = protocolQuote({ ...position, leverage: BigInt(position.leverage), mark: position.entry, permissionless: false });
     const liquidation = liquidationLevel(position.side, position.entry, position.margin, position.notional, position.terms.koBps, closeFee);
     return [
@@ -260,7 +278,7 @@ export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnl
         </div>}
         <Trade active={view === "trade"} openInterest={hybridMode&&hybridSummary ? compactSol(BigInt(hybridSummary.openInterest)) : state ? compactSol(state.longOi + state.shortOi) : "—"}
           health={hybridMode ? (hybridSnapshot?.oracleStatus ?? (hybridExecution ? "Private Devnet" : "Private review")) : watchOnly ? "Watch only" : health} watchOnly={watchOnly}
-          hybridMode={hybridMode} hybridTicket={hybridMode ? <HybridReviewTicket active={view==="trade"} onMarket={setHybridInventory} allowExecution={hybridExecution} key={terminal.mint} mint={terminal.mint} session={wallet.session} assertCurrent={wallet.assertCurrent} connect={() => setPicking(true)} disabled={terminal.busy || terminal.pending || wallet.switching} /> : undefined}
+          hybridMode={hybridMode} hybridTicket={hybridMode ? <HybridReviewTicket active={view==="trade"} onMarket={setHybridInventory} marketLabel={marketLabel} entryLabel={price=>capBasis?capText(markCap(price,capBasis)):formatUnits(price,18)+" SOL"} allowExecution={hybridExecution} key={terminal.mint} mint={terminal.mint} session={wallet.session} assertCurrent={wallet.assertCurrent} connect={() => setPicking(true)} disabled={terminal.busy || terminal.pending || wallet.switching} /> : undefined}
           picker={{ active: view === "trade", market, markets, onSelect: selectMarket, onResolve: catalog.resolve, lookup: catalog.lookup }}
           nativeChart={<NativeChart key={market.mint} mint={market.mint ?? executionMint} active={view === "trade"} overlays={overlays} marks={state?.oracleMarks} markStatus={stale ? "Stale" : state?.oracle.status} capBasis={capBasis} />}
           chart={{ active: view === "trade", market, candles: [], depthRows: [],
