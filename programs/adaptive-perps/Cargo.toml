@@ -17,6 +17,8 @@ devnet-troll-pilot = []
 hybrid-devnet-candidate = []
 # Stage-only policy experiment. No opening instruction consumes this PDA.
 hybrid-risk-v2-candidate = ["hybrid-devnet-candidate", "devnet-troll-pilot"]
+# Local execution candidate only. Never deploy without reviewed source/stress evidence.
+hybrid-risk-v2-execution-candidate = ["hybrid-risk-v2-candidate"]
 cpi = ["no-entrypoint"]
 no-entrypoint = []
 no-idl = []

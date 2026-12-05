@@ -239,6 +239,10 @@ pub mod adaptive_perps {
         instructions::hybrid_trade::stage_hybrid_risk_v2(ctx,evidence_hash,stress_position_notional,stress_gross_oi,expires_at_slot)
     }
 
+    pub fn activate_hybrid_risk_v2(ctx: Context<ActivateHybridRiskV2>) -> Result<()> {
+        instructions::hybrid_trade::activate_hybrid_risk_v2(ctx)
+    }
+
     pub fn activate_hybrid_bucket(ctx: Context<ActivateHybridBucket>, limits: ProfitLimits) -> Result<()> {
         instructions::hybrid_trade::activate_hybrid_bucket(ctx, limits)
     }

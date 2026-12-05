@@ -2,10 +2,10 @@
 //! No implicit netting of independent positions; no LP profit obligation.
 use anchor_lang::prelude::*;
 use crate::{math::{self,pnl::{Position,Side},fixed_point::{mul_div,Rounding}},
-    risk::{paired_allowed,MarketRisk},
+    risk::{paired_allowed,paired_allowed_v2_candidate,MarketRisk},
     state::{GlobalConfig,CONFIG_SEED,custody::*,hybrid::*}};
 use super::{custody::{add,sub,map_math,CustodyError},hybrid::{enabled,verify_master,HybridError},
-    hybrid_trade::{backed,move_sol,transfer_in,verify,priced,policy_fits,MIN_MARGIN,TERMS},
+    hybrid_trade::{backed,move_sol,transfer_in,verify,priced,policy_fits,entry_v2,MIN_MARGIN,TERMS},
     oracle::{devnet_pilot_market,devnet_pilot_limits,UsableMark}};
 
 fn economics(t:&PairOrderTerms,entry:u128)->Result<(u64,u64)> {
@@ -21,7 +21,7 @@ fn economics(t:&PairOrderTerms,entry:u128)->Result<(u64,u64)> {
 }
 
 fn check_entry(config:&GlobalConfig,master:&HybridMasterVault,bucket:&HybridMarketBucket,book:&MarketBook,
-    policy:&HybridRiskPolicy,p:&UsableMark,t:&PairOrderTerms,n:u64)->Result<()>{
+    policy:&Account<HybridRiskPolicy>,p:&UsableMark,t:&PairOrderTerms,n:u64)->Result<()>{
     require!(bucket.active && book.terms.cap==HYBRID_EXCLUSIVE_CAP && !book.active &&
         book.reserved==0 && book.total_locked==0 && book.long_oi==0 && book.short_oi==0,CustodyError::MarketPaused);
     let l=&policy.limits;
@@ -32,7 +32,11 @@ fn check_entry(config:&GlobalConfig,master:&HybridMasterVault,bucket:&HybridMark
     let risk=MarketRisk{capital:master.capital,reserved:master.reserved,long_oi:bucket.long_oi,short_oi:bucket.short_oi,
         depth:p.depth,age:p.age,volatility_bps:p.volatility_bps,global_cap:config.max_leverage,
         market_cap:book.max_leverage.min(bucket.limits.max_leverage),source_cap:p.source_cap,healthy:true};
-    require!(paired_allowed(risk,n,t.maker_cap,t.taker_cap,t.maker_leverage,t.taker_leverage,l),CustodyError::RiskLimit);
+    let allowed=match entry_v2(policy,book.market)?{
+        Some(e)=>paired_allowed_v2_candidate(risk,n,t.maker_cap,t.taker_cap,t.maker_leverage,t.taker_leverage,l,e),
+        None=>paired_allowed(risk,n,t.maker_cap,t.taker_cap,t.maker_leverage,t.taker_leverage,l),
+    };
+    require!(allowed,CustodyError::RiskLimit);
     Ok(())
 }
 fn within(side:TradeSide,mark:u128,limit:u128)->bool{
