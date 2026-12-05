@@ -229,6 +229,15 @@ async function main(){
     stateFloor=Math.max(stateFloor,receipts.get(signature).slot);
     lastConfirmed={sequence:obs.sequence,sourceSlot:obs.sourceSlot};
    }});
+  // During the activation window, opportunistically finalize the oldest
+  // confirmed predecessors. Do not wait on finality or resend a packet.
+  if(mode==="activation-window"){
+   phase="live-finality";
+   for(const row of [...intents.values()].filter(r=>receipts.get(r.signature)?.kind==="confirmed").slice(0,2)){
+    try{if(!await receipt(row,true))break;}
+    catch(e){if(e instanceof ReceiptReadUnavailable)break;throw e;}
+   }
+  }
   phase="postpublish-feed";const after=await state(),q=after.assessment;
   if(lastConfirmed)assert.ok(q.sequence===lastConfirmed.sequence&&bi(after.feed.sourceSlot)===lastConfirmed.sourceSlot,"Confirmed feed changed; stop and reconcile");
   const eligible=q.status==="Active"&&q.depth>=10000000000n&&q.age>=2592000n&&q.volatility<=25n&&q.spotFast<=10n&&q.fastSlow<=20n;
