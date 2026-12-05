@@ -153,20 +153,30 @@ test("H6.2 V2 execution candidate: mandatory policy, vault and pair budgets, exp
   const place={config,master,bucket,policy,book,feed,trader:makerTrader,order,maker:lp.publicKey,systemProgram};
   await reject(lp,"placeHybridOrder",[terms],place,/RiskLimit/);assert.equal(svm.getAccount(order),null);
   await call(owner,"closeHybridPosition",closeArgs(),finish());nonce++;check();
-  const short=args(10,moved);short[0]={short:{}};
+  const short=args(1,moved);short[0]={short:{}};
   await call(owner,"openHybridPosition",short,accounts());
   await call(owner,"closeHybridPosition",closeArgs(),finish());nonce++;check();
+  // Retain 100x where the unchanged source coherence gate permits it,
+  // with a 0.01 SOL margin and the same 1 SOL stress-position ceiling.
+  for(let i=0;i<63;i++)await publish(moved);
+  const high=args(100,moved);high[1]=bn(S/100n);
+  await call(owner,"openHybridPosition",high,accounts());
+  assert.equal(value("hybridPosition",accounts().position,"notional"),S);
+  await call(owner,"closeHybridPosition",closeArgs(),finish());nonce++;check();
+  const movedAgain=moved*10047n/10000n;
+  await publish(movedAgain);
+  terms.limitPrice=bn(movedAgain);
   await call(lp,"placeHybridOrder",[terms],place);
   const pair=derive("hybrid-pair",order,owner.publicKey,bn(nonce).toArrayLike(Buffer,"le",8));
   const fill={config,master,bucket,policy,book,feed,marginVault,treasury,trader,order,pair,maker:lp.publicKey,taker:owner.publicKey,systemProgram};
-  const intent={nonce:bn(nonce),sequence:bn(seq),expiresAtSlot:bn(1000),limitPrice:bn(moved),maxOpenFee:bn(S)};
+  const intent={nonce:bn(nonce),sequence:bn(seq),expiresAtSlot:bn(1000),limitPrice:bn(movedAgain),maxOpenFee:bn(S)};
   await call(owner,"fillHybridOrder",[intent,bn(S/10n),true],fill);
   assert.equal(value("hybridMarketBucket",bucket,"longOi"),S);assert.equal(value("hybridMarketBucket",bucket,"shortOi"),S);
   assert.equal(value("hybridMasterVault",master,"reserved"),0n);
   nonce++;
   // Expired policy cannot fall back to V1 or prevent settlement.
   svm.warpToSlot(1001n);clock();
-  const expired=args(1,moved);expired[3].expiresAtSlot=bn(2000);
+  const expired=args(1,movedAgain);expired[3].expiresAtSlot=bn(2000);
   await reject(owner,"openHybridPosition",expired,accounts(),/InvalidLimits/);
   await call(owner,"closeHybridPair",[{sequence:bn(seq),expiresAtSlot:bn(2000),minPayout:bn(0)}],{config,master,bucket,book,feed,marginVault,treasury,pair,maker:lp.publicKey,taker:owner.publicKey,actor:owner.publicKey});
   assert.equal(svm.getAccount(pair),null);assert.equal(value("hybridMarginVault",marginVault,"locked"),0n);
