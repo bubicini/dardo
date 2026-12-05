@@ -18,6 +18,7 @@ import {parseHybridManifest} from "./manifest.mjs";
 import {createKeeperDevnetTransport} from "./keeper-devnet-transport.mjs";
 import {createHybridKeeperExecution} from "./keeper-execution.mjs";
 import {keeperRetryDecision} from "./keeper-transient.mjs";
+import {publishPilotHeartbeat} from "./pilot-health.mjs";
 const root=join(homedir(),".dardo-custody"),bootDir=join(root,"hybrid-candidate-stage-v1"),dir=join(root,"hybrid-keeper-runtime-v1");
 const pin=Object.freeze({slot:529699715,authority:APPROVED.upgrade,elfLength:1133984,capacity:1133984,elfSha:HYBRID_ELF_SHA});
 const mint=new PublicKey(CANDIDATE.mint),market=new PublicKey("6tHufjgeaZdhTvDqSv1aMGBEVz69isf1aEavZqfY8WgB"),actor=new PublicKey(APPROVED.keeper),publisher=new PublicKey(APPROVED.oracle);
@@ -101,7 +102,7 @@ async function main(){
    const before=execution.status();
    try{
     const report=await execution.tick({signal:abort.signal});const journal=execution.status();
-    cycles++;consecutive=0;log("H53F1_KEEPER_TICK",{cycle:cycles,report,journal});
+    cycles++;consecutive=0;publishPilotHeartbeat("keeper",{active:armed(),deadline,pending:journal.pending!==null,remainingFees:journal.budgetLamports-journal.reserved});log("H53F1_KEEPER_TICK",{cycle:cycles,report,journal});
     if(report.reconciliation?.state==="EXPIRED_UNRESOLVED"){stopReason="expired-unresolved";break;}
    }catch(error){
     const after=execution.status(),decision=keeperRetryDecision({error,before,after,armed:armed(),aborted:abort.signal.aborted,consecutive,total});
@@ -116,6 +117,7 @@ async function main(){
    await pause(5000);
   }
   if(abort.signal.aborted)stopReason="operator-stop";
+  publishPilotHeartbeat("keeper",{active:false,deadline,pending:execution.status().pending!==null,remainingFees:0});
   log("H53F1_KEEPER_STOPPED",{reason:stopReason,cycles,totalRecoveries:total,journal:execution.status()});
  }finally{execution.close();}
 }
