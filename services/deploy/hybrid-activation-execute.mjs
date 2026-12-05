@@ -137,28 +137,39 @@ async function main(){
   assert.ok(src.market.equals(market)&&src.pool.equals(registry.primary.pool)&&src.sourceProgram.equals(AMM)&&src.publisher.equals(publisher)&&src.version===1&&"mainnet" in src.network&&bi(src.createdAt)===1745173826n&&feed.market.equals(market)&&feed.source.equals(source)&&feed.publisher.equals(publisher)&&bi(feed.sourceCreatedAt)===1745173826n,"Source identity");
   return {context:context.slot,value,book,bucket,feed,assessment:assessHybridFeed(feed,now),balances:{payer:system(value[10]),admin:system(value[11]),risk:system(value[12],true),keeper:system(value[13]),oracle:system(value[14])}};
  }
- phase="finalized-oracle-anchor";
- const final=await state("finalized",pin.context);
- const history=prefix(),candidates=history.ordered.filter(x=>x.sequence===String(final.feed.latest.sequence)&&x.sourceSlot===String(final.feed.sourceSlot));
- assert.equal(candidates.length,1,"Finalized feed has no exact journal anchor");
- const session=oracleSession(history.ordered.length);
- assert.ok(history.ordered.slice(0,session.startAttempts).every(r=>["finalized","expired"].includes(history.receipts.get(r.signature)?.kind)),"Session historical journal not reconciled");
- const anchor=candidates[0],proof=await verifyOraclePrefix({prefix:history,anchor,connection:c,finalContext:final.context});
- log("H53F3_ORACLE_HISTORY_VERIFIED",{...proof,anchorSequence:anchor.sequence,finalContext:final.context,fullLiveJournalFinalized:false});
- phase="confirmed-activation-state";
- // Wait for a genuinely eligible fresh state, not a cached PASS. Bound read
- // attempts and elapsed time; no relaxation of risk or freshness.
- let floor=Math.max(pin.context,scans.minContextSlot,final.context),s;
- const deadline=Date.now()+45000;
- for(let attempt=1;attempt<=12;attempt++){
-  s=await state("confirmed",floor);floor=s.context;
-  log("H53F2_ORACLE_READINESS_CHECK",{attempt,context:s.context,assessment:s.assessment,eligible:eligible(s.assessment),executionAuthorized:false});
-  if(eligible(s.assessment)||Date.now()>=deadline||attempt===12)break;
-  await pause(Math.min(3000,Math.max(0,deadline-Date.now())));
+ // Capture a coherent finalized anchor and confirmed tail while the single
+ // oracle writer is running. Retry read races only, never signing or sending.
+ async function oracleFence(minimum,label){
+  const started=Date.now();
+  let floor=minimum;
+  const retryable=new Set(["Incomplete oracle journal","Finalized feed has no exact journal anchor","Oracle finalized anchor lag","Oracle prefix not finalized","Unresolved live oracle intent","Oracle live tail bound","Oracle live feed/journal fence","Fresh 100x oracle window not eligible"]);
+  for(let attempt=1;attempt<=8;attempt++){
+   try{
+    // Finalized RPC may legitimately lag a confirmed context. Only require
+    // the pinned finalized deployment context, not a newer confirmed slot.
+    const final=await state("finalized",pin.context);
+    const history=prefix(),candidates=history.ordered.filter(x=>x.sequence===String(final.feed.latest.sequence)&&x.sourceSlot===String(final.feed.sourceSlot));
+    assert.equal(candidates.length,1,"Finalized feed has no exact journal anchor");
+    const session=oracleSession(history.ordered.length);
+    assert.ok(history.ordered.slice(0,session.startAttempts).every(r=>["finalized","expired"].includes(history.receipts.get(r.signature)?.kind)),"Session historical journal not reconciled");
+    const anchor=candidates[0],proof=await verifyOraclePrefix({prefix:history,anchor,connection:c,finalContext:final.context});
+    const fresh=await state("confirmed",Math.max(floor,final.context));floor=fresh.context;
+    log("H53F3_ORACLE_FENCE_CHECK",{label,attempt,context:fresh.context,assessment:fresh.assessment,eligible:eligible(fresh.assessment)});
+    assert.ok(eligible(fresh.assessment),"Fresh 100x oracle window not eligible");
+    const tail=checkOracleLiveTail(prefix(),anchor,fresh.feed);oracleSession(tail.attempts);
+    log("H53F3_ORACLE_HISTORY_VERIFIED",{label,...proof,anchorSequence:anchor.sequence,finalContext:final.context,fullLiveJournalFinalized:false});
+    return {final,fresh,proof,tail};
+   }catch(e){
+    const reason=String(e?.message??"").split("\n")[0];
+    if(!(e instanceof assert.AssertionError)||!retryable.has(reason)||attempt===8||Date.now()-started>=30000)throw e;
+    log("H53F3_ORACLE_FENCE_REREAD",{label,attempt,reason});
+    await pause(500);
+   }
+  }
+  throw Error("Oracle fence unavailable");
  }
- assert.ok(eligible(s.assessment),"Fresh 100x oracle window not eligible");
- const live=checkOracleLiveTail(prefix(),anchor,s.feed);
- oracleSession(live.attempts);
+ phase="finalized-oracle-anchor";
+ const initial=await oracleFence(Math.max(pin.context,scans.minContextSlot),"before-signing"),s=initial.fresh;
  const rentSizes=[66,49,147,102],rents=Object.fromEntries(await Promise.all(rentSizes.map(async n=>[n,await c.getMinimumBalanceForRentExemption(n,"finalized")])));
  assert.ok(Object.values(rents).every(n=>safe(n)&&n>0)&&rents[102]===592250,"Rent quote changed");
  assert.equal(s.value[5].lamports,rents[66]+1000000000);assert.equal(s.value[6].lamports,rents[49]);assert.equal(s.value[7].lamports,rents[49]);assert.equal(s.value[8].lamports,rents[147]);
@@ -189,9 +200,8 @@ async function main(){
  assert.ok(bi(master.capital)===1000000000n&&post[2].lamports===rents[102]&&post[0].lamports===s.value[2].lamports&&post[1].lamports===s.value[8].lamports,"Activation balance change");
  const retired=createOracleTransitionGuard({allowTransition:true});assert.equal(retired({book,master,bucket,policy:p}).hybridActivated,true);
  phase="pre-send-fence";
- const latest=await verifyHybridDeployment(c,deployment,final.context);
- const fresh=await state("confirmed",Math.max(latest.context,sim.context.slot));assert.ok(eligible(fresh.assessment),"Oracle no longer eligible");
- const tail=checkOracleLiveTail(prefix(),anchor,fresh.feed);oracleSession(tail.attempts);
+ const latest=await verifyHybridDeployment(c,deployment,initial.final.context);
+ const checked=await oracleFence(Math.max(latest.context,sim.context.slot),"before-send"),fresh=checked.fresh,tail=checked.tail,proof=checked.proof;
  for(const i of [2,5,6,7,8])assert.ok(fresh.value[i].lamports===s.value[i].lamports&&fresh.value[i].data.equals(s.value[i].data),"Activation accounts changed after simulation");
  assert.equal(fresh.balances.payer,s.balances.payer);assert.equal(fresh.balances.admin,s.balances.admin);assert.ok(fresh.balances.oracle>=20300000,"Oracle reserve headroom");
  keeperReady(idl);oracleSession(tail.attempts);
