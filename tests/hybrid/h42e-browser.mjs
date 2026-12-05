@@ -93,6 +93,18 @@ const gateway={
  }
 };
 const host=createHybridPrivateHost({origin,allowedOwners:[owner],gateway});
+let executionMode=false,executionSubmits=0,executionReceipt=null,executionFinalized=false;
+const execGateway={...gateway,
+ async prepareExecution(body){assert.equal(executionReceipt===null||executionFinalized,true);return {...await gateway.prepare(body),submissionRequested:true};},
+ async submit(body){const r=await gateway.validate(body);executionSubmits++;
+  const tx=Transaction.from(Buffer.from(body.signedWire,"base64"));
+  const {utils}=await import("@coral-xyz/anchor");
+  executionReceipt={owner,mint:TROLL,reviewId:body.id,signature:utils.bytes.bs58.encode(tx.signature),state:"PENDING_UNKNOWN"};
+  return {...r,receipt:executionReceipt};
+ },
+ async receipt(who,id){assert.equal(who,owner);if(id===null)return executionFinalized?null:executionReceipt;assert.equal(id,executionReceipt?.reviewId);return executionFinalized?{...executionReceipt,state:"FINALIZED_OK",slot:2}:executionReceipt;}
+};
+const executionHost=createHybridPrivateHost({origin,allowedOwners:[owner],gateway:execGateway,allowExecution:true});
 const fail=msg=>{throw Error(msg)};
 async function ready(){
  const deadline=Date.now()+120000;
@@ -107,7 +119,7 @@ try{
  await ready();
  // Real Next route, no intercepted requests. All hybrid actions must be
  // denied with an empty environment and without any credentials.
- for(const action of ["auth/challenge","auth/verify","auth/logout","review/prepare","review/validate","review/inventory","review/submit"]){
+ for(const action of ["auth/challenge","auth/verify","auth/logout","review/prepare","review/validate","review/inventory","review/prepare-execution","review/submit","review/receipt"]){
   const r=await fetch(origin+"/api/hybrid/"+action,{method:"POST",headers:{origin,"sec-fetch-site":"same-origin","content-type":"application/json"},body:"{}",signal:AbortSignal.timeout(60000)});
   assert.equal(r.status,403,action);assert.equal((await r.json()).code,"PRIVATE_HYBRID_UNAVAILABLE");
  }
@@ -143,7 +155,7 @@ try{
    const h=await req.allHeaders();
    assert.equal(h.origin,origin);
    const cookies=await context.cookies(origin);
-   const r=await host(new Request(req.url(),{method:req.method(),headers:{origin:h.origin,"content-type":h["content-type"],cookie:cookies.map(c=>c.name+"="+c.value).join("; ")},body:req.postData()}));
+   const r=await (executionMode?executionHost:host)(new Request(req.url(),{method:req.method(),headers:{origin:h.origin,"content-type":h["content-type"],cookie:cookies.map(c=>c.name+"="+c.value).join("; ")},body:req.postData()}));
    for(const line of r.headers.getSetCookie()){
     const [name,value]=line.split(";")[0].split("=");
     if(value)await context.addCookies([{name,value,url:origin,httpOnly:true,sameSite:"Strict",secure:false}]);
@@ -257,6 +269,37 @@ try{
  assert.equal(sendAttempts,0);
  assert.deepEqual(errors,[]);
  console.log("H42E_PRIVATE_R07_FIXTURE_FLOW_PASS");
+ // H5.2c: isolated execution UI; mock gateway only, no external sender.
+ executionMode=true;shortReview=false;
+ await page.goto(origin+"/hybrid-execution-fixture#trade",{timeout:120000});
+ const execTicket=page.getByRole("complementary",{name:"Private hybrid review"});
+ await expect(execTicket).toBeVisible({timeout:30000});
+ const connect=execTicket.getByRole("button",{name:"Connect wallet"});
+ if(await connect.isVisible()){await connect.click();await page.getByRole("button",{name:"Phantom",exact:true}).click();}
+ await execTicket.getByRole("button",{name:"Verify wallet"}).click();
+ await expect(execTicket.getByText("No pending submission",{exact:true})).toBeVisible({timeout:15000});
+ await execTicket.getByLabel("Hybrid margin in SOL").fill("0.1");
+ await execTicket.getByLabel(/Maximum entry/).fill("0.001");
+ await execTicket.getByRole("button",{name:"Review route"}).click();
+ const submit=execTicket.getByRole("button",{name:"Sign & submit"});
+ await expect(submit).toBeDisabled();
+ await execTicket.getByLabel("I accept these exact reviewed terms.").check();
+ await execTicket.getByLabel(/Either matched trader may close both legs/).check();
+ await expect(submit).toBeDisabled();
+ await execTicket.getByLabel("Submit this signed transaction on Devnet.").check();
+ await expect(submit).toBeEnabled();
+ await submit.click();
+ await expect(execTicket.getByText("PENDING UNKNOWN",{exact:true})).toBeVisible({timeout:15000});
+ await expect(execTicket.getByRole("button",{name:"Review route"})).toBeDisabled();
+ assert.equal(executionSubmits,1);assert.equal(sendAttempts,0);
+ await execTicket.getByRole("button",{name:"Check receipt"}).click();
+ await expect(execTicket.getByText("PENDING UNKNOWN",{exact:true})).toBeVisible();
+ executionFinalized=true;
+ await execTicket.getByRole("button",{name:"Check receipt"}).click();
+ await expect(execTicket.getByText("FINALIZED OK",{exact:true})).toBeVisible({timeout:10000});
+ await expect(execTicket.getByRole("button",{name:"Review route"})).toBeEnabled();
+ assert.equal(executionSubmits,1);assert.equal(sendAttempts,0);assert.deepEqual(errors,[]);
+ console.log("H52C_R07_EXECUTION_BROWSER_FIXTURE_PASS");
 } catch(error){console.error(logs);throw error;}
 finally{
  try{await browser?.close();}finally{
