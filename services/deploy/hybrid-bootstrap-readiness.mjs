@@ -64,10 +64,11 @@ async function main(){
  assert.ok(feeQuote.context.slot>=context.slot&&safe(fee)&&fee>0&&fee<=20000,"Bootstrap fee bound");
  const estimatedPayer=balances.deployer-topup-fee;
  assert.ok(estimatedPayer>=payerHeadroom,"Insufficient test capital for proposed bootstrap");
+ assert.ok(!instructions.some(ix=>ix.keys.some(k=>k.pubkey.equals(a.book)&&k.isWritable)),"Bootstrap must not write legacy book");
  const wire=tx.serialize({requireAllSignatures:false,verifySignatures:false});assert.ok(wire.length<=1232,"Bootstrap packet exceeds size");
- const sim=await c.simulateTransaction(VersionedTransaction.deserialize(wire),{sigVerify:false,commitment:"finalized",minContextSlot:context.slot,accounts:{encoding:"base64",addresses:[a.master,a.treasury,a.marginVault,a.bucket,a.book].map(x=>x.toBase58())}});
+ const sim=await c.simulateTransaction(VersionedTransaction.deserialize(wire),{sigVerify:false,commitment:"finalized",minContextSlot:context.slot,accounts:{encoding:"base64",addresses:[a.master,a.treasury,a.marginVault,a.bucket].map(x=>x.toBase58())}});
  assert.ok(sim.context.slot>=context.slot&&sim.value.err===null&&safe(sim.value.unitsConsumed)&&sim.value.unitsConsumed>0,"Unsigned bootstrap simulation rejected");
- const post=sim.value.accounts;assert.ok(Array.isArray(post)&&post.length===5,"Missing simulation post-state");
+ const post=sim.value.accounts;assert.ok(Array.isArray(post)&&post.length===4,"Missing simulation post-state");
  const postDecode=(name,i,size)=>{
   const row=post[i];assert.ok(row&&row.owner===HYBRID_PROGRAM_ID.toBase58()&&!row.executable&&row.data[1]==="base64"&&safe(row.lamports),"Invalid simulated account");
   const bytes=Buffer.from(row.data[0],"base64");assert.equal(bytes.length,size);return coder.decode(name,bytes);
@@ -78,8 +79,7 @@ async function main(){
  assert.ok(bucket.master.equals(a.master)&&bucket.market.equals(market)&&!bucket.active&&[bucket.reserved,bucket.longOi,bucket.shortOi,bucket.pairedNotional].every(x=>bi(x)===0n),"Bucket simulation mismatch");
  assert.ok(Object.entries(limits).every(([k,n])=>bi(bucket.limits[k])===BigInt(n)),"Bucket limits mismatch");
  assert.equal(post[0].lamports,rents[66]+initialCapital);assert.equal(post[1].lamports,rents[49]);assert.equal(post[2].lamports,rents[49]);assert.equal(post[3].lamports,rents[147]);
- assert.ok(post[4]?.owner===HYBRID_PROGRAM_ID.toBase58()&&Buffer.from(post[4].data[0],"base64").equals(value[2].data)&&post[4].lamports===value[2].lamports,"Legacy book changed during bootstrap");
- console.log(json({deployment,context:context.slot,market:market.toBase58(),book:a.book.toBase58(),legacyActive:book.active,legacyCap:book.terms.cap,source:{mint:CANDIDATE.mint,pool:CANDIDATE.pool,program:src.sourceProgram.toBase58(),publisher:publisher.toBase58(),createdAt:bi(src.createdAt),oracle},balances,proposal:{initialCapital,protectedFloor,freeCapacity:initialCapital-protectedFloor,adminTopup:topup,bootstrapRent,fee,estimatedPayer,adminHeadroom,payerHeadroom,limits,policy,policyRent:rents[102]},simulation:{context:sim.context.slot,unitsConsumed:sim.value.unitsConsumed,master:a.master.toBase58(),bucket:a.bucket.toBase58(),bucketActive:false,legacyBookUnchanged:true},activationRequiresContinuousWindow:true,executionAuthorized:false,hybridActivated:false}));
+ console.log(json({deployment,context:context.slot,market:market.toBase58(),book:a.book.toBase58(),legacyActive:book.active,legacyCap:book.terms.cap,source:{mint:CANDIDATE.mint,pool:CANDIDATE.pool,program:src.sourceProgram.toBase58(),publisher:publisher.toBase58(),createdAt:bi(src.createdAt),oracle},balances,proposal:{initialCapital,protectedFloor,freeCapacity:initialCapital-protectedFloor,adminTopup:topup,bootstrapRent,fee,estimatedPayer,adminHeadroom,payerHeadroom,limits,policy,policyRent:rents[102]},simulation:{context:sim.context.slot,unitsConsumed:sim.value.unitsConsumed,master:a.master.toBase58(),bucket:a.bucket.toBase58(),bucketActive:false,legacyBookNotWritable:true},activationRequiresContinuousWindow:true,executionAuthorized:false,hybridActivated:false}));
  console.log("HYBRID_H53D1_BOOTSTRAP_UNSIGNED_SIMULATION_PASS");
 }
 main().catch(e=>{console.error("H53D1 bootstrap blocked: "+(e instanceof assert.AssertionError?String(e.message).split("\n")[0]:"configuration, RPC or instruction mismatch"));process.exitCode=1;});
