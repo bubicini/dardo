@@ -66,7 +66,7 @@ export function Trade({
             </div>
             {nativeChart ?? <Chart {...chart} />}
           </section>
-          {hybridMode ? <section className="panel hybrid-position-note" id="hybrid-positions-host"><b>Positions</b></section> : !watchOnly && <Positions {...positions} />}
+          {hybridMode ? <div id="hybrid-positions-host" className="hybrid-positions-host"/> : !watchOnly && <Positions {...positions} />}
         </div>
         {hybridMode ? hybridTicket : !watchOnly && <Ticket {...ticket} />}
       </div>
