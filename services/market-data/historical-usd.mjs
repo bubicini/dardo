@@ -81,17 +81,42 @@ export async function historicalUsdStep(rpc,store,market){
  // Scan mint receipts first, using a finalized exact supply anchor. The
  // reverse ledger is valid only for the scanned range, never before it.
  const supplyKey="historical-supply-v1:"+mint;
- const old=store.get(supplyKey)??{slot:market.reference.slot,supply:market.supply,decimals:market.decimals,floor,covered:false,before:null,pages:0};
+ const old=store.get(supplyKey)??{slot:market.reference.slot,supply:market.supply,decimals:market.decimals,mintAuthorityRevoked:market.mintAuthorityRevoked===true,floor,covered:false,before:null,pages:0};
  assert(old.floor===floor&&old.decimals===market.decimals&&old.slot<=market.reference.slot,"historical-supply-anchor");
  if(!old.covered&&(!old.pages||store.get("historical-fx-v1")?.done||old.pages<=((store.get("historical-fx-v1")?.pages??0)+1))){
   const rows=await page(rpc,mint,old.before),eligible=rows.filter(r=>r.slot<=old.slot&&r.slot>=floor),changes=[];
   for(const row of eligible)if(!row.err){const delta=decodeSupplyDelta(await getTx(rpc,row),row,mint,old.decimals);if(delta.changed)changes.push(delta);}
   // Exhaustion alone does not prove we reached the known migration.
-  const covered=rows.some(r=>r.slot<floor)||rows.some(r=>r.signature===market.signature&&r.slot===floor);
+  const migrationSeen=old.migrationSeen||rows.some(r=>r.signature===market.signature&&r.slot===floor&&!r.err);
+  const covered=rows.some(r=>r.slot<floor)||(rows.length<12&&migrationSeen);
   assert(covered||rows.length===12,"historical-supply-history-exhausted");
-  const next={...old,before:rows.at(-1)?.signature??old.before,covered,coveredFromSlot:covered?floor:Math.max(floor,(rows.at(-1)?.slot??old.slot)+1),pages:old.pages+1};
+  const next={...old,before:rows.at(-1)?.signature??old.before,covered,migrationSeen,coveredFromSlot:covered?floor:Math.max(floor,(rows.at(-1)?.slot??old.slot)+1),pages:old.pages+1};
   store.commitHistoricalUsd(supplyKey,next,[],mint,changes);
   return {stage:"supply",covered,pages:next.pages,anchorSlot:next.slot};
+ }
+ // A revoked standard SPL mint cannot increase supply. Equal endpoints
+ // therefore establish unchanged supply even if the holder transfer history
+ // has not been revisited. If supply changed, scan all new mint receipts
+ // back to the previous finalized anchor and verify the exact difference.
+ if(old.covered&&market.reference.slot>old.slot+256){
+  const refreshKey="historical-supply-refresh:"+mint;
+  const existing=store.get(refreshKey);
+  if(!existing&&old.mintAuthorityRevoked&&market.mintAuthorityRevoked===true&&old.supply===market.supply){
+   store.commitHistoricalUsd(supplyKey,{...old,slot:market.reference.slot},[],mint,[]);
+  }else{
+   const next=existing??{slot:market.reference.slot,supply:market.supply,priorSlot:old.slot,priorSupply:old.supply,before:null,delta:"0",pages:0};
+   assert(next.priorSlot===old.slot&&next.priorSupply===old.supply,"historical-supply-refresh-anchor");
+   const rows=await page(rpc,mint,next.before),changes=[];
+   let delta=BigInt(next.delta);
+   for(const row of rows)if(row.slot<=next.slot&&row.slot>old.slot&&!row.err){const c=decodeSupplyDelta(await getTx(rpc,row),row,mint,old.decimals);if(c.changed){changes.push(c);delta+=BigInt(c.delta);}}
+   const done=rows.some(r=>r.slot<=old.slot)||rows.length<12;
+   if(done){
+    assert(BigInt(old.supply)+delta===BigInt(next.supply),"historical-supply-delta-mismatch");
+    store.commitHistoricalUsd(supplyKey,{...old,slot:next.slot,supply:next.supply},[],mint,changes);
+    store.set(refreshKey,null);
+   }else store.commitHistoricalUsd(refreshKey,{...next,before:rows.at(-1).signature,delta:String(delta),pages:next.pages+1},[],mint,changes);
+   return {stage:"supply-refresh",done,pages:next.pages+1};
+  }
  }
  const fxKey="historical-fx-v1",fx=store.get(fxKey)??{before:null,pages:0,oldestTime:null,done:false};
  if(fx.done){if(!old.covered)throw Error("historical-supply-sweep-pending");return {stage:"complete",supply:old,fx};}
