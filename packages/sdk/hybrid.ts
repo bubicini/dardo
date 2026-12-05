@@ -75,6 +75,8 @@ export function decodeFundedOrder(market:PublicKey,address:PublicKey,info:Accoun
 export function cancelHybridOrder(order:FundedOrder,actor:PublicKey){return ix("be0416b016a904ce",[w(order.address),w(order.maker),s(actor)]);}
 export function fillHybridOrder(order:FundedOrder,mode:HybridMode,taker:PublicKey,intent:HybridOpenIntent,fill:bigint,expectedCap:bigint,acceptCoClose:boolean){
  check(acceptCoClose===true&&!order.maker.equals(taker)&&order.address.equals(hybridOrderAddress(order.maker,order.terms.nonce)),"Invalid pair consent");
+ const full=pairEconomics(order.terms);
+ check(full.notional===order.notional&&full.fee===order.fee&&order.escrow>=order.terms.makerMargin+order.fee,"Invalid funded order");
  const q=splitPair(order.terms,fill);
  check(q.filled.takerCap===expectedCap&&q.fee<=intent.maxOpenFee,"Pair fee/cap changed");
  return ix("a4de0faac144865d",[...tradeAccounts(order.market,mode,true),w(hybridTraderAddress(taker)),w(order.address),w(hybridPairAddress(order.address,taker,intent.nonce)),w(order.maker),s(taker,true),sys],openIntent(intent),u64(expectedCap),byte(1),u64(fill));
@@ -90,6 +92,8 @@ export function planHybridRoute(input:{market:PublicKey;mode:HybridMode;owner:Pu
  const {market,mode,owner,side:direction,leverage,mark,slot,intent}=input;
  check(Number.isInteger(leverage)&&leverage>=1&&leverage<=100&&input.margin>=HYBRID_MIN_MARGIN&&input.margin<=U64_MAX&&mark>0n&&mark<=PRICE_MAX&&slot<=intent.expiresAtSlot&&
  (direction==="long"?mark<=intent.limitPrice:direction==="short"&&mark>=intent.limitPrice),"Invalid route");
+ check(!input.initializeTrader||intent.nonce===0n,"Trader initialization nonce");
+ check(input.minProfitCap>=0n&&input.minMatchedNotional>=0n&&input.maxTotalOpenFee>=0n&&intent.nonce>=0n&&intent.nonce<U64_MAX,"Invalid route limits");
  const lev=BigInt(leverage),requested=input.margin*lev;
  let remaining=input.margin,matched=0n,fees=0n,profitCap=0n,nonce=intent.nonce;
  const instructions:TransactionInstruction[]=input.initializeTrader?[initializeHybridTrader(owner)]:[];
@@ -125,6 +129,9 @@ export function planHybridRoute(input:{market:PublicKey;mode:HybridMode;owner:Pu
  // Legacy message packet limit. Never silently split a user's atomic route.
  const tx=new Transaction({feePayer:owner,recentBlockhash:PublicKey.default.toBase58()}).add(...instructions);
  const message=tx.serializeMessage();
- check(message.length+65<=1232,"Route packet too large");
+ // Leave room for two compute-budget instructions and their program key.
+ // Final exact serialized packet and network fee must still be checked.
+ check(message.length+65+64<=1232,"Route packet too large");
+ check(nonce<=U64_MAX,"Nonce overflow");
  return {instructions,fills,matchedNotional:matched,vaultNotional:requested-matched,profitCap,openingFees:fees,walletDebit:input.margin+fees,nextNonce:nonce,executionAuthorized:false as const};
 }
