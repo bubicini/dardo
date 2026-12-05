@@ -13,8 +13,29 @@ export type HybridReview = {
     sequence: string; expiresAtSlot: string; legs: HybridLeg[]; matchedNotional: string; vaultNotional: string; profitCap: string;
     openingFees: string; rent: string; networkFeeBudget: string; maxWalletDebit: string };
 };
+export type HybridPairTerms = { nonce: string; makerSide: "long" | "short"; makerMargin: string; makerLeverage: number; takerMargin: string; takerLeverage: number; makerCap: string; takerCap: string; limitPrice: string; expiresAtSlot: string; atomicCloseConsent: true };
+type LifecycleBase = { owner: string; mint: string };
+export type HybridLifecycleRequest = LifecycleBase & (
+  { action: "close-position"; address: string; minPayout: string } |
+  { action: "close-pair"; address: string; minPayout: string; acceptCoClose: true } |
+  { action: "cancel-order"; address: string } |
+  { action: "place-order"; side: "long" | "short"; makerMargin: string; makerLeverage: number; takerMargin: string; takerLeverage: number; makerCap: string; takerCap: string; limitPrice: string; validForSlots: number; maxOpenFee: string; acceptCoClose: true }
+);
+type LifecycleDescription = LifecycleBase & { market: string; mode: string; address: string; networkFeeBudget: string; maxWalletDebit: string; executionAuthorized: false };
+export type HybridLifecycleDescription = LifecycleDescription & (
+  { action: "place-order"; coClose: true; terms: HybridPairTerms; notional: string; openingFee: string; escrow: string; rent: string; traderRent: string } |
+  { action: "cancel-order"; coClose: false; maker: string; terms: HybridPairTerms; notional: string; escrow: string; fee: string; rent: string; minimumReviewedRefund: string } |
+  { action: "close-position"; coClose: false; nonce: string; side: "long" | "short"; margin: string; leverage: number; notional: string; entry: string; profitCap: string; mark: string; pnl: string; closeFee: string; payout: string; reason: string; minPayout: string; sequence: string; expiresAtSlot: string } |
+  { action: "close-pair"; coClose: true; maker: string; taker: string; terms: HybridPairTerms; entry: string; mark: string; notional: string; makerPnl: string; takerPnl: string; makerFee: string; takerFee: string; makerPayout: string; takerPayout: string; payout: string; minPayout: string; sequence: string; expiresAtSlot: string }
+);
+export type HybridLifecycleReview = Omit<HybridReview,"review"> & { review: HybridLifecycleDescription };
+type InventoryBase = { address: string; side: "long" | "short"; margin: string; leverage: number; notional: string; profitCap: string };
+export type HybridInventoryRow = InventoryBase & ({ kind: "position" | "pair"; entry: string } | { kind: "order"; escrow: string; limitPrice: string; expiresAtSlot: string });
+export type HybridInventory = { owner: string; mint: string; context: number; slot: string; oracleStatus: "Active" | "Reduce only" | "Warmup" | "Stale" | "Halted"; active: boolean; complete: false; rows: HybridInventoryRow[]; executionAuthorized: false };
 export function createHybridReviewClient(options: { fetcher?: typeof fetch; now?: () => number; connectedOwner: () => string | null }): {
   prepare(body: HybridOpeningRequest): Promise<HybridReview>;
-  signAndValidate(input: { review: HybridReview; acceptedDigest: string; acceptCoClose: boolean; signWire: (wire: string) => Promise<string> }): Promise<{ validated: true; executionAuthorized: false; reviewId: string; context: number; unitsConsumed: number }>;
+  prepare(body: HybridLifecycleRequest): Promise<HybridLifecycleReview>;
+  inventory(body: {owner: string; mint: string}): Promise<HybridInventory>;
+  signAndValidate(input: { review: HybridReview | HybridLifecycleReview; acceptedDigest: string; acceptCoClose: boolean; signWire: (wire: string) => Promise<string> }): Promise<{ validated: true; executionAuthorized: false; reviewId: string; context: number; unitsConsumed: number }>;
   clear(): void;
 };
