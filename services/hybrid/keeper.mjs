@@ -4,10 +4,10 @@
 import {PublicKey,Transaction,VersionedTransaction,ComputeBudgetProgram,PACKET_DATA_SIZE} from "@solana/web3.js";
 import {HYBRID_PROGRAM_ID} from "../../packages/sdk/hybrid.ts";
 import {keeperCandidates} from "./admission.mjs";
-import {verifyHybridDeployment,verifyHybridV2Deployment,verifyHybridReleaseDeployment} from "./review-gateway.mjs";
-import {RELEASE_SCALING_IDL_SHA} from "../../packages/sdk/hybrid-risk-v2.ts";
-import {isHybridReleaseManifest} from "./manifest.mjs";
-import {candidateCoder,candidateReleaseCoder,hybridRentSizes,discoverHybridCandidates,readHybridSnapshot} from "./snapshot.mjs";
+import {verifyHybridDeployment,verifyHybridV2Deployment,verifyHybridReleaseDeployment,verifyHybridSingleSourceDeployment} from "./review-gateway.mjs";
+import {RELEASE_SCALING_IDL_SHA,SINGLE_SOURCE_IDL_SHA} from "../../packages/sdk/hybrid-risk-v2.ts";
+import {isHybridReleaseManifest,isHybridSingleSourceManifest} from "./manifest.mjs";
+import {candidateCoder,candidateReleaseCoder,candidateSingleSourceCoder,hybridRentSizes,discoverHybridCandidates,readHybridSnapshot} from "./snapshot.mjs";
 import {createHash,createPublicKey,verify} from "node:crypto";
 const req=(v,m)=>{if(!v)throw Error(m)};
 const safe=n=>Number.isSafeInteger(n)&&n>=0;
@@ -35,11 +35,15 @@ export function createHybridReleaseKeeper(options){
  req(options&&options.onSimulated===undefined,"Release keeper submission disabled");
  return keeper(options,true,true);
 }
+export function createHybridSingleSourceKeeper(options){
+ req(options&&options.onSimulated===undefined,"Single-source keeper submission disabled");
+ return keeper(options,true,3);
+}
 function keeper({connection,readSnapshot,deploymentPin,actor,signWire,maxTasks=MAX_TASKS,maxFeePerCycle=MAX_FEE*BigInt(MAX_TASKS),now=Date.now,onSimulated},v2,release=false){
  req(connection&&typeof readSnapshot==="function"&&actor instanceof PublicKey&&!actor.equals(PublicKey.default)&&typeof signWire==="function","Keeper dependencies required");
  req(Number.isInteger(maxTasks)&&maxTasks>=1&&maxTasks<=MAX_TASKS&&typeof maxFeePerCycle==="bigint"&&maxFeePerCycle>0n&&maxFeePerCycle<=MAX_FEE*BigInt(MAX_TASKS),"Keeper budget invalid");
  req(onSimulated===undefined||typeof onSimulated==="function","Invalid keeper execution hook");
- const pin=Object.freeze({...deploymentPin}),verifyPin=release?verifyHybridReleaseDeployment:v2?verifyHybridV2Deployment:verifyHybridDeployment;
+ const pin=Object.freeze({...deploymentPin}),verifyPin=release===3?verifyHybridSingleSourceDeployment:release?verifyHybridReleaseDeployment:v2?verifyHybridV2Deployment:verifyHybridDeployment;
  const troll=new PublicKey("5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2");
  let running=false,rotation=0;
  async function tick(mint,{signal=AbortSignal.timeout(18000)}={}){
@@ -51,7 +55,7 @@ function keeper({connection,readSnapshot,deploymentPin,actor,signWire,maxTasks=M
   const check=()=>{signal.throwIfAborted();req(now()<deadline,"Keeper deadline");};
   const read=async(floor,target)=>{
    check();const s=await readSnapshot({mint,owner:actor,minContextSlot:floor,target,signal});check();
-   req(s&&same(s.market,market)&&same(s.owner,actor)&&safe(s.context)&&s.context>=floor&&s.executionAuthorized===false&&typeof s.walletSol==="bigint"&&(v2?s.riskV2?.version===2&&(release?s.releaseRevision===RELEASE_SCALING_IDL_SHA&&(mint.equals(troll)?s.mode==="live":s.mode==="dual"):!s.releaseRevision&&s.mode==="live"):!s.riskV2&&!s.releaseRevision&&["live","dual"].includes(s.mode)),"Keeper snapshot scope");
+   req(s&&same(s.market,market)&&same(s.owner,actor)&&safe(s.context)&&s.context>=floor&&s.executionAuthorized===false&&typeof s.walletSol==="bigint"&&(v2?s.riskV2?.version===2&&(release?s.releaseRevision===(release===3?SINGLE_SOURCE_IDL_SHA:RELEASE_SCALING_IDL_SHA)&&(mint.equals(troll)?s.mode==="live"&&!s.riskV2.sourcePolicy:s.mode==="dual"&&!s.riskV2.sourcePolicy||release===3&&s.mode==="live"&&s.riskV2.sourcePolicy==="single"):!s.releaseRevision&&s.mode==="live"):!s.riskV2&&!s.releaseRevision&&["live","dual"].includes(s.mode)),"Keeper snapshot scope");
    return s;
   };
   const report={mint:mint.toBase58(),complete:false,executionAuthorized:false,simulated:[],skipped:[],candidateCount:0,quotedFees:"0"};
@@ -117,20 +121,24 @@ function keeper({connection,readSnapshot,deploymentPin,actor,signWire,maxTasks=M
 // transport factory; no environment loading, no default registry or signer.
 export function createHybridKeeperRuntime(options){return keeperRuntime(options,false);}
 export function createHybridReleaseKeeperRuntime(options){
- req(options&&isHybridReleaseManifest(options.manifest)&&options.onSimulated===undefined,"Release keeper review only");
+ req(options&&isHybridReleaseManifest(options.manifest)&&!isHybridSingleSourceManifest(options.manifest)&&options.onSimulated===undefined,"Release keeper review only");
  return keeperRuntime(options,true);
+}
+export function createHybridSingleSourceKeeperRuntime(options){
+ req(options&&isHybridSingleSourceManifest(options.manifest)&&options.onSimulated===undefined,"Single-source keeper review only");
+ return keeperRuntime(options,3);
 }
 function keeperRuntime({manifest,idlBytes,actor,signWire,connectionFor,maxTasks,maxFeePerCycle,onSimulated},release){
  req(release||!isHybridReleaseManifest(manifest),"Release manifest requires release keeper");
  req(manifest&&Array.isArray(manifest.markets)&&manifest.markets.length>=1&&manifest.markets.length<=(release?256:4)&&typeof connectionFor==="function","Explicit keeper configuration required");
- const coder=(release?candidateReleaseCoder:candidateCoder)(idlBytes),registry=new Map(manifest.markets.map(m=>[m.mint.toBase58(),m]));
+ const coder=(release===3?candidateSingleSourceCoder:release?candidateReleaseCoder:candidateCoder)(idlBytes),registry=new Map(manifest.markets.map(m=>[m.mint.toBase58(),m]));
  req(registry.size===manifest.markets.length,"Duplicate keeper market");
  const methods=["getGenesisHash","getMultipleAccountsInfoAndContext","getProgramAccounts","getMinimumBalanceForRentExemption","getLatestBlockhashAndContext","getFeeForMessage","getBlockHeight","simulateTransaction"];
  let scope=null,index=0;
  const connection=Object.freeze(Object.fromEntries(methods.map(name=>[name,(...args)=>{
   req(scope,"Keeper outside cycle");scope.signal.throwIfAborted();return scope.connection[name](...args);
  }])));
- const keeper=(release?createHybridReleaseKeeper:createHybridKeeper)({connection,deploymentPin:manifest.deployment,actor,signWire,maxTasks,maxFeePerCycle,onSimulated,readSnapshot:async({mint,owner,minContextSlot,target})=>{
+ const keeper=(release===3?createHybridSingleSourceKeeper:release?createHybridReleaseKeeper:createHybridKeeper)({connection,deploymentPin:manifest.deployment,actor,signWire,maxTasks,maxFeePerCycle,onSimulated,readSnapshot:async({mint,owner,minContextSlot,target})=>{
   const market=registry.get(mint.toBase58());req(market&&scope,"Unreviewed keeper market");
   scope.rents??=Promise.all(hybridRentSizes.map(async size=>{
    const rent=await connection.getMinimumBalanceForRentExemption(size,"confirmed");
