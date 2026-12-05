@@ -47,26 +47,42 @@ test("historical USD OHLC computes each trade separately and omits unresolved co
 test("historical FX head and backward pages alternate without losing cursors",async()=>{
  const store=storeAt(":memory:");
  try{
-  const market={mint,tokenProgram:TOKEN,decimals:0,slot:1,time:100,supply:"80",reference:{slot:300}};
-  const sig=n=>utils.bytes.bs58.encode(Buffer.alloc(64,n));
-  const rows=(n,slot)=>Array.from({length:120},(_,i)=>({signature:sig(n+i),slot:slot-i,blockTime:1800-i,err:{InstructionError:[0,1]}}));
+  const market={mint,tokenProgram:TOKEN,decimals:0,slot:1,time:100,supply:"80",reference:{slot:1000}};
+  // One immutable descending receipt ledger for both cursors. RPC 'before'
+  // is exclusive. The independent head and backward walks cannot overlap
+  // until the head walk reaches the pinned old head.
+  const ledger=Array.from({length:500},(_,i)=>{
+    const bytes=Buffer.alloc(64,7);bytes.writeUInt32LE(i+1,0);
+    return {signature:utils.bytes.bs58.encode(bytes),slot:1000-i,blockTime:2000-i,err:{InstructionError:[0,1]}};
+  });
+  const sig=i=>ledger[i].signature;
   const key="historical-fx-v1";
-  store.commitHistoricalUsd("historical-supply-v1:"+mint,{slot:300,supply:"80",floor:1,decimals:0,covered:true},[],mint,[]);
-  store.commitHistoricalUsd(key,{head:sig(1),throughSlot:200,before:sig(2),pages:3,done:false,headCheckedAt:0,headFlight:{head:sig(3),through:300,before:sig(4)}},[],mint,[]);
+  store.commitHistoricalUsd("historical-supply-v1:"+mint,{slot:1000,supply:"80",floor:1,decimals:0,covered:true},[],mint,[]);
+  store.commitHistoricalUsd(key,{head:sig(300),throughSlot:700,before:sig(320),pages:3,done:false,headCheckedAt:0,headFlight:{head:sig(0),through:1000,before:sig(20)}},[],mint,[]);
   const calls=[];
   const rpc=async(method,[address,opts])=>{
-    assert.equal(method,"getSignaturesForAddress");assert.equal(address,SOL_USD_ACCOUNT);
-    calls.push(opts.before);
-    return calls.length===1?rows(10,250):calls.length===2?rows(30,180):rows(50,220);
+    assert.equal(method,"getSignaturesForAddress");assert.equal(address,SOL_USD_ACCOUNT);assert.equal(opts.limit,120);
+    const index=ledger.findIndex(row=>row.signature===opts.before);
+    assert.ok(index>=0,"known exclusive cursor");
+    calls.push([index,opts.minContextSlot]);
+    return ledger.slice(index+1,index+1+opts.limit);
   };
   const first=await historicalUsdStep(rpc,store,market);
-  assert.equal(first.stage,"fx-head");assert.equal(first.caughtUp,false);assert.equal(store.get(key).throughSlot,200);
+  assert.equal(first.stage,"fx-head");assert.equal(first.caughtUp,false);assert.equal(store.get(key).throughSlot,700);
+  assert.equal(store.get(key).headFlight.before,sig(140));
   const second=await historicalUsdStep(rpc,store,market);
   assert.equal(second.stage,"fx");assert.equal(second.pages,4);
-  assert.equal(store.get(key).headFlight.before,sig(129));assert.equal(store.get(key).before,sig(149));
+  assert.equal(store.get(key).headFlight.before,sig(140));assert.equal(store.get(key).before,sig(440));
   const third=await historicalUsdStep(rpc,store,market);
-  assert.equal(third.stage,"fx-head");assert.equal(store.get(key).before,sig(149));assert.equal(store.get(key).throughSlot,200);
-  assert.deepEqual(calls,[sig(4),sig(2),sig(129)]);
+  assert.equal(third.stage,"fx-head");assert.equal(third.caughtUp,false);assert.equal(store.get(key).before,sig(440));assert.equal(store.get(key).throughSlot,700);
+  assert.equal(store.get(key).headFlight.before,sig(260));
+  const fourth=await historicalUsdStep(rpc,store,market);
+  assert.equal(fourth.stage,"fx");assert.equal(fourth.done,true);assert.equal(store.get(key).before,sig(499));
+  const fifth=await historicalUsdStep(rpc,store,market);
+  assert.equal(fifth.stage,"fx-head");assert.equal(fifth.caughtUp,true);
+  assert.equal(store.get(key).head,sig(0));assert.equal(store.get(key).throughSlot,1000);
+  assert.equal(store.get(key).headFlight,null);assert.equal(store.get(key).before,sig(499));
+  assert.deepEqual(calls,[[20,1000],[320,700],[140,1000],[440,700],[260,1000]]);
  }finally{store.close();}
 });
 
