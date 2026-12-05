@@ -41,7 +41,7 @@ const gateway={
  async inventory(body){
   assert.equal(body.owner,owner);assert.equal(body.mint,TROLL);inventoryReads++;
   const base={side:"long",margin:"100000000",leverage:1,notional:"100000000",profitCap:"10000000"};
-  return {owner,mint:TROLL,context:1,slot:"1",oracleStatus:"Active",active:true,complete:false,executionAuthorized:false,rows:[
+  return {owner,mint:TROLL,context:1,slot:"1",oracleStatus:"Active",active:true,complete:false,executionAuthorized:false,market:{mark:"1000000000000000",volatility:"1",riskCap:100,maxReserve:"20000000",maxNotional:"2000000000",openInterest:"200000000"},rows:[
    {...base,kind:"position",address:posAddress,entry:"1000000000000000"},
    {...base,kind:"pair",address:pairAddress,entry:"1000000000000000"},
    {...base,kind:"order",address:orderAddress,escrow:"100060000",limitPrice:"1000000000000000",expiresAtSlot:"65"}]};
@@ -73,7 +73,7 @@ const gateway={
    return {id,digest,expiresAt,review,quoteMark:terms.limitPrice,networkFee:"5000",unsignedWire,executionAuthorized:false};
   }
   assert.equal(body.owner,owner);assert.equal(body.mint,TROLL);assert.equal(body.side,"long");
-  assert.equal(body.margin,"100000000");assert.equal(body.leverage,1);assert.equal(body.limitPrice,"1000000000000000");
+  assert.equal(body.margin,"100000000");assert.equal(body.leverage,1);assert.equal(body.limitPrice,"1005000000000000");
   assert.equal(body.allowPair,true);assert.equal(body.allowVault,true);
   const id=(++serial).toString(16).padStart(48,"0");
   const tx=new Transaction({feePayer:key.publicKey,recentBlockhash:Keypair.generate().publicKey.toBase58()}).add(ComputeBudgetProgram.setComputeUnitLimit({units:400000}));
@@ -193,11 +193,11 @@ try{
  await expect(page.locator("#submit")).toHaveCount(0);
  await ticket.getByRole("button",{name:"Connect wallet"}).click();
  await page.getByRole("button",{name:"Phantom",exact:true}).click();
- await ticket.getByRole("button",{name:"Verify wallet"}).click();
- await expect(ticket.getByText("Private session verified")).toBeVisible({timeout:15000});
+ await expect(ticket.getByLabel("Hybrid margin in SOL")).toBeVisible({timeout:15000});
+ await expect(ticket.getByRole("button",{name:"Verify wallet"})).toHaveCount(0);
+ await expect(ticket.getByRole("button",{name:"100×"})).toBeEnabled({timeout:15000});
  await ticket.getByLabel("Hybrid margin in SOL").fill("0.1");
- await ticket.getByLabel(/Maximum entry/).fill("0.001");
- await ticket.getByRole("button",{name:"Review route"}).click();
+ await ticket.getByRole("button",{name:"Review Long"}).click();
  const signButton=ticket.getByRole("button",{name:"Sign & simulate"});
  await expect(signButton).toBeDisabled();
  await expect(ticket.getByText("Master Vault · independent",{exact:false})).toBeVisible();
@@ -210,22 +210,24 @@ try{
  await expect(ticket.getByText(/Signed simulation passed.*No transaction submitted/)).toBeVisible({timeout:10000});
  assert.deepEqual({logins,signs,prepares,validates,sendAttempts},{logins:1,signs:1,prepares:1,validates:1,sendAttempts:0});
  // Changing a term invalidates the reviewed quote before another signature.
- await ticket.getByRole("button",{name:"Review route"}).click();
+ await ticket.getByRole("button",{name:"Review Long"}).click();
  await expect(signButton).toBeVisible();
+ await ticket.getByRole("button",{name:"×",exact:true}).click();
  await ticket.getByLabel("Hybrid margin in SOL").fill("0.2");
  await expect(signButton).toHaveCount(0);
  await ticket.getByLabel("Hybrid margin in SOL").fill("0.1");
  shortReview=true;
- await ticket.getByRole("button",{name:"Review route"}).click();
+ await ticket.getByRole("button",{name:"Review Long"}).click();
  await expect(ticket.getByText("Expired",{exact:true})).toBeVisible({timeout:8000});
  await expect(signButton).toBeDisabled();
  assert.equal(signs,1);assert.equal(validates,1);
  // H4.3b: authenticated owner inventory and all four lifecycle actions.
- await ticket.getByText("Positions & maker orders",{exact:true}).click();
- await ticket.getByRole("button",{name:"Refresh inventory"}).click();
- await expect(ticket.getByRole("button",{name:"Review close",exact:true})).toBeVisible();
- assert.equal(inventoryReads,1);
- await ticket.getByRole("button",{name:"Review close",exact:true}).click();
+ await ticket.getByRole("button",{name:"×",exact:true}).click();
+ const inventory=page.locator("#hybrid-positions-host");
+ await inventory.getByRole("button",{name:"Refresh",exact:true}).click();
+ await expect(inventory.getByRole("button",{name:"Close",exact:true})).toBeVisible();
+ assert.ok(inventoryReads>=2);
+ await inventory.getByRole("button",{name:"Close",exact:true}).click();
  await ticket.getByLabel("Minimum payout · SOL").fill("0.09");
  await ticket.getByRole("button",{name:"Review selected action"}).click();
  let life=ticket.getByLabel("Exact lifecycle review");
@@ -233,7 +235,7 @@ try{
  await life.getByLabel("I accept these exact reviewed terms.").check();
  await life.getByRole("button",{name:"Sign & simulate"}).click();
  await expect(ticket.getByText(/Signed simulation passed/)).toBeVisible();
- await ticket.getByRole("button",{name:"Review close both",exact:true}).click();
+ await inventory.getByRole("button",{name:"Close pair",exact:true}).click();
  await ticket.getByLabel("Minimum payout · SOL").fill("0.09");
  await expect(ticket.getByRole("button",{name:"Review selected action"})).toBeDisabled();
  await ticket.getByLabel("I understand this closes both legs.").check();
@@ -244,22 +246,23 @@ try{
  await life.getByLabel("I explicitly accept atomic co-close of both legs.").check();
  await life.getByRole("button",{name:"Sign & simulate"}).click();
  await expect(ticket.getByText(/Signed simulation passed/)).toBeVisible();
- await ticket.getByRole("button",{name:"Review cancellation",exact:true}).click();
+ await inventory.getByRole("button",{name:"Cancel",exact:true}).click();
  await ticket.getByRole("button",{name:"Review selected action"}).click();
  await expect(life.getByText("Reviewed refund incl. rent",{exact:true})).toBeVisible();
  await life.getByLabel("I accept these exact reviewed terms.").check();
  await life.getByRole("button",{name:"Sign & simulate"}).click();
  await expect(ticket.getByText(/Signed simulation passed/)).toBeVisible();
- await ticket.getByText("Place maker order",{exact:true}).click();
- await ticket.getByLabel("Gross cap per leg · SOL").fill("0.01");
- await ticket.getByLabel("I accept atomic co-close when matched.").check();
+ await inventory.getByRole("button",{name:"Maker order",exact:true}).click();
+ await ticket.getByLabel("Profit cap per leg · SOL").fill("0.01");
+ await ticket.getByLabel("Accept atomic co-close.").check();
  await ticket.getByRole("button",{name:"Review maker order",exact:true}).click();
  await expect(life.getByText("Review maker order",{exact:true})).toBeVisible();
  await life.getByLabel("I accept these exact reviewed terms.").check();
  await life.getByLabel("I explicitly accept atomic co-close of both legs.").check();
  await life.getByRole("button",{name:"Sign & simulate"}).click();
  await expect(ticket.getByText(/Signed simulation passed/)).toBeVisible();
- assert.deepEqual({signs,validates,sendAttempts,inventoryReads},{signs:5,validates:5,sendAttempts:0,inventoryReads:1});
+ assert.deepEqual({signs,validates,sendAttempts},{signs:5,validates:5,sendAttempts:0});
+ assert.ok(inventoryReads>=2);
  console.log("H43B_R07_LIFECYCLE_BROWSER_FIXTURE_PASS");
  // Market switch removes the hybrid UI and restores legacy ticket.
  await page.locator("#marketTrigger").click();
@@ -276,11 +279,10 @@ try{
  await expect(execTicket).toBeVisible({timeout:30000});
  const connect=execTicket.getByRole("button",{name:"Connect wallet"});
  if(await connect.isVisible()){await connect.click();await page.getByRole("button",{name:"Phantom",exact:true}).click();}
- await execTicket.getByRole("button",{name:"Verify wallet"}).click();
- await expect(execTicket.getByText("No pending submission",{exact:true})).toBeVisible({timeout:15000});
+ await expect(execTicket.getByLabel("Hybrid margin in SOL")).toBeVisible({timeout:15000});
+ await expect(execTicket.getByRole("button",{name:"100×"})).toBeEnabled({timeout:15000});
  await execTicket.getByLabel("Hybrid margin in SOL").fill("0.1");
- await execTicket.getByLabel(/Maximum entry/).fill("0.001");
- await execTicket.getByRole("button",{name:"Review route"}).click();
+ await execTicket.getByRole("button",{name:"Review Long"}).click();
  const submit=execTicket.getByRole("button",{name:"Sign & submit"});
  await expect(submit).toBeDisabled();
  await execTicket.getByLabel("I accept these exact reviewed terms.").check();
@@ -290,14 +292,14 @@ try{
  await expect(submit).toBeEnabled();
  await submit.click();
  await expect(execTicket.getByText("PENDING UNKNOWN",{exact:true})).toBeVisible({timeout:15000});
- await expect(execTicket.getByRole("button",{name:"Review route"})).toBeDisabled();
+ await expect(execTicket.getByRole("button",{name:/Market unavailable|Review Long/})).toBeDisabled();
  assert.equal(executionSubmits,1);assert.equal(sendAttempts,0);
  await execTicket.getByRole("button",{name:"Check receipt"}).click();
  await expect(execTicket.getByText("PENDING UNKNOWN",{exact:true})).toBeVisible();
  executionFinalized=true;
  await execTicket.getByRole("button",{name:"Check receipt"}).click();
  await expect(execTicket.getByText("FINALIZED OK",{exact:true})).toBeVisible({timeout:10000});
- await expect(execTicket.getByRole("button",{name:"Review route"})).toBeEnabled();
+ await expect(execTicket.getByRole("button",{name:"Review Long"})).toBeEnabled();
  assert.equal(executionSubmits,1);assert.equal(sendAttempts,0);assert.deepEqual(errors,[]);
  console.log("H52C_R07_EXECUTION_BROWSER_FIXTURE_PASS");
 } catch(error){console.error(logs);throw error;}
