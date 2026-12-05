@@ -139,3 +139,22 @@ export async function readHybridSnapshot({connection,coder,rents,registry,owner=
  for(const side of ["long","short"])req(sum(open.filter(p=>p.side===side).map(p=>p.notional))+sum(matched.map(p=>p.notional))<=(side==="long"?longOi:shortOi),"Candidate OI exceeds ledger");
  return {market,mode,owner,context:context.slot,slot,now,active:bucket.active,oracle,sourceCap,publishers,globalCap:config.maxLeverage,bookCap:book.maxLeverage,limits,capital,reserved,floor,bucketReserved,longOi,shortOi,paired,locked,walletSol,traderNonce,orders:funded,positions:open,pairs:matched,rents,executionAuthorized:false};
 }
+
+// Discovery is advisory, never the source of financial account data. Bound
+// the private-pilot market set. A larger market needs a paginated/event index,
+// not silent truncation that could starve keeper settlements.
+export async function discoverHybridCandidates({connection,coder,registry,minContextSlot}){
+ req(await connection.getGenesisHash()===GENESIS,"Not Devnet");
+ req(registry&&["live","dual"].includes(registry.mode)&&validKey(registry.mint)&&!registry.mint.equals(WSOL),"Unreviewed market");
+ const [market]=pd("market",registry.mint,WSOL,Buffer.from([1,0])),{bucket}=hybridMarketAccounts(market,registry.mode);
+ const kinds=[["orders","hybridOrder"],["positions","hybridPosition"],["pairs","hybridPair"]];
+ const scans=await Promise.all(kinds.map(async ([key,kind])=>{
+  const result=await connection.getProgramAccounts(HYBRID_PROGRAM_ID,{commitment:"confirmed",withContext:true,minContextSlot,
+    dataSlice:{offset:0,length:0},filters:[{dataSize:SIZE[kind]},{memcmp:coder.memcmp(kind)},{memcmp:{offset:8,bytes:bucket.toBase58()}}]});
+  req(Number.isSafeInteger(result.context.slot)&&result.context.slot>=0&&(minContextSlot===undefined||result.context.slot>=minContextSlot)&&Array.isArray(result.value)&&result.value.length<=24,"Candidate scan bound");
+  const keys=result.value.map(x=>x.pubkey);
+  req(keys.every(validKey)&&new Set(keys.map(x=>x.toBase58())).size===keys.length,"Invalid discovery");
+  return {key,keys,slot:result.context.slot};
+ }));
+ return {...Object.fromEntries(scans.map(x=>[x.key,x.keys])),minContextSlot:Math.max(...scans.map(x=>x.slot)),complete:false};
+}
