@@ -561,8 +561,41 @@ test("H4.4b owner lifecycle and durable keeper execution against three source mo
   console.log("H44A_KEEPER_SIGNED_SIMULATION_AND_LOCAL_SETTLEMENT_PASS "+mode);
   const closed=await get({positions:[position,koPosition],pairs:[pair],orders:[exp]});
   assert.equal(closed.positions.length,0);assert.equal(closed.pairs.length,0);assert.equal(closed.reserved,0n);assert.equal(closed.locked,0n);check();
+  // H5.3d1: same installed-compatible ELF, never downgrade after marker.
+  // Legacy claimants retain their original withdrawals; hybrid reserves
+  // and paired settlement are already zero, even with bucket paused.
+  const legacyFree=value("userMargin",userMargin,"free"),legacyShares=value("lpPosition",lpPosition,"shares");
+  const legacyAssets=value("marketBook",book,"lpCapital"),legacyTotalShares=value("marketBook",book,"totalShares");
+  assert.equal(legacyFree,S);assert.equal(legacyShares,legacyTotalShares);assert.equal(legacyAssets,10n*S);
+  const oldMarginBalance=BigInt(svm.getAccount(legacyMargin).lamports),oldLpBalance=BigInt(svm.getAccount(lpVault).lamports);
+  const ownerBefore=BigInt(svm.getAccount(owner.publicKey).lamports),lpBefore=BigInt(svm.getAccount(lp.publicKey).lamports);
+  await call(owner,"withdrawMargin",[bn(legacyFree)],marginAccounts);
+  await call(lp,"withdrawLp",[bn(legacyShares),bn(legacyAssets)],lpAccounts);
+  assert.equal(value("userMargin",userMargin,"free"),0n);assert.equal(value("marketBook",book,"totalFree"),0n);
+  assert.equal(value("lpPosition",lpPosition,"shares"),0n);assert.equal(value("marketBook",book,"totalShares"),0n);assert.equal(value("marketBook",book,"lpCapital"),0n);
+  assert.equal(oldMarginBalance-BigInt(svm.getAccount(legacyMargin).lamports),legacyFree);
+  assert.equal(oldLpBalance-BigInt(svm.getAccount(lpVault).lamports),legacyAssets);
+  assert.equal(BigInt(svm.getAccount(owner.publicKey).lamports)-ownerBefore,legacyFree-5000n);
+  assert.equal(BigInt(svm.getAccount(lp.publicKey).lamports)-lpBefore,legacyAssets-5000n);
+  assert.equal(decode("marketBook",book).terms.cap,255);assert.equal(decode("hybridMarketBucket",bucket).active,false);
+  await reject(admin,"activateMarket",[],legacyAct,/RiskLimit/);
+  await reject(admin,"activateHybridBucket",[policyFor(cap)],act,/already in use|already initialized|RiskLimit/i,[risk]);
+  check();console.log("H53D1_POST_MARKER_LEGACY_EXIT_PASS "+mode);
   nonce+=3n;makerNonce+=2n;
  }
  for(const mode of ["single","pilot","dual"])await setup(mode);
  assert.equal(value("hybridTrader",trader,"nextNonce"),9n);
+ // All three buckets paused and flat; admin+risk may recover only the
+ // unreserved capital above the immutable protected floor. No treasury sweep.
+ const capital=value("hybridMasterVault",master,"capital"),floor=value("hybridMasterVault",master,"protectedFloor");
+ assert.equal(value("hybridMasterVault",master,"reserved"),0n);assert.equal(value("hybridMarginVault",marginVault,"locked"),0n);
+ const available=capital-floor;assert.ok(available>0n);
+ await reject(admin,"withdrawHybridMaster",[bn(available+1n)],gov,/ProtectedCapacity/,[risk]);
+ const vaultBefore=BigInt(svm.getAccount(master).lamports),adminBefore=BigInt(svm.getAccount(admin.publicKey).lamports);
+ await call(admin,"withdrawHybridMaster",[bn(available)],gov,[risk]);
+ assert.equal(value("hybridMasterVault",master,"capital"),floor);
+ assert.equal(vaultBefore-BigInt(svm.getAccount(master).lamports),available);
+ assert.equal(BigInt(svm.getAccount(admin.publicKey).lamports)-adminBefore,available-10000n);
+ await reject(admin,"withdrawHybridMaster",[bn(1)],gov,/ProtectedCapacity/,[risk]);check();
+ console.log("H53D1_POST_MARKER_MASTER_UNWIND_PASS");
 });
