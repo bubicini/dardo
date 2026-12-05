@@ -277,7 +277,7 @@ export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnl
         </div>}
         <Trade active={view === "trade"} openInterest={hybridMode&&hybridSummary ? compactSol(BigInt(hybridSummary.openInterest)) : state ? compactSol(state.longOi + state.shortOi) : "—"}
           health={hybridMode ? (hybridSnapshot?.oracleStatus ?? (hybridExecution ? "Private Devnet" : "Private review")) : watchOnly ? "Watch only" : health} watchOnly={watchOnly}
-          hybridMode={hybridMode} hybridTicket={hybridMode ? <HybridReviewTicket active={view==="trade"} onMarket={setHybridInventory} marketLabel={marketLabel} entryLabel={price=>capBasis?capText(markCap(price,capBasis)):formatUnits(price,18)+" SOL"} allowExecution={hybridExecution} key={terminal.mint} mint={terminal.mint} session={wallet.session} assertCurrent={wallet.assertCurrent} connect={() => setPicking(true)} disabled={terminal.busy || terminal.pending || wallet.switching} /> : undefined}
+          hybridMode={hybridMode} hybridTicket={hybridMode ? <HybridReviewTicket active={view==="trade"} onMarket={setHybridInventory} marketLabel={marketLabel} entryLabel={price=>nativePriceText(price)+" SOL"} allowExecution={hybridExecution} key={terminal.mint} mint={terminal.mint} session={wallet.session} assertCurrent={wallet.assertCurrent} connect={() => setPicking(true)} disabled={terminal.busy || terminal.pending || wallet.switching} /> : undefined}
           picker={{ active: view === "trade", market, markets, onSelect: selectMarket, onResolve: catalog.resolve, lookup: catalog.lookup }}
           nativeChart={<NativeChart key={market.mint} mint={market.mint ?? executionMint} active={view === "trade"} overlays={overlays} marks={state?.oracleMarks} markStatus={stale ? "Stale" : state?.oracle.status} />}
           chart={{ active: view === "trade", market, candles: [], depthRows: [],
@@ -319,7 +319,7 @@ export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnl
             walletActions: owner ? <MarginControls key={`${terminal.mint}:${owner}`} {...controls} /> : undefined,
           }} />
         <Landing active={view === "landing"} navigate={navigate} live hybrid={hybridMints.length>0} />
-        <Markets liveMarketCap active={view === "markets"} navigate={navigate} markets={markets} onTrade={selectMarket} />
+        <Markets active={view === "markets"} navigate={navigate} markets={markets} onTrade={selectMarket} />
         <Vaults active={view === "vaults"} navigate={navigate} example={vault} marketLabel={marketLabel}
           status={stale ? "Reconnecting" : !state ? "Unavailable" : lpLocked ? "Locked" : "Open"}
           controls={<LpControls key={`${terminal.mint}:${owner}`} {...controls} />} />
