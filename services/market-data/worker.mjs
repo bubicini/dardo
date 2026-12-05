@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { configuredGovernor } from "./governor.mjs";
 import { readSolUsd } from "./native-usd.mjs";
+import { historicalUsdStep } from "./historical-usd.mjs";
 import { compatibility, mainnetRead, sourceEngine } from "./source.mjs";
 import { marketServer } from "./server.mjs";
 import { seriesMillis, storeAt } from "./store.mjs";
@@ -130,7 +131,7 @@ async function main() {
   let meteredAt = -Infinity, allowance;
   let streamStop, streamMint, nextSync = 0, nextWatch = 0, nextDiscovery = 0, nextHistory = 0, initialized = false;
   const historyRuns = new Map();
-  let nextUsd=0;
+  let nextUsd=0,nextHistoricalUsd=0,lastAuditReport=0;
   let nextInventory = 0, nextInventoryScan = 0, nextHints = 0, hintsCursor = 0;
   let nextBrowse=0,browseCursor=0;
   if(browseSeeds.length)store.setInventoryPriority(browseSeeds);
@@ -169,7 +170,7 @@ async function main() {
         const now = Date.now();
         if(now>=nextUsd&&governor.status().open){
           nextUsd=now+60000;
-          try{const fx=await readSolUsd(rpc);store.set("sol-usd",fx);server.change();console.log(JSON.stringify({kind:"NATIVE_SOL_USD_READY",...fx}));}
+          try{const fx=await readSolUsd(rpc);store.recordCurrentFx(fx);server.change();console.log(JSON.stringify({kind:"NATIVE_SOL_USD_READY",...fx}));}
           catch(error){console.log(JSON.stringify({kind:"NATIVE_SOL_USD_UNAVAILABLE",reason:["usd-context","usd-account-identity","usd-feed-verification","usd-price-bound"].includes(error.message)?error.message:"rpc-unavailable",executionAuthorized:false}));}
         }
         if(partialCandidate)for(const mint of configured)touch(mint);
@@ -248,15 +249,27 @@ async function main() {
           console.log(JSON.stringify({mode,state:"inventory-catalog",...result}));
         }
         if(partialCandidate&&env.DARDO_PARTIAL_HISTORY==="1"&&now>=nextHistory&&governor.status().open){
-          nextHistory=now+5000;
-          const progress=store.get(`partial-audit-v2:${TROLL}`),coverage=store.get(`coverage:${TROLL}`),flight=Boolean(store.get(`sync:${TROLL}`)?.flight);
-          const pages=historyRuns.get(TROLL)??0;
-          const reason=pages>=120?"session-page-limit":!coverage?.verifiedAt?"awaiting-verified-head":progress?.done?"reviewed-revision-swept":flight?"head-catchup":"ready";
+          nextHistory=Date.now()+2000;
+          const progress=store.get(`partial-audit-v3:${TROLL}`),coverage=store.get(`coverage:${TROLL}`),flight=Boolean(store.get(`sync:${TROLL}`)?.flight);
+          const reason=!coverage?.verifiedAt?"awaiting-verified-head":progress?.done?"sweep-ended":flight?"head-catchup":"ready";
           if(reason==="ready"){
-            historyRuns.set(TROLL,pages+1);
             const result=await source.auditHistory(TROLL);
-            if(result)console.log(JSON.stringify({kind:"PARTIAL_HISTORY_PAGE",mint:TROLL,...result,candles5m:store.snapshot(TROLL,"5m")?.candles.length??0}));
-          }else if(now%60000<6000)console.log(JSON.stringify({kind:"PARTIAL_HISTORY_STATUS",mint:TROLL,reason,pages,progress,coverage,candles5m:store.snapshot(TROLL,"5m")?.candles.length??0,audit:store.receiptAudit(TROLL),executionAuthorized:false}));
+            if(result)console.log(JSON.stringify({kind:"PARTIAL_HISTORY_PAGE",mint:TROLL,...result}));
+          }else if(now-lastAuditReport>=60000){
+            lastAuditReport=now;console.log(JSON.stringify({kind:"PARTIAL_HISTORY_STATUS",mint:TROLL,reason,progress,coverage,audit:store.receiptAudit(TROLL),executionAuthorized:false}));
+          }
+        }
+        if(partialCandidate&&env.DARDO_PARTIAL_HISTORY==="1"&&now>=nextHistoricalUsd&&governor.status().open){
+          nextHistoricalUsd=Date.now()+5000;
+          // Failures here do not stop the independently verified SOL chart.
+          try{
+            const result=await historicalUsdStep(rpc,store,store.market(TROLL));
+            if(result&&result.stage!=="complete"){server.change(TROLL);console.log(JSON.stringify({kind:"HISTORICAL_USD_PAGE",...result,executionAuthorized:false}));}
+          }catch(error){
+            const reason=/^historical-(fx|supply|usd|receipt)-[a-z-]+$/.test(error.message)?error.message:messages.has(error.message)?error.message:"historical-usd-unavailable";
+            console.log(JSON.stringify({kind:"HISTORICAL_USD_BLOCKED",reason,executionAuthorized:false}));
+            nextHistoricalUsd=Date.now()+30000;
+          }
         }
         if (!partialCandidate && now >= nextHistory && governor.status().open) {
           nextHistory = Date.now() + 45_000;
