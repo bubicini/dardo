@@ -4,7 +4,8 @@ set -euo pipefail
 set +x
 umask 077
 cd "$(git rev-parse --show-toplevel)"
-test "$#" = 0
+test "$#" = 1
+case "$1" in --quote-only) ;; *) exit 2 ;; esac
 test -z "$(git status --porcelain)"
 export NODE_USE_ENV_PROXY=1
 export DARDO_HELIUS_BUDGET_DB="${DARDO_HELIUS_BUDGET_DB:-$PWD/.dardo-data/helius.sqlite}"
@@ -22,6 +23,6 @@ flock -n 9
 exec 8< "$KEEPER"
 flock -n 8
 node --check services/deploy/hybrid-activation-recovery-readiness.mjs
-# Existing oracle reconciliation only; no publisher restart or signing.
-node --experimental-strip-types services/hybrid/oracle-warmup.mjs reconcile
+# Quote-only: diagnostic verifies all existing journal records are terminal.
+# Do not repeat the already accepted reconciliation or restart the publisher.
 node --experimental-strip-types services/deploy/hybrid-activation-recovery-readiness.mjs
