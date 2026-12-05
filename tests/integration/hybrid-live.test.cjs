@@ -135,7 +135,7 @@ test("H2.2 fixture-free ELF: exclusive routing, authenticated single/pilot/dual 
   await call(owner,"withdrawMargin",[bn(S)],marginAccounts);
   assert.equal(spendable(lpVault),9n*S);assert.equal(spendable(legacyMargin),0n);
   assert.equal(value("hybridMasterVault",master,"reserved"),S);
-  const beforePosition=accounts().position;
+  let beforePosition=accounts().position;
   if(mode==="single"){
    // 1.5% price move -> reduce-only; close remains authorized.
    await publish(P*1015n/1000n);
@@ -148,6 +148,18 @@ test("H2.2 fixture-free ELF: exclusive routing, authenticated single/pilot/dual 
    await reject(owner,"closeHybridPosition",closeArgs(),finish(),/Halted/);
    assert.equal(value("hybridMasterVault",master,"reserved"),S);
    for(let i=0;i<63;i++)await publish();
+  }
+  if(mode!=="dual"){
+   // A usable reduce-only or coherence-limited mark can still settle an
+   // existing position. Restore full oracle health before the next entry.
+   await call(owner,"closeHybridPosition",closeArgs(),finish());
+   assert.equal(svm.getAccount(beforePosition),null);
+   assert.equal(value("hybridMasterVault",master,"reserved"),0n);check();
+   nonce++;
+   for(let i=0;i<63;i++)await publish();
+   await call(owner,"openHybridPosition",args(),accounts());
+   beforePosition=accounts().position;
+   assert.equal(value("hybridMasterVault",master,"reserved"),S);check();
   }
   // Stale feed cannot settle, but the full reservation survives.
   now+=16n;clock();
@@ -163,5 +175,5 @@ test("H2.2 fixture-free ELF: exclusive routing, authenticated single/pilot/dual 
   check();nonce++;
  }
  for(const mode of ["single","pilot","dual"])await setup(mode);
- assert.equal(value("hybridTrader",trader,"nextNonce"),3n);
+ assert.equal(value("hybridTrader",trader,"nextNonce"),5n);
 });
