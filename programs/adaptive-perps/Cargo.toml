@@ -21,6 +21,8 @@ hybrid-risk-v2-candidate = ["hybrid-devnet-candidate", "devnet-troll-pilot"]
 hybrid-risk-v2-execution-candidate = ["hybrid-risk-v2-candidate"]
 # Separate release-scaling experiment; still Devnet-only, never a Mainnet build.
 hybrid-release-scaling-candidate = ["hybrid-risk-v2-execution-candidate"]
+# Experimental single-source Hybrid authorization; Devnet only.
+hybrid-single-source-candidate = ["hybrid-release-scaling-candidate"]
 cpi = ["no-entrypoint"]
 no-entrypoint = []
 no-idl = []
