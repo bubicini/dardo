@@ -9,7 +9,7 @@ const hash=x=>createHash("sha256").update(x).digest("hex");
 export function parseOraclePrefix(raw){
  assert.ok(typeof raw==="string"&&raw.length<=2000000&&raw.endsWith("\n"),"Incomplete oracle journal");
  const rows=raw.trim().split("\n").map(JSON.parse),intents=new Map(),receipts=new Map();
- assert.ok(rows.length<=2160,"Oracle journal bound");
+ assert.ok(rows.length<=2880,"Oracle journal bound");
  for(const row of rows){
   assert.ok(row&&signature(row.signature)&&["intent","confirmed","finalized","expired"].includes(row.kind),"Oracle journal record");
   if(row.kind==="intent"){
@@ -28,7 +28,7 @@ export function parseOraclePrefix(raw){
   }
  }
  const ordered=[...intents.values()];
- assert.ok(ordered.length>=542&&ordered.length<=720,"Oracle cumulative attempt bound");
+ assert.ok(ordered.length>=542&&ordered.length<=960,"Oracle cumulative attempt bound");
  return {ordered,receipts,digest:hash(raw)};
 }
 export async function verifyOraclePrefix({prefix,anchor,connection,finalContext}){
