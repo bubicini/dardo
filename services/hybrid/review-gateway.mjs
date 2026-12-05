@@ -5,7 +5,8 @@ import {PublicKey,ComputeBudgetProgram,Transaction,VersionedTransaction,PACKET_D
 import {HYBRID_PROGRAM_ID,hybridPairAddress} from "../../packages/sdk/hybrid.ts";
 import {splitPair} from "../../packages/sdk/hybrid-math.ts";
 import {U64_MAX,PRICE_MAX} from "../../packages/sdk/quote.ts";
-import {reviewHybridOpening,reviewHybridLifecycle} from "./admission.mjs";
+import {reviewHybridOpening,reviewHybridLifecycle,reviewHybridOpeningV2,reviewHybridLifecycleV2} from "./admission.mjs";
+import {RISK_V2_ELF_SHA,RISK_V2_IDL_SHA} from "../../packages/sdk/hybrid-risk-v2.ts";
 export const HYBRID_ELF_SHA="ef34d7b211126a366d60c3dd0df8f62aeb4b6f82c7d658e82f93fd93ad6d1057";
 const GENESIS="EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 const WSOL=new PublicKey("So11111111111111111111111111111111111111112");
@@ -22,8 +23,10 @@ const fields=(o,names)=>req(o&&typeof o==="object"&&!Array.isArray(o)&&Object.ke
 const TTL=20_000,MAX_REVIEWS=64,COMPUTE_UNITS=400_000,FEE_BUDGET=20_000n;
 // A future owner-approved manifest must pin the exact finalized deployment
 // slot, authority, length and allocation capacity. No pin exists by default.
-export async function verifyHybridDeployment(connection,pin,minContextSlot=0){
- req(pin&&safeSlot(pin.slot)&&pin.slot>0&&safeSlot(pin.elfLength)&&pin.elfLength>0&&safeSlot(pin.capacity)&&pin.capacity>=pin.elfLength&&pin.capacity<=pin.elfLength+1048576&&pin.elfSha===HYBRID_ELF_SHA,"Unapproved deployment pin");
+export async function verifyHybridDeployment(connection,pin,minContextSlot=0){return verifyDeployment(connection,pin,minContextSlot,HYBRID_ELF_SHA);}
+export async function verifyHybridV2Deployment(connection,pin,minContextSlot=0){return verifyDeployment(connection,pin,minContextSlot,RISK_V2_ELF_SHA);}
+async function verifyDeployment(connection,pin,minContextSlot,expectedElf){
+ req(pin&&safeSlot(pin.slot)&&pin.slot>0&&safeSlot(pin.elfLength)&&pin.elfLength>0&&safeSlot(pin.capacity)&&pin.capacity>=pin.elfLength&&pin.capacity<=pin.elfLength+1048576&&pin.elfSha===expectedElf,"Unapproved deployment pin");
  const authority=key(pin.authority);
  req(await connection.getGenesisHash()===GENESIS,"Not Devnet");
  const {context,value}=await connection.getMultipleAccountsInfoAndContext([HYBRID_PROGRAM_ID,PROGRAM_DATA],{commitment:"finalized",minContextSlot});
@@ -33,8 +36,8 @@ export async function verifyHybridDeployment(connection,pin,minContextSlot=0){
  const p=Buffer.from(program.data),d=Buffer.from(data.data);
  req(p.length===36&&p.readUInt32LE(0)===2&&eq(new PublicKey(p.subarray(4)),PROGRAM_DATA),"ProgramData identity");
  req(d.length===45+pin.capacity&&d.readUInt32LE(0)===3&&d.readBigUInt64LE(4)===BigInt(pin.slot)&&d[12]===1&&eq(new PublicKey(d.subarray(13,45)),authority),"Deployment revision");
- req(hash(d.subarray(45,45+pin.elfLength))===HYBRID_ELF_SHA&&d.subarray(45+pin.elfLength).every(x=>x===0),"Deployment ELF mismatch");
- return {slot:pin.slot,context:context.slot,elfSha:HYBRID_ELF_SHA};
+ req(hash(d.subarray(45,45+pin.elfLength))===expectedElf&&d.subarray(45+pin.elfLength).every(x=>x===0),"Deployment ELF mismatch");
+ return {slot:pin.slot,context:context.slot,elfSha:expectedElf};
 }
 function normalize(body){
  fields(body,["owner","mint","side","margin","leverage","limitPrice","allowPair","allowVault","vaultProfitBps","minProfitCap","minMatchedNotional","maxTotalOpenFee"]);
@@ -67,11 +70,19 @@ function intentFor(s,r){
  if(r.action)return {sequence:s.oracle.sequence,expiresAtSlot:s.slot+64n};
  return {nonce:s.traderNonce??0n,sequence:s.oracle.sequence,expiresAtSlot:s.slot+64n,limitPrice:r.limitPrice,maxOpenFee:r.maxTotalOpenFee};
 }
-function planFor(s,r,intent){
- return r.action?reviewHybridLifecycle(s,r,intent,{networkFeeBudget:FEE_BUDGET}):reviewHybridOpening(s,requestFor(r,intent),{networkFeeBudget:FEE_BUDGET});
+function planFor(s,r,intent,v2){
+ const lifecycle=v2?reviewHybridLifecycleV2:reviewHybridLifecycle,opening=v2?reviewHybridOpeningV2:reviewHybridOpening;
+ return r.action?lifecycle(s,r,intent,{networkFeeBudget:FEE_BUDGET}):opening(s,requestFor(r,intent),{networkFeeBudget:FEE_BUDGET});
 }
-function descriptionFor(s,r,plan,intent){
- return r.action?plan.description:describe(s,r,plan,intent);
+function descriptionFor(s,r,plan,intent,v2){
+ const description=r.action?plan.description:describe(s,r,plan,intent);
+ if(!v2)return description;
+ // Bind exact policy identity and economic ceilings on admissions, never
+ // mistake a locally reviewed digest for source independence or approval.
+ const opens=!r.action||r.action==="place-order";
+ return {...description,policyVersion:2,elfSha:RISK_V2_ELF_SHA,idlSha:RISK_V2_IDL_SHA,
+  ...(opens?{riskPolicy:{evidenceHash:s.riskV2.evidenceHash,stressPositionNotional:s.riskV2.stressPositionNotional,stressGrossOi:s.riskV2.stressGrossOi,expiresAtSlot:s.riskV2.expiresAtSlot,limits:s.limits,sourceCap:s.sourceCap}}:{}),
+  executionAuthorized:false};
 }
 function requestFor(r,intent){
  return {side:r.side,margin:r.margin,leverage:r.leverage,intent,allowPair:r.allowPair,allowVault:r.allowVault,minProfitCap:r.minProfitCap,minMatchedNotional:r.minMatchedNotional,maxTotalOpenFee:r.maxTotalOpenFee,
@@ -115,21 +126,30 @@ async function fee(connection,message,context){
 }
 // readSnapshot is a server-owned callback: it must enforce the reviewed
 // registry and discover/reread actual accounts; it is never supplied by a client.
-export function createHybridReviewGateway({connection,readSnapshot,deploymentPin,now=Date.now,submitReviewed,pilotOpeningReady}){
+export function createHybridReviewGateway(options){return gateway(options,false);}
+// Explicit review-only factory: no submit capability even if a callback is passed.
+export function createHybridV2ReviewGateway(options){
+ req(options&&options.submitReviewed===undefined&&options.pilotOpeningReady===undefined,"V2 submission disabled");
+ return gateway(options,true);
+}
+function gateway({connection,readSnapshot,deploymentPin,now=Date.now,submitReviewed,pilotOpeningReady},v2){
  req(connection&&typeof readSnapshot==="function","Missing trusted transport");
  req(submitReviewed===undefined||typeof submitReviewed==="function","Invalid private submission dependency");
  const pin=Object.freeze({...deploymentPin}),reviews=new Map();
+ const verifyPin=v2?verifyHybridV2Deployment:verifyHybridDeployment;
+ const troll=new PublicKey("5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2");
  const clean=()=>{for(const [id,x] of reviews)if(x.deadline<=now())reviews.delete(id);};
  const snapshot=async(r,floor)=>{
   const market=PublicKey.findProgramAddressSync([Buffer.from("market"),r.mint.toBytes(),WSOL.toBytes(),Buffer.from([1,0])],HYBRID_PROGRAM_ID)[0];
+  if(v2)req(eq(r.mint,troll),"V2 pilot only");
   const s=await readSnapshot({owner:r.owner,mint:r.mint,minContextSlot:floor});
-  req(s&&eq(s.market,market)&&eq(s.owner,r.owner)&&safeSlot(s.context)&&s.context>=floor&&s.executionAuthorized===false&&!s.riskV2&&["live","dual"].includes(s.mode),"Snapshot scope");
+  req(s&&eq(s.market,market)&&eq(s.owner,r.owner)&&safeSlot(s.context)&&s.context>=floor&&s.executionAuthorized===false&&(v2?s.riskV2?.version===2&&s.mode==="live":!s.riskV2&&["live","dual"].includes(s.mode)),"Snapshot scope");
   return s;
  };
  async function inventory(body){
   fields(body,["owner","mint"]);
   const r={owner:key(body.owner),mint:key(body.mint)};
-  const deployment=await verifyHybridDeployment(connection,pin);
+  const deployment=await verifyPin(connection,pin);
   const s=await snapshot(r,deployment.context);
   const positions=s.positions.filter(p=>eq(p.owner,r.owner)).map(p=>({kind:"position",address:p.address.toBase58(),side:p.side,margin:p.margin,leverage:p.leverage,notional:p.notional,profitCap:p.reserve,entry:p.entry}));
   const pairs=s.pairs.filter(p=>eq(p.maker,r.owner)||eq(p.taker,r.owner)).map(p=>{
@@ -140,13 +160,13 @@ export function createHybridReviewGateway({connection,readSnapshot,deploymentPin
   const l=s.limits,oracle=s.oracle;
   const tiers=[[5,3600n,500n],[10,21600n,300n],[25,86400n,150n],[50,604800n,75n],[100,2592000n,25n]];
   const base=Math.min(s.sourceCap,s.globalCap,s.bookCap,l.maxLeverage);
-  const opening=s.active&&oracle.status==="Active"&&oracle.depth>=l.minDepth&&oracle.age>=l.minAge&&oracle.volatility<=BigInt(l.maxVolatilityBps)&&!s.publishers.some(p=>eq(p,r.owner));
+  const opening=s.active&&oracle.status==="Active"&&oracle.depth>=l.minDepth&&oracle.age>=l.minAge&&(v2?s.riskV2.entryAllowed===true&&s.slot<s.riskV2.expiresAtSlot:oracle.volatility<=BigInt(l.maxVolatilityBps))&&!s.publishers.some(p=>eq(p,r.owner));
   let riskCap=0;
-  if(opening)for(let i=1;i<=base;i++){const t=tiers.find(t=>i<=t[0]);if(t&&oracle.age>=t[1]&&oracle.volatility<=t[2])riskCap=i;}
+  if(opening)for(let i=1;i<=base;i++){const t=tiers.find(t=>i<=t[0]);if(t&&oracle.age>=t[1]&&(v2||oracle.volatility<=t[2]))riskCap=i;}
   const free=s.capital>s.floor+s.reserved?s.capital-s.floor-s.reserved:0n;
   const bucketFree=l.maxTotalReserved>s.bucketReserved?l.maxTotalReserved-s.bucketReserved:0n;
   const maxReserve=[l.maxPositionReserve,free,bucketFree].reduce((a,b)=>a<b?a:b);
-  return JSON.parse(json({owner:body.owner,mint:body.mint,context:s.context,slot:s.slot,oracleStatus:oracle.status,active:s.active,complete:false,rows:[...positions,...pairs,...orders],market:{mark:oracle.mark,volatility:oracle.volatility,riskCap,maxReserve,maxNotional:l.maxPositionNotional,openInterest:s.longOi+s.shortOi},executionAuthorized:false}));
+  return JSON.parse(json({owner:body.owner,mint:body.mint,context:s.context,slot:s.slot,oracleStatus:oracle.status,active:s.active,complete:false,rows:[...positions,...pairs,...orders],market:{mark:oracle.mark,volatility:oracle.volatility,riskCap,maxReserve,maxNotional:v2?[l.maxPositionNotional,s.riskV2.stressPositionNotional,s.riskV2.stressGrossOi>s.longOi+s.shortOi?s.riskV2.stressGrossOi-s.longOi-s.shortOi:0n].reduce((a,b)=>a<b?a:b):l.maxPositionNotional,openInterest:s.longOi+s.shortOi,...(v2?{policyVersion:2,stressGrossOi:s.riskV2.stressGrossOi,policyExpiresAtSlot:s.riskV2.expiresAtSlot}: {})},executionAuthorized:false}));
  }
  function checkOpening(s,r,execute){
   if(!execute||!pilotOpeningReady||r.action&&r.action!=="place-order")return;
@@ -156,16 +176,16 @@ export function createHybridReviewGateway({connection,readSnapshot,deploymentPin
  async function prepare(body,execute=false){
   req(!execute||submitReviewed,"Submission disabled");
   const r=body&&Object.hasOwn(body,"action")?normalizeLifecycle(body):normalize(body);clean();req(reviews.size<MAX_REVIEWS,"Review capacity");
-  const deployment=await verifyHybridDeployment(connection,pin);
+  const deployment=await verifyPin(connection,pin);
   const s=await snapshot(r,deployment.context);
   checkOpening(s,r,execute);
   const intent=intentFor(s,r);
-  const plan=planFor(s,r,intent);
+  const plan=planFor(s,r,intent,v2);
   const block=await connection.getLatestBlockhashAndContext({commitment:"confirmed",minContextSlot:s.context});
   req(safeSlot(block.context.slot)&&block.context.slot>=s.context&&safeSlot(block.value.lastValidBlockHeight),"Invalid blockhash context");
   const packet=compile(r.owner,block.value.blockhash,plan);
   const networkFee=await fee(connection,packet.message,block.context.slot);
-  const review=descriptionFor(s,r,plan,intent),description=json(review),digest=hash(Buffer.concat([Buffer.from(execute?"DARDO_HYBRID_EXECUTION_V1\0":"DARDO_HYBRID_REVIEW_V1\0"),Buffer.from(description),packet.bytes]));
+  const review=descriptionFor(s,r,plan,intent,v2),description=json(review),digest=hash(Buffer.concat([Buffer.from(v2?"DARDO_HYBRID_REVIEW_V2\0":execute?"DARDO_HYBRID_EXECUTION_V1\0":"DARDO_HYBRID_REVIEW_V1\0"),Buffer.from(description),packet.bytes]));
   clean();req(reviews.size<MAX_REVIEWS,"Review capacity");
   const id=randomBytes(24).toString("hex"),deadline=now()+TTL;
   reviews.set(id,{r,intent,description,digest,bytes:packet.bytes,blockhash:block.value.blockhash,lastValidBlockHeight:block.value.lastValidBlockHeight,context:block.context.slot,deadline,networkFee,execute});
@@ -183,14 +203,14 @@ export function createHybridReviewGateway({connection,readSnapshot,deploymentPin
   const tx=decodeSigned(body.signedWire,x.bytes,x.r.owner);
   // Finalized deployment read need not be ahead of a confirmed quote;
   // the confirmed financial snapshot must be at or beyond both contexts.
-  const deployment=await verifyHybridDeployment(connection,pin);
+  const deployment=await verifyPin(connection,pin);
   const s=await snapshot(x.r,Math.max(x.context,deployment.context));
   checkOpening(s,x.r,execute);
   const height=await connection.getBlockHeight({commitment:"confirmed",minContextSlot:s.context});
   req(safeSlot(height)&&height<=x.lastValidBlockHeight&&now()<x.deadline,"Review expired");
-  const plan=planFor(s,x.r,x.intent);
+  const plan=planFor(s,x.r,x.intent,v2);
   const rebuilt=compile(x.r.owner,x.blockhash,plan);
-  req(rebuilt.bytes.equals(x.bytes)&&json(descriptionFor(s,x.r,plan,x.intent))===x.description,"Route changed: review again");
+  req(rebuilt.bytes.equals(x.bytes)&&json(descriptionFor(s,x.r,plan,x.intent,v2))===x.description,"Route changed: review again");
   req(await fee(connection,rebuilt.message,s.context)===x.networkFee,"Network fee changed");
   const sim=await connection.simulateTransaction(tx,{sigVerify:true,replaceRecentBlockhash:false,commitment:"confirmed",minContextSlot:s.context});
   req(safeSlot(sim.context.slot)&&sim.context.slot>=s.context&&sim.value.err===null&&safeSlot(sim.value.unitsConsumed)&&sim.value.unitsConsumed>0&&sim.value.unitsConsumed<=COMPUTE_UNITS,"Signed simulation rejected");
