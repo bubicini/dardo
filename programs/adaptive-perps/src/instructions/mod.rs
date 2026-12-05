@@ -4,3 +4,4 @@ pub mod custody;
 pub mod oracle;
 pub mod session;
 pub mod trade;
+pub mod hybrid;

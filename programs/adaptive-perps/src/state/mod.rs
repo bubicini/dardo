@@ -35,3 +35,4 @@ pub struct MarketProposed {
 
 pub mod custody;
 pub mod oracle;
+pub mod hybrid;

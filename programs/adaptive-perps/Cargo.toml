@@ -13,6 +13,8 @@ default = []
 gate2-fixtures = []
 # Non-production, single-source TROLL experiment. Never deploy to Mainnet.
 devnet-troll-pilot = []
+# H2 candidate only. Never deploy this feature to Mainnet.
+hybrid-devnet-candidate = []
 cpi = ["no-entrypoint"]
 no-entrypoint = []
 no-idl = []

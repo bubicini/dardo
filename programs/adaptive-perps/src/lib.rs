@@ -6,9 +6,10 @@ pub mod risk;
 pub mod state;
 
 use instructions::markets::*;
-use instructions::{custody::*, oracle::*, session::*, trade::*};
+use instructions::{custody::*, hybrid::*, oracle::*, session::*, trade::*};
 use state::{
     custody::{CloseIntent, OpenIntent, TradeSide, ProfitLimits},
+    hybrid::HybridLimits,
     oracle::{PriceUpdate, SourceNetwork},
 };
 
@@ -215,6 +216,23 @@ pub mod adaptive_perps {
 
     pub fn settle_position(ctx: Context<FinishPosition>, nonce: u64) -> Result<()> {
         instructions::trade::settle_position(ctx, nonce)
+    }
+
+    // Additive H2 candidate. Existing market books, positions and vaults are unchanged.
+    pub fn initialize_hybrid_master(ctx: Context<InitializeHybridMaster>, initial_capital: u64, protected_floor: u64) -> Result<()> {
+        instructions::hybrid::initialize_hybrid_master(ctx, initial_capital, protected_floor)
+    }
+
+    pub fn fund_hybrid_master(ctx: Context<FundHybridMaster>, amount: u64) -> Result<()> {
+        instructions::hybrid::fund_hybrid_master(ctx, amount)
+    }
+
+    pub fn withdraw_hybrid_master(ctx: Context<WithdrawHybridMaster>, amount: u64) -> Result<()> {
+        instructions::hybrid::withdraw_hybrid_master(ctx, amount)
+    }
+
+    pub fn initialize_hybrid_bucket(ctx: Context<InitializeHybridBucket>, limits: HybridLimits) -> Result<()> {
+        instructions::hybrid::initialize_hybrid_bucket(ctx, limits)
     }
 
     pub fn initialize_probe(ctx: Context<InitializeProbe>) -> Result<()> {
