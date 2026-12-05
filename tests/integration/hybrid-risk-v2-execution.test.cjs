@@ -153,8 +153,16 @@ test("H6.2 V2 execution candidate: mandatory policy, vault and pair budgets, exp
   const place={config,master,bucket,policy,book,feed,trader:makerTrader,order,maker:lp.publicKey,systemProgram};
   await reject(lp,"placeHybridOrder",[terms],place,/RiskLimit/);assert.equal(svm.getAccount(order),null);
   await call(owner,"closeHybridPosition",closeArgs(),finish());nonce++;check();
+  // At 1x a short can never earn more than its notional, even at zero
+  // token price. The previous fixture accidentally requested 10x that cap.
   const short=args(1,moved);short[0]={short:{}};
+  const beforeShort=snap();
+  await reject(owner,"openHybridPosition",short,accounts(),/InvalidAmount/);
+  assert.deepEqual(snap(),beforeShort);assert.equal(svm.getAccount(accounts().position),null);
+  short[4]=bn(S/10n);
   await call(owner,"openHybridPosition",short,accounts());
+  assert.equal(value("hybridPosition",accounts().position,"notional"),S/10n);
+  assert.equal(value("hybridPosition",accounts().position,"reserve"),S/10n);
   await call(owner,"closeHybridPosition",closeArgs(),finish());nonce++;check();
   // Retain 100x where the unchanged source coherence gate permits it,
   // with a 0.01 SOL margin and the same 1 SOL stress-position ceiling.
