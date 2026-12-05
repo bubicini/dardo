@@ -33,7 +33,7 @@ export function createPrivateHybridHttp({gateway,authenticate,origin,now=Date.no
  const clean=()=>{for(const [id,x] of pending)if(x.expiresAt<=now())pending.delete(id);};
  return async function handle(request){
   const path=new URL(request.url).pathname;
-  if(!["/api/hybrid/review/prepare","/api/hybrid/review/validate","/api/hybrid/review/inventory"].includes(path))return fail(404,"NOT_FOUND");
+  if(!["/api/hybrid/review/prepare","/api/hybrid/review/validate","/api/hybrid/review/inventory","/api/hybrid/review/prepare-execution","/api/hybrid/review/submit","/api/hybrid/review/receipt"].includes(path))return fail(404,"NOT_FOUND");
   if(request.method!=="POST")return fail(405,"METHOD_NOT_ALLOWED");
   if(request.headers.get("origin")!==origin||new URL(request.url).origin!==origin)return fail(403,"ORIGIN_REJECTED");
   if(request.headers.get("content-type")?.split(";")[0].trim().toLowerCase()!=="application/json")return fail(415,"JSON_REQUIRED");
@@ -54,23 +54,37 @@ export function createPrivateHybridHttp({gateway,authenticate,origin,now=Date.no
     if(result?.owner!==identity.owner||result.mint!==body.mint||result.executionAuthorized!==false||result.complete!==false||!Array.isArray(result.rows)||result.rows.length>72)return fail(409,"REVIEW_UNAVAILABLE");
     return ok(result);
    }
-   if(path.endsWith("/prepare")){
+   if(path.endsWith("/receipt")){
+    if(typeof gateway.receipt!=="function")return fail(404,"NOT_FOUND");
+    if(Object.keys(body).length!==2||body.owner!==identity.owner||!Object.hasOwn(body,"reviewId")||!(body.reviewId===null||ID.test(body.reviewId)))return fail(400,"INVALID_BODY");
+    const receipt=await gateway.receipt(identity.owner,body.reviewId);
+    if(receipt!==null&&receipt.owner!==identity.owner)return fail(409,"REVIEW_UNAVAILABLE");
+    return ok({receipt,executionAuthorized:false});
+   }
+   if(path.endsWith("/prepare")||path.endsWith("/prepare-execution")){
+    const execute=path.endsWith("/prepare-execution");
+    if(execute&&typeof gateway.prepareExecution!=="function")return fail(404,"NOT_FOUND");
     if(body.owner!==identity.owner)return fail(403,"OWNER_MISMATCH");
     if(pending.size>=MAX_PENDING)return fail(429,"BUSY");
-    const result=await gateway.prepare(body);
+    const result=await (execute?gateway.prepareExecution(body):gateway.prepare(body));
     clean();
     if(result?.executionAuthorized!==false||result.review?.owner!==identity.owner||!ID.test(result.id)||!Number.isSafeInteger(result.expiresAt)||result.expiresAt<=now()||pending.has(result.id)||pending.size>=MAX_PENDING)return fail(409,"REVIEW_UNAVAILABLE");
-    pending.set(result.id,{...identity,expiresAt:result.expiresAt});
+    if(execute!==(result.submissionRequested===true))return fail(409,"REVIEW_UNAVAILABLE");
+    pending.set(result.id,{...identity,expiresAt:result.expiresAt,execute});
     return ok(result);
    }
+   const execute=path.endsWith("/submit");
+   if(execute&&typeof gateway.submit!=="function")return fail(404,"NOT_FOUND");
+   if(execute&&(body.acceptExecution!==true||Object.keys(body).length!==4))return fail(400,"EXECUTION_CONSENT_REQUIRED");
    if(typeof body.id!=="string"||!ID.test(body.id))return fail(400,"INVALID_BODY");
    const entry=pending.get(body.id);
-   if(!entry||entry.id!==identity.id||entry.owner!==identity.owner)return fail(404,"REVIEW_NOT_FOUND");
+   if(!entry||entry.id!==identity.id||entry.owner!==identity.owner||entry.execute!==execute)return fail(404,"REVIEW_NOT_FOUND");
    // Consume the HTTP capability before the asynchronous core validation.
    // A failed or concurrent request never gets a second signing attempt.
    pending.delete(body.id);
-   const result=await gateway.validate(body);
+   const result=await (execute?gateway.submit({id:body.id,digest:body.digest,signedWire:body.signedWire}):gateway.validate(body));
    if(result?.validated!==true||result.executionAuthorized!==false||result.reviewId!==body.id)return fail(409,"REVIEW_UNAVAILABLE");
+   if(execute&&(!result.receipt||result.receipt.owner!==identity.owner||result.receipt.reviewId!==body.id))return fail(409,"REVIEW_UNAVAILABLE");
    return ok(result);
   }catch{return fail(409,"REVIEW_UNAVAILABLE");}
   finally{inflight--;}
