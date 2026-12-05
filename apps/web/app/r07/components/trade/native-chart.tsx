@@ -112,7 +112,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
         <span className="tiny muted" role="region" aria-label="Market data connection" aria-live="polite">{markFallback ? `Oracle ${markStatus ?? "unverified"} · trade history unavailable` : partial ? `Partial trade sample · ${state === "Stale / disconnected" ? "stale" : "incomplete"}` : state}</span>
       </div>
       <div className="row between native-chart-summary">
-        <b>{usd&&usdCap?`Market cap ${usdCapText(usdCap.marketCapUsd)}`:snapshot?.spot?`Price ${tokenPriceText(decimal(snapshot.spot.price))} SOL`:"Price unavailable"}</b>
+        <b>{usd?(validUsdCap(usdCap)?`Market cap ${usdCapText(usdCap.marketCapUsd)}`:`Last reconstructed cap ${usdCapText(historical.at(-1)?.close)}`):snapshot?.spot?`Price ${tokenPriceText(decimal(snapshot.spot.price))} SOL`:"Price unavailable"}</b>
         <div className="row"><button type="button" aria-pressed={denomination==="USD"} onClick={()=>setDenomination("USD")}>USD</button><button type="button" aria-pressed={denomination==="SOL"} onClick={()=>setDenomination("SOL")}>SOL</button><span className="muted">{usd?"Historical USD cap":"SOL / token"}</span></div>
       </div>
       {hasData ? <><output className="native-ohlc" ref={hover}/><div ref={mount} className="native-chart-surface" data-interval={timeframe} /><div className="row native-scale-controls"><button type="button" onClick={resetView} title="Reset to latest candles">Reset</button><button type="button" aria-pressed={logScale} onClick={()=>setLogScale(v=>!v)}>Log</button><button type="button" aria-pressed={autoScale} onClick={()=>setAutoScale(v=>!v)}>Auto</button></div></> :
