@@ -54,7 +54,7 @@ export function asAddress(value) {
   return null;
 }
 
-function walk(tx) {
+export function walk(tx) {
   assert(tx?.meta && !tx.meta.err && Array.isArray(tx.meta.innerInstructions), "unsupported-receipt");
   assert(tx.version === undefined || ["legacy", 0, 1].includes(tx.version), "unsupported-transaction-version");
   const staticKeys = tx.transaction.message.accountKeys;
@@ -226,7 +226,10 @@ function swapEvent(payload, side, market, user, target, receiptSlot, revision) {
     if(feeMode.virtual!=="0") virtualEvidence={virtualQuote:feeMode.virtual,eventBaseReserve:String(payload.readBigUInt64LE(40)),eventQuoteReserve:String(payload.readBigUInt64LE(48)),canBoost:feeMode.boost};
   }
   const reviewed = reviewedAmm(revision, receiptSlot);
-  const reconciled = (reviewed || candidate) && !target.multi;
+  // Historical display is deliberately independent of the deployed execution revision.
+  // The exact known event and SPL CPI amounts must still reconcile; no event-only fallback.
+  const reconciled = (reviewed || candidate || target.historicalObservation) && !target.multi;
+  if(target.historicalObservation)assert(!target.multi,"unsupported-hop-layout");
   assert(optionalTail.has(extra) || (extra === 89 && reconciled), "unsupported-event-layout");
   let base = payload.readBigUInt64LE(8), quote = payload.readBigUInt64LE(56), evidence;
   if (reconciled) {
@@ -246,6 +249,7 @@ function swapEvent(payload, side, market, user, target, receiptSlot, revision) {
   assert(price > 0n, "swap-below-price-resolution");
   return { base: String(base), quote: String(quote), price: String(price), side,
     ...(candidate && { candidateRevision: true }),
+    ...(target.historicalObservation && { historicalObservation:true, observationOnly:true }),
     ...(virtualEvidence && { virtualEvidence, observationOnly:true }),
     ...(evidence && { amountProof: "spl-cpi", instruction: evidence.instruction,
       userQuote: evidence.userQuote, vaultQuote: evidence.vaultQuote, buyback: evidence.buyback }) };
@@ -255,7 +259,7 @@ function swapEvent(payload, side, market, user, target, receiptSlot, revision) {
 // It is one real economic buy, not two trades (BuyEvent + BoostBuyAndBurnEvent).
 // Only this pinned, observed CPI layout is supported; never use it for signed oracle admission.
 function decodeBoost(target, market, receiptSlot, revision) {
-  assert(reviewedAmm(revision, receiptSlot), "unsupported-boost-revision");
+  assert(reviewedAmm(revision, receiptSlot)||target.historicalObservation, "unsupported-boost-revision");
   assert(!target.ambiguous && target.nestedTokenCalls.length === 0, "ambiguous-boost-cpi");
   assert(target.events.length === 1 && target.boostEvents.length === 1, "missing-boost-event");
   const { accounts, data } = target.parent;
@@ -307,10 +311,11 @@ function decodeBoost(target, market, receiptSlot, revision) {
   return { base: String(base), quote: String(quote), price: String(price), side: "buy",
     instruction: "boost_buy_and_burn", amountProof: "spl-cpi-burn", kind: "boost-buy-burn",
     fundingSource: "boost-vault", vaultQuote: String(quote), buyback: "0",
+    ...(target.historicalObservation&&{historicalObservation:true,observationOnly:true}),
     ...(extra.length && { boostVaultClosed: true }) };
 }
 
-export function decodeSwaps(tx, signature, market, order, revision, { virtualObservation = false } = {}) {
+export function decodeSwaps(tx, signature, market, order, revision, { virtualObservation = false, historicalObservation = false } = {}) {
   if (tx?.meta?.err) return [];
   assert(tx?.transaction?.signatures?.[0] === signature && Number.isSafeInteger(tx?.slot) &&
     Number.isSafeInteger(tx.blockTime) && tx.blockTime > 0 && Number.isSafeInteger(order) && order >= 0, "invalid-swap-receipt");
@@ -373,7 +378,7 @@ export function decodeSwaps(tx, signature, market, order, revision, { virtualObs
     }
     if (ix.accounts[0] !== market.pool) continue;
     if (tag === boostBuy) {
-      assert(reviewedAmm(revision, tx.slot), "unsupported-boost-revision");
+      assert(reviewedAmm(revision, tx.slot)||historicalObservation, "unsupported-boost-revision");
       const vaultAuthority = PublicKey.findProgramAddressSync([Buffer.from("boost_vault"), expected.pool.toBuffer()], AMM)[0];
       assert(ix.data.length === 24 && ix.accounts.length === 13 &&
         ix.accounts[2] === String(expected.global) && ix.accounts[3] === market.mint &&
@@ -384,7 +389,7 @@ export function decodeSwaps(tx, signature, market, order, revision, { virtualObs
         ix.accounts[11] === eventAuthority && ix.accounts[12] === amm &&
         new Set([ix.accounts[5], ix.accounts[6], ix.accounts[8]]).size === 3,
         "boost-account-identity");
-      swaps.set(ix, { boost: true, side: "buy", parent: ix, tokenCalls: [], nestedTokenCalls: [], events: [], boostEvents: [] });
+      swaps.set(ix, { boost: true, historicalObservation, side: "buy", parent: ix, tokenCalls: [], nestedTokenCalls: [], events: [], boostEvents: [] });
       continue;
     }
     assert(trade || nonSwaps.has(tag), "unreviewed-pool-instruction");
@@ -393,7 +398,7 @@ export function decodeSwaps(tx, signature, market, order, revision, { virtualObs
     assert(ix.accounts[3] === market.mint && ix.accounts[4] === wsol &&
       ix.accounts[7] === expected.baseVault.toBase58() && ix.accounts[8] === expected.quoteVault.toBase58() &&
       ix.accounts[tokenIndex] === baseProgram && ix.accounts[tokenIndex + 1] === tokenProgram, "swap-account-identity");
-    swaps.set(ix, { side: trade.buy ? "buy" : "sell", trade, parent: ix, virtualObservation, decimals: market.decimals, tokenCalls: [], nestedTokenCalls: [], events: [] });
+    swaps.set(ix, { side: trade.buy ? "buy" : "sell", trade, parent: ix, virtualObservation, historicalObservation, decimals: market.decimals, tokenCalls: [], nestedTokenCalls: [], events: [] });
   }
   return [...swaps].flatMap(([parent, swap]) => {
     assert(swap.events.length, "swap-event-missing");
