@@ -4696,3 +4696,17 @@ body:has(> .r07) {
 .r07-live .hybrid-action-dialog .primary { width:100%; margin-top:8px; }
 .r07-live .hybrid-action-dialog .hybrid-reviewed { margin-top:12px; }
 .r07-live .hybrid-action-dialog .hybrid-leg { padding:8px 0; }
+
+/* Compact hybrid amount and discreet slider detents, without preset buttons. */
+.r07-live .hybrid-ticket .hybrid-amount { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:52px; margin:12px 0 16px; }
+.r07-live .hybrid-ticket .hybrid-amount > span { flex:none; white-space:nowrap; font-size:12px; color:var(--muted); }
+.r07-live .hybrid-ticket .hybrid-amount input { width:0; flex:1 1 0; min-width:0; text-align:right; font-size:21px; padding:0; }
+.r07-live .hybrid-detent-slider { margin:2px 0 13px; }
+.r07-live .hybrid-detent-slider .slider { display:block; margin:3px 0 0; cursor:ew-resize; }
+.r07-live .hybrid-detents { display:flex; justify-content:space-between; padding:0 8px; pointer-events:none; height:6px; }
+.r07-live .hybrid-detents i { width:1px; height:3px; background:#4a4c4d; }
+.r07-live .hybrid-detents i:nth-child(5n+1) { height:6px; background:#797f7b; }
+.r07-live .hybrid-positions-host { min-width:0; min-height:0; }
+.r07-live .hybrid-positions-host:empty { border:1px solid var(--line); }
+.r07-live .hybrid-positions-host > .panel { height:100%; min-height:0; }
+.r07-live .hybrid-order-tools { padding:8px 12px; }
