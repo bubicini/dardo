@@ -234,6 +234,10 @@ pub struct UsableMark {
 }
 
 impl UsableMark {
+    // Distinguish authenticated live marks from legacy fixture marks; this
+    // is source topology, not a claim of independently verified economics.
+    pub(crate) fn is_live(&self) -> bool { self.publisher.is_some() }
+    pub(crate) fn is_dual(&self) -> bool { self.publisher.is_some() && self.secondary_publisher.is_some() }
     pub fn require_independent_actor(&self, actor: Pubkey) -> Result<()> {
         require!(
             self.publisher != Some(actor) && self.secondary_publisher != Some(actor),
