@@ -78,6 +78,7 @@ export function storeAt(path) {
   const fxGap=db.prepare("SELECT 1 AS gap FROM historical_fx_gaps WHERE slot>=? AND slot<=? LIMIT 1");
   const putSupply=db.prepare("INSERT OR IGNORE INTO historical_supply_changes VALUES(?,?,?,?)");
   const supplyRows=db.prepare("SELECT slot,delta,1 AS changed FROM historical_supply_changes WHERE mint=? AND slot<=? ORDER BY slot DESC");
+  const fxSameSlot=db.prepare("SELECT 1 AS present FROM historical_fx WHERE slot=? AND signature NOT LIKE 'account:%' LIMIT 1");
   const fxAt=db.prepare("SELECT slot,time,published AS publishTime,usd FROM historical_fx WHERE slot<? AND time<=? AND time>=? AND published<=? ORDER BY slot DESC,published DESC LIMIT 1");
   const bucketSwaps=db.prepare("SELECT slot,time,price FROM swaps WHERE mint=? AND time>=? AND time<? ORDER BY slot,ordinal,outer_ix,inner_ix LIMIT 50001");
   const auditPut=db.prepare("INSERT OR REPLACE INTO receipt_audit VALUES(?,?,?,?,?,?)");
@@ -211,7 +212,8 @@ export function storeAt(path) {
         let values=[],ok=true;
         for(const event of trades){
           const fx=fxAt.get(event.slot,event.time,event.time-120,event.time);
-          const value=fx&&!fxGap.get(fx.slot,event.slot)?usdTrade(event,fx,supplyAt(anchor,event.slot,changes),item.decimals):null;
+          const covered=Number.isSafeInteger(fxProgress.oldestSlot)&&event.slot>fxProgress.oldestSlot&&event.slot<=fxProgress.throughSlot;
+          const value=covered&&fx&&fx.slot>fxProgress.oldestSlot&&!fxSameSlot.get(event.slot)&&!fxGap.get(fx.slot,event.slot)?usdTrade(event,fx,supplyAt(anchor,event.slot,changes),item.decimals):null;
           if(value===null){ok=false;break;}values.push(value);
         }
         if(ok&&values.length)usdCandles.push({time:candle.time,open:values[0],close:values.at(-1),high:values.reduce((a,b)=>Math.max(a,b)),low:values.reduce((a,b)=>Math.min(a,b)),trades:candle.trades,quote:candle.quote});
