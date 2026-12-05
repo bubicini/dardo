@@ -201,7 +201,7 @@ async function main(){
     assert.ok(ix.programId.equals(HYBRID_PROGRAM_ID)&&ix.keys.filter(x=>x.isWritable).length===1&&ix.keys.some(x=>x.isWritable&&x.pubkey.equals(a.feed)),"Unexpected oracle instruction");
     phase="blockhash";const block=validateOracleBlock(await c.getLatestBlockhashAndContext({commitment:"confirmed",minContextSlot:s.context}),s.context);
     const tx=new Transaction({feePayer:publisher,recentBlockhash:block.value.blockhash}).add(ix);
-    phase="fee-quote";const fee=await c.getFeeForMessage(tx.compileMessage(),{commitment:"confirmed",minContextSlot:block.context.slot});
+    phase="fee-quote";const fee=await c.getFeeForMessage(tx.compileMessage(),"confirmed");
     log("H53E1_FEE_QUOTE",{blockContext:block.context.slot,feeContext:safe(fee?.context?.slot)?fee.context.slot:null,feeLamports:safe(fee?.value)?fee.value:null,maximumFeeLamports:MAX_FEE});
     validateOracleFee(fee,block.context.slot,MAX_FEE);
     phase="sign-and-simulate";tx.sign(actor);const wire=tx.serialize();
