@@ -16,6 +16,7 @@ import {discover,relayStep,RELAY_POLL_MS} from "../live/relay.mjs";
 import {TOKEN,AMM} from "../live/pumpswap.mjs";
 import {verifyHybridDeployment,HYBRID_ELF_SHA} from "./review-gateway.mjs";
 import {candidateCoder,assessHybridFeed} from "./snapshot.mjs";
+import {readCoherentOracleBatch} from "./oracle-clock.mjs";
 import {HYBRID_PROGRAM_ID,hybridMarketAccounts} from "../../packages/sdk/hybrid.ts";
 const pin={slot:529699715,authority:APPROVED.upgrade,elfLength:1133984,capacity:1133984,elfSha:HYBRID_ELF_SHA};
 const market=new PublicKey("6tHufjgeaZdhTvDqSv1aMGBEVz69isf1aEavZqfY8WgB"),mint=new PublicKey(CANDIDATE.mint),publisher=new PublicKey(APPROVED.oracle);
@@ -29,21 +30,28 @@ const log=(kind,row={})=>console.log(JSON.stringify({kind,...row},(_,v)=>typeof 
 function privatePath(p,d=false){const s=lstatSync(p);assert.ok((d?s.isDirectory():s.isFile())&&s.uid===process.getuid()&&(s.mode&511)===(d?448:384),"Private custody permissions");}
 function append(row){const fd=openSync(journal,"a",0o600);try{writeFileSync(fd,JSON.stringify(row)+"\n");fsyncSync(fd);}finally{closeSync(fd);}}
 async function main(){
- const mode=process.argv[2];assert.ok(["warmup","reconcile"].includes(mode)&&process.argv.length===3,"Explicit mode required");
+ const mode=process.argv[2];assert.ok(["warmup","resume","reconcile"].includes(mode)&&process.argv.length===3,"Explicit mode required");
  privatePath(root,true);privatePath(dir,true);privatePath(join(dir,"bootstrap-finalized.json"));
  const boot=JSON.parse(readFileSync(join(dir,"bootstrap-finalized.json"),"utf8"));
  assert.equal(boot.finalizedSlot,529705115);assert.equal(boot.master,a.master.toBase58());assert.equal(boot.bucket,a.bucket.toBase58());assert.equal(boot.hybridActivated,false);
  const governor=configuredGovernor();assert.ok(governor,"Shared governor required");
  const target=helius("devnet");await requireCluster(target);const c=target.connection;
  const idl=readFileSync(".dardo-data/hybrid-h31-nonfixture/adaptive_perps.json"),coder=candidateCoder(idl),program=new Program(JSON.parse(idl.toString()),{});
- let checked=await verifyHybridDeployment(c,pin,529705120),checkedAt=Date.now();
+ let checked=await verifyHybridDeployment(c,pin,529705120),checkedAt=Date.now(),stateFloor=checked.context;
  if(existsSync(journal))privatePath(journal);
  let records=existsSync(journal)?readFileSync(journal,"utf8").trim().split("\n").filter(Boolean).map(JSON.parse):[];
  const intents=new Map(),receipts=new Map();
  for(const row of records){
   assert.ok(row&&["intent","confirmed","finalized"].includes(row.kind)&&typeof row.signature==="string","Invalid journal");
-  if(row.kind==="intent"){assert.ok(!intents.has(row.signature),"Duplicate intent");intents.set(row.signature,row);}
-  else {assert.ok(intents.has(row.signature),"Unknown receipt");receipts.set(row.signature,row);}
+  if(row.kind==="intent"){
+   assert.ok(!intents.has(row.signature)&&/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(row.signature)&&safe(row.context)&&safe(row.fee)&&row.fee>0&&row.fee<=MAX_FEE&&/^[0-9a-f]{64}$/.test(row.messageSha)&&/^[0-9]+$/.test(row.sequence)&&/^[0-9]+$/.test(row.sourceSlot),"Invalid intent");
+   const previous=[...intents.values()].at(-1);
+   if(previous)assert.ok(BigInt(row.sequence)===BigInt(previous.sequence)+1n&&BigInt(row.sourceSlot)>BigInt(previous.sourceSlot),"Journal sequence");
+   intents.set(row.signature,row);
+  }else {
+   assert.ok(intents.has(row.signature)&&safe(row.slot)&&row.slot>=intents.get(row.signature).context,"Unknown receipt");
+   assert.ok(receipts.get(row.signature)?.kind!=="finalized","Receipt already finalized");receipts.set(row.signature,row);
+  }
  }
  const pending=()=>[...intents.values()].filter(r=>!receipts.has(r.signature));
  async function receipt(row,finalized=false){
@@ -51,21 +59,29 @@ async function main(){
   assert.ok(safe(r.context.slot)&&r.context.slot>=row.context&&r.value.length===1,"Status context");
   const s=r.value[0];if(!s)return false;
   assert.equal(s.err,null,"Oracle transaction rejected; reconcile manually");
-  if(s.confirmationStatus==="finalized"||(!finalized&&s.confirmationStatus==="confirmed")){
+  if((s.confirmationStatus==="finalized"&&s.confirmations===null)||(!finalized&&s.confirmationStatus==="confirmed")){
    assert.ok(safe(s.slot)&&s.slot>=row.context,"Receipt slot");
+   if(s.confirmationStatus==="finalized"){
+    const tx=await c.getTransaction(row.signature,{commitment:"finalized",maxSupportedTransactionVersion:0});
+    assert.ok(tx?.meta&&tx.meta.err===null&&tx.slot===s.slot&&tx.transaction.signatures[0]===row.signature&&tx.meta.fee===row.fee,"Finalized oracle receipt mismatch");
+    assert.equal(hash(Buffer.from(tx.transaction.message.serialize())),row.messageSha,"Finalized oracle message mismatch");
+   }
    const state={kind:s.confirmationStatus,signature:row.signature,slot:s.slot};
    append(state);receipts.set(row.signature,state);return true;
   }
   return false;
  }
- if(mode==="reconcile"){
+ if(mode==="reconcile"||mode==="resume"){
   assert.ok(intents.size>0,"No oracle intent");
   for(const row of intents.values())if(receipts.get(row.signature)?.kind!=="finalized"){
    if(!await receipt(row,true)){log("H53E1_UNRESOLVED",{signature:row.signature});process.exitCode=2;return;}
   }
-  log("H53E1_ORACLE_JOURNAL_FINALIZED",{intents:intents.size});return;
+  log("H53E1_ORACLE_JOURNAL_FINALIZED",{intents:intents.size});if(mode==="reconcile")return;
  }
- assert.equal(intents.size,0,"Existing warmup journal; reconcile, do not restart blindly");
+ if(mode==="warmup")assert.ok(!existsSync(journal),"Existing warmup journal; reconcile or resume explicitly");
+ assert.ok(intents.size<MAX_WRITES,"Warmup write budget exhausted");
+ const prior=[...intents.values()].at(-1);
+ if(prior)stateFloor=Math.max(stateFloor,receipts.get(prior.signature).slot);
  const main=helius("mainnet");await requireCluster(main);
  const raw=mainnetRead(process.env.HELIUS_API_KEY,governor);
  const pins=JSON.parse(readFileSync("services/market-data/census-observed-pins.json","utf8"));
@@ -76,29 +92,33 @@ async function main(){
  assert.equal(expected.pool.toBase58(),CANDIDATE.pool);assert.equal(createdAt,1745173826n);
  assert.ok(sample.depth>=10000000000n,"Source depth below pilot floor");
  async function state(){
-  const {context,value}=await c.getMultipleAccountsInfoAndContext([a.book,a.master,a.bucket,a.policy,source,a.feed,SYSVAR_CLOCK_PUBKEY,publisher],{commitment:"confirmed",minContextSlot:checked.context});
-  assert.ok(safe(context.slot)&&context.slot>=checked.context&&value.length===8,"Feed context");
+  const {result:{context,value},now}=await readCoherentOracleBatch({
+   minimum:Math.max(stateFloor,checked.context),
+   read:floor=>c.getMultipleAccountsInfoAndContext([a.book,a.master,a.bucket,a.policy,source,a.feed,SYSVAR_CLOCK_PUBKEY,publisher],{commitment:"confirmed",minContextSlot:floor}),
+   decodeClock:rows=>{assert.ok(Array.isArray(rows)&&rows.length===8,"Feed context");const clock=rows[6];assert.ok(clock&&clock.owner.toBase58()==="Sysvar1111111111111111111111111111111111111"&&!clock.executable&&clock.data.length===40,"Clock mismatch");return {slot:clock.data.readBigUInt64LE(0),now:clock.data.readBigInt64LE(32)};},
+   sleep:pause,onRetry:row=>log("H53E1_CLOCK_REREAD",row)
+  });
+  stateFloor=context.slot;
   function decode(name,i,size){const x=value[i];assert.ok(x&&x.owner.equals(HYBRID_PROGRAM_ID)&&!x.executable&&x.data.length===size,"Invalid "+name);return coder.decode(name,x.data);}
   const book=decode("marketBook",0,153),master=decode("hybridMasterVault",1,66),bucket=decode("hybridMarketBucket",2,147),src=decode("sourceConfig",4,147),feed=decode("priceFeed",5,2256);
   assert.ok(book.market.equals(market)&&book.config.equals(a.config)&&book.terms.cap===0&&book.active&&[book.reserved,book.totalLocked,book.longOi,book.shortOi].every(x=>bi(x)===0n),"Legacy freeze violated");
   assert.ok(master.config.equals(a.config)&&bi(master.capital)===1000000000n&&bi(master.protectedFloor)===100000000n&&bi(master.reserved)===0n&&bucket.master.equals(a.master)&&bucket.market.equals(market)&&!bucket.active&&value[3]===null,"Inactive bootstrap changed");
   assert.ok(src.market.equals(market)&&src.pool.equals(expected.pool)&&src.sourceProgram.equals(AMM)&&src.publisher.equals(publisher)&&bi(src.createdAt)===createdAt&&src.version===1&&"mainnet" in src.network,"Source pin mismatch");
   assert.ok(feed.market.equals(market)&&feed.source.equals(source)&&feed.publisher.equals(publisher)&&bi(feed.sourceCreatedAt)===createdAt,"Feed pin mismatch");
-  const clock=value[6],wallet=value[7];
-  assert.ok(clock&&clock.owner.toBase58()==="Sysvar1111111111111111111111111111111111111"&&!clock.executable&&clock.data.length===40,"Clock mismatch");
-  const now=clock.data.readBigInt64LE(32),slot=clock.data.readBigUInt64LE(0);
-  assert.ok(now>0n&&slot<=BigInt(context.slot)&&BigInt(context.slot)-slot<=32n,"Clock context");
+  const wallet=value[7];
   assert.ok(wallet&&wallet.owner.equals(SystemProgram.programId)&&!wallet.executable&&wallet.data.length===0&&safe(wallet.lamports),"Oracle wallet");
   return {context:context.slot,feed,now,balance:wallet.lamports,assessment:assessHybridFeed(feed,now)};
  }
- const before=await state();assert.ok(before.balance>=MAX_WRITES*MAX_FEE+20000000,"Insufficient oracle balance for bounded warmup and 0.02 SOL floor");
- log("H53E1_WARMUP_QUOTE",{balance:before.balance,sourceDepth:sample.depth,assessment:before.assessment,maxMinutes:30,maxWrites:MAX_WRITES,maxFeeLamports:MAX_FEE,maximumFees:MAX_WRITES*MAX_FEE,hybridActivated:false});
+ const before=await state();
+ if(prior)assert.ok(bi(before.feed.latest.sequence)===BigInt(prior.sequence)&&bi(before.feed.sourceSlot)===BigInt(prior.sourceSlot),"Finalized journal/feed mismatch");
+ assert.ok(before.balance>=(MAX_WRITES-intents.size)*MAX_FEE+20000000,"Insufficient oracle balance for bounded warmup and 0.02 SOL floor");
+ log("H53E1_WARMUP_QUOTE",{balance:before.balance,sourceDepth:sample.depth,assessment:before.assessment,maxMinutes:30,previousWrites:intents.size,remainingWrites:MAX_WRITES-intents.size,maxWrites:MAX_WRITES,maxFeeLamports:MAX_FEE,maximumFees:(MAX_WRITES-intents.size)*MAX_FEE,hybridActivated:false});
  assert.ok(process.stdin.isTTY,"Owner approval required");
  const rl=createInterface({input:process.stdin,output:process.stdout});
  try{assert.equal(await rl.question("Keep trading and old keeper stopped; authorize only TROLL price updates on Devnet. Type WARMUP_DEVNET_TROLL: "),"WARMUP_DEVNET_TROLL");}finally{rl.close();}
  privatePath(join(root,"dardo-oracle-keypair.json"));const actor=await signer("oracle");assert.ok(actor.publicKey.equals(publisher));
- const fd=openSync(journal,"wx",0o600);fsyncSync(fd);closeSync(fd);const d=openSync(dir,"r");fsyncSync(d);closeSync(d);
- const deadline=Date.now()+MAX_MS;let count=0,ready=false,lastConfirmed=null;
+ if(mode==="warmup"){const fd=openSync(journal,"wx",0o600);fsyncSync(fd);closeSync(fd);const d=openSync(dir,"r");fsyncSync(d);closeSync(d);}
+ const deadline=Date.now()+MAX_MS;let count=intents.size,ready=false,lastConfirmed=prior?{sequence:BigInt(prior.sequence),sourceSlot:BigInt(prior.sourceSlot)}:null;
  while(!halt.signal.aborted&&Date.now()<deadline&&count<MAX_WRITES){
   const start=Date.now();
   if(Date.now()-checkedAt>=60000){checked=await verifyHybridDeployment(c,pin);checkedAt=Date.now();}
@@ -126,6 +146,7 @@ async function main(){
     assert.equal(await c.sendRawTransaction(wire,{skipPreflight:false,maxRetries:0,preflightCommitment:"confirmed",minContextSlot:sim.context.slot}),signature,"Oracle send uncertain");
     let ok=false;for(let i=0;i<10&&!ok;i++){ok=await receipt(row);if(!ok)await pause(300);}
     assert.ok(ok,"Oracle receipt pending; stop and reconcile");
+    stateFloor=Math.max(stateFloor,receipts.get(signature).slot);
     lastConfirmed={sequence:obs.sequence,sourceSlot:obs.sourceSlot};
    }});
   const after=await state(),q=after.assessment;
@@ -138,4 +159,4 @@ async function main(){
  }
  log("H53E1_WARMUP_STOPPED",{writes:count,pending:pending().length,readyAtLastTick:ready,hybridActivated:false});
 }
-main().catch(e=>{log("H53E1_BLOCKED",{reason:e instanceof assert.AssertionError?String(e.message).split("\n")[0]:"RPC, source, custody or instruction mismatch",next:existsSync(journal)?"RECONCILE_ONLY":"NO_JOURNAL"});process.exitCode=1;});
+main().catch(e=>{log("H53E1_BLOCKED",{reason:e instanceof assert.AssertionError?String(e.message).split("\n")[0]:e?.message==="Clock context remained inconsistent after bounded rereads"?e.message:"RPC, source, custody or instruction mismatch",next:existsSync(journal)?"RECONCILE_ONLY":"NO_JOURNAL"});process.exitCode=1;});
