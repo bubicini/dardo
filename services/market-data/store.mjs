@@ -157,7 +157,9 @@ export function storeAt(path) {
     snapshot(mint, timeframe, now = Date.now()) {
       const item = market(mint);
       if (!item) return null;
-      const coverage = get(`coverage:${mint}`);
+      const storedCoverage=get(`coverage:${mint}`),auditProgress=get(`partial-audit-v2:${mint}`);
+      const audit=storedCoverage?.partialCandidate?auditCount.all(mint):[];
+      const coverage=storedCoverage?.partialCandidate?{...storedCoverage,audit:{pages:auditProgress?.pages??0,done:auditProgress?.done??false,headSeen:auditProgress?.headSeen??false,excluded:audit.filter(r=>r.state==="excluded").reduce((n,r)=>n+r.n,0),indexed:audit.filter(r=>r.state==="indexed").reduce((n,r)=>n+r.n,0),oldestSlot:auditProgress?.oldestSlot??null}}:storedCoverage;
       const seconds = INTERVALS[timeframe];
       assert(seconds, "bad-timeframe");
       const spot = latest.get(mint) ?? null;
