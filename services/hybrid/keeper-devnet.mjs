@@ -35,7 +35,7 @@ async function main(){
  assert.ok(configuredGovernor(),"Shared governor required");
  const target=helius("devnet");await requireCluster(target);const c=target.connection;
  const idl=readFileSync(".dardo-data/hybrid-h31-nonfixture/adaptive_perps.json"),coder=candidateCoder(idl);
- const deployment=await verifyHybridDeployment(c,pin,529705120);
+ const deployment=mode==="reconcile"?null:await verifyHybridDeployment(c,pin,529705120);
  const guard=createOracleTransitionGuard({allowTransition:true});
  async function state(commitment="confirmed"){
   const {context,value}=await c.getMultipleAccountsInfoAndContext([a.book,a.master,a.bucket,a.policy,source,a.feed,SYSVAR_CLOCK_PUBKEY,actor],{commitment,minContextSlot:deployment.context});
@@ -52,11 +52,14 @@ async function main(){
  }
  // Preflight is read-only even if the keeper key is present. It verifies its
  // public identity without signing; no approval or journal creation.
- privatePath(join(root,"dardo-keeper-keypair.json"));const key=await signer("keeper");assert.ok(key.publicKey.equals(actor));
- const first=await state(mode==="run"?"finalized":"confirmed");
- const scans=await discoverHybridCandidates({connection:c,coder,registry,minContextSlot:first.context});
- const counts={orders:scans.orders.length,positions:scans.positions.length,pairs:scans.pairs.length};
- if(!first.hybridActivated)assert.ok(Object.values(counts).every(n=>n===0),"Unexpected inactive candidates");
+ let key=null,first=null,counts=null;
+ if(mode!=="reconcile"){
+  privatePath(join(root,"dardo-keeper-keypair.json"));key=await signer("keeper");assert.ok(key.publicKey.equals(actor));
+  first=await state(mode==="run"?"finalized":"confirmed");
+  const scans=await discoverHybridCandidates({connection:c,coder,registry,minContextSlot:first.context});
+  counts={orders:scans.orders.length,positions:scans.positions.length,pairs:scans.pairs.length};
+  if(!first.hybridActivated)assert.ok(Object.values(counts).every(n=>n===0),"Unexpected inactive candidates");
+ }
  if(mode==="preflight"){
   assert.ok(first.balance>=ROLE_FLOORS.keeper+20000,"Keeper fee headroom");
   await createKeeperDevnetTransport(c);
@@ -77,7 +80,7 @@ async function main(){
  }
  const t=await createKeeperDevnetTransport(c,{assertArmed:armed});
  const signWire=async wire=>{
-  assert.ok(armed(),"Keeper disarmed");
+  assert.ok(key&&armed(),"Keeper disarmed");
   const tx=VersionedTransaction.deserialize(wire);tx.sign([key]);return tx.serialize();
  };
  // Journal must have been explicitly provisioned, never recreate a missing journal.
