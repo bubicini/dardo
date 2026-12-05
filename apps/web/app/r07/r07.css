@@ -4670,3 +4670,29 @@ body:has(> .r07) {
 .r07 .hybrid-ticket .hybrid-inventory .hybrid-leg { display:grid; gap:7px; padding:10px 0; }
 .r07 .hybrid-ticket .hybrid-inventory .row { flex-wrap:wrap; gap:6px; }
 .r07 .hybrid-ticket .mono { overflow-wrap:anywhere; }
+
+/* H5.3g product ticket: the normal entry stays within one desktop viewport. */
+.r07-live .hybrid-ticket { min-width:0; overflow-x:hidden; }
+.r07-live .hybrid-ticket .hybrid-amount { margin:14px 0; padding:9px 10px; }
+.r07-live .hybrid-ticket .hybrid-amount input { border:0; background:transparent; padding:4px 0; font-size:22px; }
+.r07-live .hybrid-ticket .hybrid-presets { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:5px; margin:8px 0 16px; }
+.r07-live .hybrid-ticket .hybrid-presets button { min-width:0; padding:6px 2px; border:1px solid var(--line); border-radius:4px; font-size:11px; }
+.r07-live .hybrid-ticket .hybrid-presets button[aria-pressed="true"] { border-color:#00ff8d; color:#00ff8d; }
+.r07-live .hybrid-ticket .hybrid-summary { display:grid; gap:10px; padding:12px 0; margin:8px 0 12px; }
+.r07-live .hybrid-ticket .hybrid-summary .row { gap:8px; }
+.r07-live .hybrid-ticket .hybrid-summary .row span { color:var(--muted); }
+.r07-live .hybrid-ticket .hybrid-open { width:100%; min-height:42px; }
+.r07-live .hybrid-ticket .hybrid-open + .row { margin-top:10px; }
+.r07-live .hybrid-position-content { min-width:0; }
+.r07-live .hybrid-position-content > .row { margin-bottom:10px; }
+.r07-live .hybrid-position-content button { font-size:11px; padding:5px 9px; }
+.r07-live .hybrid-inventory-table { overflow-x:auto; }
+.r07-live .hybrid-inventory-table .table { width:100%; }
+.r07-live .hybrid-action-dialog { background:#111214; color:#f5f5f5; border:1px solid #282b2d; border-radius:12px; width:min(440px,calc(100vw - 28px)); max-height:calc(100dvh - 40px); overflow:auto; padding:20px; margin:auto; position:fixed; }
+.r07-live .hybrid-action-dialog::backdrop { background:rgba(0,0,0,.7); }
+.r07-live .hybrid-action-dialog .row { gap:12px; }
+.r07-live .hybrid-action-dialog .hybrid-consent { display:flex; align-items:flex-start; gap:8px; margin:8px 0; text-align:left; }
+.r07-live .hybrid-action-dialog .hybrid-consent input { width:14px; height:14px; min-width:14px; flex:0 0 14px; margin:2px 0 0; padding:0; accent-color:#00ff8d; }
+.r07-live .hybrid-action-dialog .primary { width:100%; margin-top:8px; }
+.r07-live .hybrid-action-dialog .hybrid-reviewed { margin-top:12px; }
+.r07-live .hybrid-action-dialog .hybrid-leg { padding:8px 0; }
