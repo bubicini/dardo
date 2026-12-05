@@ -161,7 +161,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
           {intervals.map(value => <button key={value} type="button" aria-pressed={timeframe === value}
             className={timeframe === value ? "active" : undefined} onClick={() => setTimeframe(value)}>{value}</button>)}
         </div>
-        <span className="tiny muted" role="region" aria-label="Market data connection" aria-live="polite">{markFallback ? `Oracle ${markStatus ?? "unverified"} · trade history unavailable` : partial ? `Partial trade sample · ${state === "Stale / disconnected" ? "stale" : "incomplete"}` : state}</span>
+        <span className="tiny muted" role="region" aria-label="Market data connection" aria-live="polite">{markFallback ? `Oracle ${markStatus ?? "unverified"} · trade history unavailable` : partial ? (state === "Stale / disconnected" ? "Data delayed" : "Partial history") : state}</span>
       </div>
       <div className="row between native-chart-summary">
         <b>{usd?(validUsdCap(usdCap)?`Market cap ${usdCapText(usdCap.marketCapUsd)}`:`Last reconstructed cap ${usdCapText(historical.at(-1)?.close)}`):snapshot?.spot?`Price ${tokenPriceText(decimal(snapshot.spot.price))} SOL`:"Price unavailable"}</b>
@@ -170,27 +170,11 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
       {hasData ? <>
         <output className="native-ohlc" ref={hover}/><div className="native-chart-body">
           <div ref={mount} className="native-chart-surface" data-interval={timeframe} data-usd-matched={historical.length} data-candle-count={snapshot?.candles.length??0} onPointerUp={()=>{const scale=current.current?.trades.priceScale();if(scale)setAutoScale(scale.options().autoScale);}}/>
-          {usd&&!historical.length&&<p className="native-usd-empty muted">USD history not verified yet. Select SOL for available native candles.</p>}
+          {usd&&!historical.length&&<p className="native-usd-empty muted">USD history unavailable. Select SOL.</p>}
         </div>
         <div className="row native-scale-controls"><span className="muted native-volume-label">Volume · SOL</span><button type="button" onClick={resetView} title="Reset to latest candles">Reset</button><button type="button" aria-pressed={logScale} onClick={()=>setLogScale(v=>!v)}>Log</button><button type="button" aria-pressed={autoScale} onClick={toggleAuto}>Auto</button></div></> :
         markFallback&&!usd ? <OracleMarkChart mint={mint} marks={marks!} status={markStatus} overlays={overlays} factor={1} /> :
         <p className="native-chart-empty muted">Historical candles unavailable</p>}
-      <details className="native-data-details"><summary>{usd&&snapshot?.usdHistory?`USD history · ${snapshot.usdHistory.matched}/${snapshot.usdHistory.total} candles`:"Market data details"}</summary><div className="native-data-detail-body">
-      {denomination==="USD"&&snapshot?.usdHistory&&<p className="native-coverage muted">Historical USD: {snapshot.usdHistory.matched}/{snapshot.usdHistory.total} candles reconstructed{snapshot.usdHistory.complete?"":" · missing conversions are not estimated"}.</p>}
-      {snapshot?.coverage?.through && <p className="native-coverage muted">
-        {snapshot.coverage.since ? timeFormat.format(snapshot.coverage.since * 1000) + " → " : ""}
-        {timeFormat.format(snapshot.coverage.through * 1000)} UTC · {partial ? snapshot.coverage.audit?.pages?`Partial · ${snapshot.coverage.audit.indexed} indexed · ${snapshot.coverage.audit.excluded} unresolved in audited receipts`:`Incomplete sample · ${snapshot.coverage.excluded ?? 0} prior exclusions` : `Verified coverage${snapshot.coverage.gap ? " · Gap pending" : ""}`}
-      </p>}
-      {snapshot?.market?.reference && <p className="native-coverage muted">
-        Reserve reference {tokenPriceText(decimal(snapshot.market.reference.price))+" SOL"} · 1% depth floor {compactSol(BigInt(snapshot.market.reference.depth))}
-      </p>}
-      {snapshot?.metrics && <p className="native-coverage muted">24h verified volume {compactSol(BigInt(snapshot.metrics.volume24h))}
-        {snapshot.metrics.change24hBps != null ? ` · 24h ${Number(snapshot.metrics.change24hBps) / 100}%` : ""}</p>}
-      {overlays.length > 0 && <details className="native-coverage muted">
-        <summary>Position levels · {usd?"USD market cap":"SOL / token"}</summary>
-        <ul>{overlays.map(level => <li key={level.label}>{level.label} · {usd&&!validUsdCap(usdCap)?"—":formatter(decimal(level.price)*factor)+(usd?"":" SOL")}</li>)}</ul>
-      </details>}
-      <a className="native-attribution" href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noreferrer">Charts by TradingView ↗</a></div></details>
     </section>
   );
 }

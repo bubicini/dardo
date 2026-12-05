@@ -1,5 +1,9 @@
 import { useEffect, useRef } from "react";
-import { HERO_DOTS } from "./hero-dot-data";
+import { HERO_BOOTSTRAP } from "./hero-bootstrap";
+type HeroCanvas = HTMLCanvasElement & {__dardoHeroStop?:()=>void};
+
+// Same canonical 510x200 isotipo as public/r07/dardo-isotipo.svg.
+const DART_PATH = "M 0 100 L 306 74 L 363 9 Q 369 2 382 2 H 493 Q 505 2 499 14 L 441 79 Q 436 85 425 86 L 306 97 L 306 103 L 425 114 Q 436 115 441 121 L 499 186 Q 505 198 493 198 H 382 Q 369 198 363 191 L 306 126 Z";
 
 type Variant = "hero" | "field" | "cta";
 type Point = {
@@ -95,6 +99,25 @@ function raster(
   return points;
 }
 
+// Rasterize the tiny canonical shape once instead of performing thousands of
+// path hit-tests at device-pixel resolution, or fetching a mask after hydration.
+let cachedMask: Uint8ClampedArray | undefined;
+function dartMask() {
+  if (!cachedMask) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 510; canvas.height = 200;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return () => false;
+    ctx.fill(new Path2D(DART_PATH));
+    cachedMask = ctx.getImageData(0,0,510,200).data;
+  }
+  const pixels=cachedMask;
+  return (x:number,y:number) => {
+    const i=Math.floor(x),j=Math.floor(y);
+    return i>=0&&i<510&&j>=0&&j<200&&pixels[(j*510+i)*4+3]>=128;
+  };
+}
+
 export function DotMatrix({
   active,
   variant = "field",
@@ -105,12 +128,17 @@ export function DotMatrix({
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
+    const canvas = canvasRef.current as HeroCanvas|null;
+    if(variant==="hero"&&canvas?.__dardoHeroStop){
+      const stop=canvas.__dardoHeroStop;
+      if(!active){stop();return;}
+      return stop;
+    }
     const context = canvas?.getContext("2d");
-    if (variant==="hero" || !active || !canvas || !context) return;
+    if (!active || !canvas || !context) return;
 
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
-    const insideMask = () => false;
+    const insideMask = variant === "hero" ? dartMask() : () => false;
     canvas.removeAttribute("data-matrix-ready");
     let timer: ReturnType<typeof setTimeout> | undefined;
     let key = "";
@@ -180,12 +208,11 @@ export function DotMatrix({
     };
   }, [active, variant]);
 
-  // The hero uses one permanent server-rendered animated SVG, not a
-  // static placeholder that is swapped for a canvas after hydration.
   return variant === "hero" ? (
-    <svg id="dots" className="hero-matrix-live" viewBox="0 0 1440 620" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
-      {HERO_DOTS.map((group,i)=><path key={i} data-phase={i} d={group.path} fill={group.color} className="hero-pixel-phase" style={{animationDuration:group.duration+"ms",animationDelay:group.delay+"ms"}}/>)}
-    </svg>
+    <>
+      <canvas id="dots" ref={canvasRef} aria-hidden="true" suppressHydrationWarning />
+      <script suppressHydrationWarning dangerouslySetInnerHTML={{__html:HERO_BOOTSTRAP}} />
+    </>
   ) : (
     <div className="matrix-field" aria-hidden="true">
       <canvas ref={canvasRef} />

@@ -35,7 +35,13 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
   const [lifecycleReview, setLifecycleReview] = useState<HybridLifecycleReview | null>(null);
   const [inventory, setInventory] = useState<HybridInventory | null>(null);
   const [inventoryAt,setInventoryAt]=useState(0);
-  function acceptInventory(value:HybridInventory){setInventory(value);setInventoryAt(Date.now());}
+  const inventoryLatest=useRef<HybridInventory|null>(null),inventoryAtRef=useRef(0);
+  const receiptPoll=useRef(false),actionInFlight=useRef(false);
+  function acceptInventory(value:HybridInventory){
+    const previous=inventoryLatest.current;
+    if(previous&&previous.owner===value.owner&&previous.mint===value.mint&&value.context<previous.context)return;
+    inventoryLatest.current=value;inventoryAtRef.current=Date.now();setInventory(value);setInventoryAt(inventoryAtRef.current);
+  }
   useEffect(()=>{setInventoryHost(document.getElementById("hybrid-positions-host"));},[active]);
   const [target, setTarget] = useState<HybridInventoryRow | null>(null);
   const [minimumPayout, setMinimumPayout] = useState("");
@@ -72,6 +78,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
   const [executionConsent, setExecutionConsent] = useState(false);
 
   useEffect(() => {
+    inventoryLatest.current=null;inventoryAtRef.current=0;setInventoryAt(0);
     setReview(null); setLifecycleReview(null); setInventory(null); setMakerOpen(false); setTarget(null); setMinimumPayout(""); setInitialConsent(false); setMakerConsent(false); setAccepted(false); setCoClose(false); setSessionExpiry(0); setBusy(false); setStatus("");
     setReceipt(null); setReceiptChecked(false); setExecutionConsent(false);
     if (!session) return;
@@ -113,6 +120,37 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
   const notional=margin*BigInt(leverage),limitPrice=terms?.limit??0n,riskCap=market?.riskCap??0;
   const modalOpen=Boolean(activeReview||target||makerOpen);
   useEffect(()=>{const d=dialog.current;if(modalOpen&&active&&d&&!d.open)d.showModal();else if(d?.open&&(!modalOpen||!active))d.close();},[modalOpen,active]);
+  // Poll only the authenticated active owner; no signing or submission.
+  useEffect(()=>{
+    if(!active||!authenticated||!session||busy||modalOpen||disabled)return;
+    const instance=current.current;if(!instance)return;
+    let cancelled=false,inFlight=false;
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    const live=()=>!cancelled&&current.current===instance;
+    async function poll(force=false){
+      if(!live()||inFlight||actionInFlight.current||document.hidden)return;
+      clearTimeout(timer);
+      if(!force&&!unresolved&&Date.now()-inventoryAtRef.current<15000){
+        timer=setTimeout(()=>void poll(),Math.max(1000,15000-(Date.now()-inventoryAtRef.current)));return;
+      }
+      inFlight=true;
+      try{
+        if(unresolved&&instance!.execution&&!receiptPoll.current){
+          receiptPoll.current=true;
+          try{const row=await instance!.execution.receipt();if(live()){setReceipt(row);setReceiptChecked(true);}}
+          catch{/* retain unresolved state; never resend */}
+          finally{receiptPoll.current=false;}
+        }
+        if(!live()||actionInFlight.current)return;
+        const next=await instance!.client.readInventory({owner:session!.owner,mint});
+        if(live()&&!actionInFlight.current)acceptInventory(next);
+      }catch{/* retain last verified snapshot until its existing TTL expires */}
+      finally{inFlight=false;if(live())timer=setTimeout(()=>void poll(),15000);}
+    }
+    const wake=()=>{if(!document.hidden)void poll(true);};
+    void poll();window.addEventListener("focus",wake);document.addEventListener("visibilitychange",wake);
+    return()=>{cancelled=true;clearTimeout(timer);window.removeEventListener("focus",wake);document.removeEventListener("visibilitychange",wake);};
+  },[active,authenticated,session,mint,busy,modalOpen,disabled,unresolved]);
   const validDecimal = (v: string, parsed: bigint) => /^\d{1,20}(\.\d{0,9})?$/.test(v) && (parsed > 0n || /^0+(\.0*)?$/.test(v));
   const valid=Boolean(market&&terms&&margin>=10000000n&&notional<=U64_MAX&&notional<=BigInt(market.maxNotional)&&leverage<=riskCap&&terms.limit>0n&&terms.limit<=PRICE_MAX&&terms.bps>0n&&terms.cap>0n);
   const payout = amount(minimumPayout, "sol"), cap = amount(makerCap, "sol");
@@ -122,8 +160,8 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
   }
   async function run(action: "auth" | "prepare" | "sign" | "logout" | "inventory" | "lifecycle" | "receipt", request?: HybridLifecycleRequest) {
     const instance = current.current;
-    if (!instance || busy || disabled || !session) return;
-    setBusy(true); setStatus("");
+    if (!instance || busy || actionInFlight.current || receiptPoll.current || disabled || !session) return;
+    actionInFlight.current=true;setBusy(true); setStatus("");
     const live = () => current.current === instance;
     try {
       if (action === "auth") {
@@ -163,7 +201,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
         const input = { review:activeReview, acceptedDigest: activeReview.digest, acceptCoClose: coClose, signWire: instance.adapter.signWire };
         if(instance.execution){
           const result=await instance.execution.signAndSubmit({...input,acceptExecution:true});
-          if(live()){clearReview();setReceipt(result.receipt);setReceiptChecked(true);setInventory(null);setTarget(null);setStatus("Submission recorded. Check finalization before another trade.");}
+          if(live()){clearReview();setReceipt(result.receipt);setReceiptChecked(true);inventoryAtRef.current=0;setInventoryAt(0);setTarget(null);setStatus("Submission recorded. Waiting for finalization.");}
         }else{
           const result=await instance.client.signAndValidate(input);
           if (live()) { clearReview(); setStatus("Signed simulation passed · " + result.unitsConsumed + " compute units. No transaction submitted."); }
@@ -173,7 +211,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
       }
     } catch {
       if (live()) { clearReview(); if(instance.execution?.pendingReview() || (allowExecution && action==="receipt")){setReceiptChecked(false);setStatus("Submission status unresolved. Check receipt before continuing; do not resend.");}else setStatus("Private review unavailable. Check the wallet, deployment and market eligibility, then review again."); }
-    } finally { if (live()) setBusy(false); }
+    } finally { actionInFlight.current=false;if (live()) setBusy(false); }
   }
   const frozen = busy || disabled;
   const usableMark=Boolean(freshInventory?.market&&["Active","Reduce only"].includes(freshInventory.oracleStatus));
@@ -221,9 +259,9 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
           </div>
           <button className="primary hybrid-open" type="button" disabled={!session?disabled:!authenticated?frozen:tradeFrozen||!valid} onClick={()=>{if(!session)connect();else if(!authenticated)void run("auth");else void run("prepare");}}>{!session?"Connect wallet":busy?"Working…":!authenticated?"Reconnect wallet session":riskCap===0?"Market unavailable":leverage>riskCap?"Reduce leverage":`Review ${side==="long"?"Long":"Short"}`}</button>
           <div className="row between tiny muted"><span>{allowExecution?"Devnet · Test SOL":"Simulation only"}</span>{authenticated&&<button type="button" disabled={frozen} onClick={()=>void run("inventory")}>Refresh</button>}</div>
-          {authenticated&&riskCap===0&&<p className="detail-note">{!freshInventory?"Refresh market to check availability":`New positions unavailable · ${inventory?.oracleStatus==="Active"?"risk limits":inventory?.oracleStatus}`}</p>}
+          {authenticated&&riskCap===0&&<p className="detail-note">{!freshInventory?"Updating market availability…":`New positions unavailable · ${inventory?.oracleStatus==="Active"?"risk limits":inventory?.oracleStatus}`}</p>}
           {authenticated&&allowExecution&&(unresolved||receipt)&&<div className="quote"><span>{receipt?receipt.state.replaceAll("_"," "):"Check previous transaction"}</span><button type="button" disabled={frozen} onClick={()=>void run("receipt")}>Check receipt</button>{receipt&&<a href={"https://explorer.solana.com/tx/"+receipt.signature+"?cluster=devnet"} target="_blank" rel="noreferrer">View transaction</a>}</div>}
-          {authenticated&&inventoryHost&&createPortal(<Positions live={{rows:positionRows,empty:inventory?"No open positions":"Positions not verified",stale:!freshInventory,history:receiptHistory.length?<div className="position-history"><ul className="receipt-history">{receiptHistory.map(r=><li key={r.signature}><span>{r.state==="FINALIZED_OK"?"Confirmed transaction":"Failed transaction"}</span> <a href={"https://explorer.solana.com/tx/"+r.signature+"?cluster=devnet"} target="_blank" rel="noreferrer">Receipt ↗</a></li>)}</ul><p className="history-note">Finalized receipts saved on this device.</p></div>:undefined,orders:<><div className="row between hybrid-order-tools"><span className="muted tiny">Maker orders</span><button type="button" disabled={frozen} onClick={()=>{clearReview();setTarget(null);setMakerOpen(true);}}>New order</button></div><div className="scroll"><table className="table"><thead><tr><th>Market</th><th>Side</th><th>Size</th><th>Limit</th><th>Action</th></tr></thead><tbody>{orderRows.map(row=><tr key={row.address}><td>{marketLabel}</td><td data-side={row.side.toUpperCase()}>{row.side.toUpperCase()} · {row.leverage}×</td><td>{showSol(row.notional)}</td><td>{formatUnits(BigInt(row.limitPrice),18)}</td><td><button type="button" disabled={frozen} onClick={()=>choose(row)}>Cancel</button></td></tr>)}</tbody></table></div>{orderRows.length===0&&<div className="empty"><b>No open orders</b></div>}</>,tools:<button type="button" disabled={frozen} onClick={()=>void run("inventory")}>Refresh</button>}}/>,inventoryHost)}
+          {authenticated&&inventoryHost&&createPortal(<Positions live={{rows:positionRows,empty:freshInventory?"No open positions":"Updating positions…",stale:!freshInventory,history:receiptHistory.length?<div className="position-history"><ul className="receipt-history">{receiptHistory.map(r=><li key={r.signature}><span>{r.state==="FINALIZED_OK"?"Confirmed transaction":"Failed transaction"}</span> <a href={"https://explorer.solana.com/tx/"+r.signature+"?cluster=devnet"} target="_blank" rel="noreferrer">Receipt ↗</a></li>)}</ul><p className="history-note">Finalized receipts saved on this device.</p></div>:undefined,orders:<><div className="row between hybrid-order-tools"><span className="muted tiny">Maker orders</span><button type="button" disabled={frozen} onClick={()=>{clearReview();setTarget(null);setMakerOpen(true);}}>New order</button></div><div className="scroll"><table className="table"><thead><tr><th>Market</th><th>Side</th><th>Size</th><th>Limit</th><th>Action</th></tr></thead><tbody>{orderRows.map(row=><tr key={row.address}><td>{marketLabel}</td><td data-side={row.side.toUpperCase()}>{row.side.toUpperCase()} · {row.leverage}×</td><td>{showSol(row.notional)}</td><td>{formatUnits(BigInt(row.limitPrice),18)}</td><td><button type="button" disabled={frozen} onClick={()=>choose(row)}>Cancel</button></td></tr>)}</tbody></table></div>{orderRows.length===0&&<div className="empty"><b>No open orders</b></div>}</> }}/>,inventoryHost)}
           {authenticated&&<dialog className="hybrid-action-dialog" ref={dialog} aria-label="Trade review" onCancel={e=>{if(busy)e.preventDefault();else{clearReview();setTarget(null);setMakerOpen(false);}}}>
           {status&&<p className="detail-note" role="status">{status}</p>}
           <div className="row between"><b>{makerOpen?"Maker order":target?"Position action":"Confirm trade"}</b><button type="button" disabled={busy} onClick={()=>{clearReview();setTarget(null);setMakerOpen(false);}}>×</button></div>

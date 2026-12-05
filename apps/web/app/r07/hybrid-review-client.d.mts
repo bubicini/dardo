@@ -40,6 +40,7 @@ type Client = {
   prepare(body: HybridOpeningRequest): Promise<HybridReview>;
   prepare(body: HybridLifecycleRequest): Promise<HybridLifecycleReview>;
   inventory(body: {owner: string; mint: string}): Promise<HybridInventory>;
+  readInventory(body: {owner: string; mint: string}): Promise<HybridInventory>;
   signAndValidate(input: SignInput): Promise<ReviewResult>;
   clear(): void;
 };

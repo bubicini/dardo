@@ -22,6 +22,7 @@ function fixture(){
    if(lose)throw Error("response lost");
    return ok({validated:true,reviewId:id,receipt:row()});
   }
+  if(action==="inventory")return ok({owner,mint,context:20,slot:"20",active:true,complete:false,oracleStatus:"Active",rows:[]});
   if(action==="validate")return ok({validated:true,reviewId:id});
   throw Error("unexpected request");
  };
@@ -66,4 +67,15 @@ test("wallet changes before signing or receipt cannot reuse a review",async()=>{
  await g.client.signAndSubmit({review:v,acceptedDigest:digest,acceptCoClose:true,acceptExecution:true,signWire:g.signWire});g.change();
  await assert.rejects(g.client.receipt(),/Wallet changed/);
  assert.equal(g.counts().submits,1);
+});
+
+test("background inventory reads preserve a reviewed transaction and never sign",async()=>{
+ const f=fixture(),r=await f.client.prepareExecution(body);
+ const snapshot=await f.client.readInventory({owner,mint});
+ assert.equal(snapshot.context,20);assert.equal(Object.isFrozen(snapshot),true);
+ assert.deepEqual(f.counts(),{submits:0,prompts:0});
+ await f.client.signAndSubmit({review:r,acceptedDigest:digest,acceptCoClose:true,acceptExecution:true,signWire:f.signWire});
+ assert.equal(f.counts().submits,1);assert.equal(f.client.pendingReview().id,id);
+ await f.client.readInventory({owner,mint});assert.equal(f.client.pendingReview().id,id);
+ f.change();await assert.rejects(f.client.readInventory({owner,mint}),/Wallet changed/);
 });

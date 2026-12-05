@@ -2,19 +2,14 @@ const { test, expect } = require("@playwright/test");
 const { createTerminalFixture, attachTerminal } = require("../support/terminal.cjs");
 const mint="5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2";
 
-test("landing animates same pixel grid without hydration or asset requests",async({browser})=>{
- const page=await browser.newPage({javaScriptEnabled:false,viewport:{width:1440,height:900},reducedMotion:"no-preference"});
+test("original hero paints and animates while React bundles are blocked",async({browser})=>{
+ const page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:"no-preference"});
+ await page.route("**/_next/static/**",route=>route.request().resourceType()==="script"?route.abort():route.continue());
  await page.route("**/r07/dardo-isotipo.svg",route=>route.abort());
  await page.goto("/preview");
- const hero=page.locator("svg#dots");
- await expect(hero).toBeVisible();
- await expect(hero.locator("path[data-phase]")).toHaveCount(12);
- const phase=hero.locator("path[data-phase]").first();
- await expect(phase).toHaveCSS("animation-name","hero-pixel-flicker");
- const initial=await phase.evaluate(e=>getComputedStyle(e).opacity);
- await expect.poll(()=>phase.evaluate(e=>getComputedStyle(e).opacity),{timeout:2000}).not.toBe(initial);
- await page.emulateMedia({reducedMotion:"reduce"});
- await expect(phase).toHaveCSS("animation-name","none");
+ const canvas=page.locator("canvas#dots");await expect(canvas).toHaveAttribute("data-matrix-ready","true");
+ const first=await canvas.evaluate(c=>c.toDataURL());
+ await expect.poll(()=>canvas.evaluate(c=>c.toDataURL()),{timeout:2000}).not.toBe(first);
  await page.close();
 });
 test("verified historical USD and SOL chart switches do not crash",async({page})=>{
@@ -68,6 +63,7 @@ test("basic live chart preserves manual zoom and exposes controls without overla
  await expect(surface).toHaveAttribute("data-data-revision",/^[1-9]/);
  await chart.getByRole("button",{name:"SOL",exact:true}).click();
  await expect(chart.getByRole("group",{name:"Chart tools"})).toHaveCount(0);
+ await expect(chart.locator(".native-data-details")).toHaveCount(0);
  await page.setViewportSize({width:1440,height:758});
  for(const name of ["Reset","Log","Auto"]){
   const button=chart.getByRole("button",{name,exact:true});
@@ -88,6 +84,6 @@ test("basic live chart preserves manual zoom and exposes controls without overla
  await expect.poll(()=>revision,{timeout:15000}).toBeGreaterThan(3);
  await chart.getByRole("button",{name:"USD",exact:true}).click();
  await expect(chart).toHaveAttribute("aria-label","USD market cap chart");
- await expect(chart.getByText("USD history not verified yet. Select SOL for available native candles.")).toBeVisible({timeout:15000});
+ await expect(chart.getByText("USD history unavailable. Select SOL.")).toBeVisible({timeout:15000});
  expect(errors).toEqual([]);expect(fixture.signed).toBe(0);
 });

@@ -56,27 +56,61 @@ test("R07 reference geometry, five views and full-width decorative canvases", as
   expect(errors).toEqual([]);
 });
 
-test("R07 uses solid aligned dots, motion, reduced motion and an undecorated terminal",async({browser})=>{
- const page=await browser.newPage({viewport:{width:1440,height:900},deviceScaleFactor:2});
- await page.goto("/preview");
- const hero=page.locator("svg#dots"),paths=hero.locator("path[data-phase]");
- await expect(paths).toHaveCount(12);
- const stats=await paths.evaluateAll(nodes=>nodes.map(node=>({color:node.getAttribute("fill"),path:node.getAttribute("d")})));
- for(const group of stats){
-  expect(["#00BC62","#00FF8D"]).toContain(group.color);
-  const dots=[...group.path.matchAll(/M(\d+) (\d+)h2v2h-2z/g)];
-  expect(dots.length).toBeGreaterThan(0);
-  expect(dots.every(m=>Number(m[1])%6===0&&Number(m[2])%6===0)).toBe(true);
-  expect(dots.map(m=>m[0]).join("")).toBe(group.path);
- }
- const phase=paths.first(),initial=await phase.evaluate(e=>getComputedStyle(e).opacity);
- await expect.poll(()=>phase.evaluate(e=>getComputedStyle(e).opacity)).not.toBe(initial);
- await page.emulateMedia({reducedMotion:"reduce"});
- await expect(phase).toHaveCSS("animation-name","none");
- await page.locator('[data-view="trade"]').click();
- await expect(hero).toBeHidden();
- await expect(page.locator("#trade canvas")).toHaveCount(1);
- await page.close();
+async function dotRaster(canvas) {
+  return canvas.evaluate((element) => {
+    const { width, height } = element;
+    const rgba = element
+      .getContext("2d")
+      .getImageData(0, 0, width, height).data;
+    const colors = new Set();
+    let offGrid = 0;
+    const pitch = Math.round(6 * devicePixelRatio);
+    const size = Math.round(2 * devicePixelRatio);
+    for (let i = 0; i < rgba.length; i += 4) {
+      if (!rgba[i + 3]) continue;
+      colors.add(`${rgba[i]},${rgba[i + 1]},${rgba[i + 2]},${rgba[i + 3]}`);
+      const x = (i / 4) % width;
+      const y = Math.floor(i / 4 / width);
+      if (x % pitch >= size || y % pitch >= size) offGrid++;
+    }
+    return {
+      colors: [...colors].sort(),
+      offGrid,
+      image: element.toDataURL(),
+      width,
+    };
+  });
+}
+
+test("R07 uses solid aligned dots, motion, reduced motion and an undecorated terminal", async ({
+  browser,
+}) => {
+  const page = await browser.newPage({
+    viewport: { width: 1440, height: 900 },
+    deviceScaleFactor: 2,
+  });
+  await page.goto("/preview");
+  const canvas = page.locator("#dots");
+  await expect
+    .poll(async () => (await dotRaster(canvas)).colors)
+    .toEqual(["0,188,98,255", "0,255,141,255"]);
+  const moving = await dotRaster(canvas);
+  expect(moving.width).toBe(2880);
+  expect(moving.offGrid).toBe(0);
+  await expect
+    .poll(async () => (await dotRaster(canvas)).image === moving.image)
+    .toBe(false);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect
+    .poll(async () => (await dotRaster(canvas)).image === moving.image)
+    .toBe(false);
+  const still = await dotRaster(canvas);
+  await page.waitForTimeout(150);
+  expect((await dotRaster(canvas)).image).toBe(still.image);
+  await page.locator('[data-view="trade"]').click();
+  await expect(canvas).toBeHidden();
+  await expect(page.locator("#trade canvas")).toHaveCount(1);
+  await page.close();
 });
 
 test("R07 market search, keyboard selection, quote review and offline boundaries", async ({

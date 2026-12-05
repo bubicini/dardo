@@ -75,6 +75,15 @@ export function createHybridReviewClient({fetcher=globalThis.fetch,now=Date.now,
    return freeze(r);
   }finally{busy=false;}
  }
+ // Read-only polling does not clear a review, acquire the signing mutex,
+ // or modify the pending submission reference.
+ async function readInventory(body){
+  const epoch=generation,owner=connectedOwner();
+  if(!owner||body?.owner!==owner)throw Error("Wallet changed");
+  const r=await call("inventory",body);
+  if(epoch!==generation||connectedOwner()!==owner||!validInventory(r,body))throw Error("Invalid inventory");
+  return freeze(r);
+ }
  async function signAndValidate({review,acceptedDigest,acceptCoClose,signWire}){
   if(busy||!current||current.submissionRequested===true||review!==current||acceptedDigest!==current.digest||typeof signWire!=="function")throw Error("Explicit current review required");
   if((current.review.coClose===true||current.review.legs?.some(l=>l.coClose))&&acceptCoClose!==true)throw Error("Paired legs close together; explicit consent required");
@@ -125,5 +134,5 @@ export function createHybridReviewClient({fetcher=globalThis.fetch,now=Date.now,
    return freeze(row);
   }finally{busy=false;}
  }
- return Object.freeze({prepare:body=>prepare(body),inventory,signAndValidate,clear,...(allowExecution?{prepareExecution:body=>prepare(body,true),signAndSubmit,receipt,pendingReview:()=>unresolved?{...unresolved}:null}:{})});
+ return Object.freeze({prepare:body=>prepare(body),inventory,readInventory,signAndValidate,clear,...(allowExecution?{prepareExecution:body=>prepare(body,true),signAndSubmit,receipt,pendingReview:()=>unresolved?{...unresolved}:null}:{})});
 }
