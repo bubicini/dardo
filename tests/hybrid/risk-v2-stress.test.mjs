@@ -9,7 +9,7 @@ test("stress scenarios preserve separate free capital, gross exposure and reserv
  assert.equal(r.freeCapital,900000000n);assert.equal(r.reserveRoom,200000000n);
  const a=r.scenarios.find(x=>x.assumedMarkErrorBps===25n&&x.assumedFreeCapitalLossBps===100n);
  assert.equal(a.roundTripErrorBps,51n);assert.equal(a.grossOiCeiling,1764705882n);
- assert.equal(a.pairNotionalPerLegCeiling,882352941n);assert.equal(a.minMargin100xVaultFits,true);assert.equal(a.minMargin100xPairFits,false);
+ assert.equal(a.pairNotionalPerLegCeiling,882352941n);assert.equal(a.minMargin100xVaultNotionalFits,true);assert.equal(a.minMargin100xPairNotionalFits,false);
  assert.ok(r.scenarios.every(x=>x.maxAdditionalGrossError<=x.assumedLossBudget));
  assert.equal(r.tiers.at(-1).approxKoMoveBps,79n);
  assert.equal(r.tiers.at(-1).errorHeadroom.find(x=>x.assumedMarkErrorBps===50n).belowKoDistance,false);
