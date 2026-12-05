@@ -4654,3 +4654,13 @@ body:has(> .r07) {
 
 .r07-live .wallet-solana-mark { width:15px; height:12px; flex:none; }
 .r07-live .header-right .wallet-account-trigger { gap:7px; padding:8px 12px; }
+
+/* Private simulation ticket; reuse R07 geometry and color tokens. */
+.r07 .hybrid-ticket .field { display:grid; gap:6px; }
+.r07 .hybrid-ticket .field input,.r07 .hybrid-ticket .field select { width:100%; min-width:0; padding:9px 10px; border:1px solid var(--line); border-radius:6px; background:var(--surface); color:var(--fg); }
+.r07 .hybrid-ticket .hybrid-reviewed { display:grid; gap:10px; margin-top:12px; }
+.r07 .hybrid-ticket .hybrid-reviewed .row { gap:8px; flex-wrap:wrap; }
+.r07 .hybrid-ticket .hybrid-leg { display:grid; gap:6px; border-top:1px solid var(--line); padding-top:10px; overflow-wrap:anywhere; }
+.r07 .hybrid-ticket .hybrid-consent { display:flex; align-items:flex-start; gap:8px; font-size:12px; line-height:1.5; }
+.r07 .hybrid-ticket .hybrid-consent input { flex:none; accent-color:#00FF8D; margin-top:3px; }
+.r07 .hybrid-position-note { padding:14px; }
