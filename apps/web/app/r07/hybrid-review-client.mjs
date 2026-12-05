@@ -31,9 +31,11 @@ function freeze(value){
  if(value&&typeof value==="object"&&!Object.isFrozen(value)){Object.values(value).forEach(freeze);Object.freeze(value);}
  return value;
 }
-export function createHybridReviewClient({fetcher=globalThis.fetch,now=Date.now,connectedOwner}){
+export function createHybridReviewClient({fetcher=globalThis.fetch,now=Date.now,connectedOwner,allowExecution=false}){
  if(typeof fetcher!=="function"||typeof connectedOwner!=="function")throw Error("Missing wallet review dependencies");
- let current=null,busy=false,generation=0;
+ let current=null,busy=false,generation=0,unresolved=null;
+ const receiptStates=["PENDING","PENDING_UNKNOWN","EXPIRED_UNRESOLVED","FINALIZED_OK","FINALIZED_ERR"];
+ function validReceipt(r,owner,id){return r&&r.owner===owner&&key(r.mint)&&isHex(r.reviewId,48)&&(!id||r.reviewId===id)&&typeof r.signature==="string"&&/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(r.signature)&&receiptStates.includes(r.state)&&(!r.state.startsWith("FINALIZED_")||(Number.isSafeInteger(r.slot)&&r.slot>=0));}
  async function call(action,body){
   const response=await fetcher("/api/hybrid/review/"+action,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
   if(!response.ok)throw Error("Review unavailable; request a new review");
@@ -42,13 +44,20 @@ export function createHybridReviewClient({fetcher=globalThis.fetch,now=Date.now,
   return data.result;
  }
  function clear(){current=null;generation++;}
- async function prepare(body){
+ async function prepare(body,execute=false){
+  if(execute&&(!allowExecution||unresolved))throw Error("Resolve the previous submission before reviewing again");
   if(busy)throw Error("Review in progress");
   clear();const epoch=generation,owner=connectedOwner();
   if(!owner||body?.owner!==owner)throw Error("Wallet changed");
   busy=true;
   try{
-   const r=await call("prepare",body);
+   if(execute){
+    const pending=await call("receipt",{owner,reviewId:null});
+    if(epoch!==generation||connectedOwner()!==owner)throw Error("Wallet changed");
+    if(pending.receipt!==null){if(!validReceipt(pending.receipt,owner,null))throw Error("Invalid pending receipt");unresolved={owner,id:pending.receipt.reviewId};throw Error("Resolve the previous submission before reviewing again");}
+   }
+   const r=await call(execute?"prepare-execution":"prepare",body);
+   if((r.submissionRequested===true)!==execute)throw Error("Review purpose mismatch");
    const opening=!Object.hasOwn(body,"action");
    const matches=opening?r.review?.side===body.side&&r.review?.margin===body.margin&&r.review?.leverage===body.leverage&&Array.isArray(r.review.legs)&&r.review.legs.length>0&&r.review.legs.every(l=>["pair","vault"].includes(l.kind)&&l.coClose===(l.kind==="pair")):lifecycleMatches(r.review,body)&&integer(r.networkFee);
    if(epoch!==generation||connectedOwner()!==owner||r.review?.owner!==owner||r.review?.mint!==body.mint||!matches||!isHex(r.id,48)||!isHex(r.digest,64)||!wire(r.unsignedWire)||!Number.isSafeInteger(r.expiresAt)||r.expiresAt<=now())throw Error("Invalid or expired review");
@@ -67,7 +76,7 @@ export function createHybridReviewClient({fetcher=globalThis.fetch,now=Date.now,
   }finally{busy=false;}
  }
  async function signAndValidate({review,acceptedDigest,acceptCoClose,signWire}){
-  if(busy||!current||review!==current||acceptedDigest!==current.digest||typeof signWire!=="function")throw Error("Explicit current review required");
+  if(busy||!current||current.submissionRequested===true||review!==current||acceptedDigest!==current.digest||typeof signWire!=="function")throw Error("Explicit current review required");
   if((current.review.coClose===true||current.review.legs?.some(l=>l.coClose))&&acceptCoClose!==true)throw Error("Paired legs close together; explicit consent required");
   const r=current;clear();const epoch=generation;busy=true;
   try{
@@ -79,5 +88,42 @@ export function createHybridReviewClient({fetcher=globalThis.fetch,now=Date.now,
    return freeze(result);
   }finally{busy=false;}
  }
- return Object.freeze({prepare,inventory,signAndValidate,clear});
+ async function signAndSubmit({review,acceptedDigest,acceptCoClose,acceptExecution,signWire}){
+  if(!allowExecution||unresolved||busy||!current||current.submissionRequested!==true||review!==current||acceptedDigest!==current.digest||acceptExecution!==true||typeof signWire!=="function")throw Error("Explicit current execution review required");
+  if((current.review.coClose===true||current.review.legs?.some(l=>l.coClose))&&acceptCoClose!==true)throw Error("Paired legs close together; explicit consent required");
+  const r=current;clear();const epoch=generation;busy=true;
+  try{
+   const check=()=>{if(generation!==epoch||connectedOwner()!==r.review.owner||now()>=r.expiresAt)throw Error("Wallet or review changed");};
+   check();const signedWire=await signWire(r.unsignedWire);check();
+   if(!wire(signedWire))throw Error("Invalid signed wire");
+   // Once HTTP submission starts, expiry, disconnect or response failure
+   // cannot establish that no transaction was sent. Lock until receipt.
+   unresolved={owner:r.review.owner,id:r.id};
+   let result;
+   try{result=await call("submit",{id:r.id,digest:r.digest,signedWire,acceptExecution:true,acceptCoClose:acceptCoClose===true});}
+   catch{throw Error("Submission outcome unknown; reconcile the reviewed transaction before continuing");}
+   if(generation!==epoch||connectedOwner()!==r.review.owner)throw Error("Wallet changed; reconcile submission with original wallet");
+   if(result.validated!==true||result.reviewId!==r.id||!validReceipt(result.receipt,r.review.owner,r.id)||result.receipt.mint!==r.review.mint)throw Error("Submission outcome unknown; reconcile the reviewed transaction before continuing");
+   return freeze(result);
+  }finally{busy=false;}
+ }
+ async function receipt(reviewId=null){
+  if(!allowExecution||busy)throw Error("Receipt unavailable");
+  const owner=connectedOwner(),epoch=generation;
+  if(!owner||unresolved&&unresolved.owner!==owner)throw Error("Wallet changed");
+  const id=reviewId??unresolved?.id??null;
+  if(id!==null&&!isHex(id,48))throw Error("Invalid receipt reference");
+  busy=true;
+  try{
+   const result=await call("receipt",{owner,reviewId:id});
+   if(epoch!==generation||connectedOwner()!==owner)throw Error("Wallet changed");
+   if(result.receipt===null){if(id!==null||unresolved)throw Error("Unresolved submission; contact operator");return null;}
+   if(!validReceipt(result.receipt,owner,id))throw Error("Invalid receipt");
+   const row=result.receipt;
+   if(row.state.startsWith("FINALIZED_")){if(unresolved?.id===row.reviewId)unresolved=null;}
+   else if(!unresolved||unresolved.id===row.reviewId)unresolved={owner,id:row.reviewId};
+   return freeze(row);
+  }finally{busy=false;}
+ }
+ return Object.freeze({prepare:body=>prepare(body),inventory,signAndValidate,clear,...(allowExecution?{prepareExecution:body=>prepare(body,true),signAndSubmit,receipt,pendingReview:()=>unresolved?{...unresolved}:null}:{})});
 }
