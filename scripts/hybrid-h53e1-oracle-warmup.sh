@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# H5.3e1: foreground bounded oracle warmup; no hybrid activation.
+set -euo pipefail
+set +x
+umask 077
+cd "$(git rev-parse --show-toplevel)"
+test "$#" = 1
+case "$1" in
+ --warmup-devnet) MODE=warmup; test -t 0 ;;
+ --reconcile) MODE=reconcile ;;
+ *) exit 2 ;;
+esac
+test -z "$(git status --porcelain)"
+export NODE_USE_ENV_PROXY=1
+export DARDO_HELIUS_BUDGET_DB="${DARDO_HELIUS_BUDGET_DB:-$PWD/.dardo-data/helius.sqlite}"
+test -f "$DARDO_HELIUS_BUDGET_DB"
+: "${HELIUS_API_KEY:?Existing Helius configuration required}"
+unset DARDO_UPGRADE_RPC DARDO_PRIVATE_HYBRID DARDO_HYBRID_EXECUTION DARDO_WALLET_CLOSE_CANDIDATE
+CUSTODY="$HOME/.dardo-custody"
+RUN="$CUSTODY/hybrid-candidate-stage-v1"
+for dir in "$CUSTODY" "$RUN"; do
+ test -d "$dir" && test ! -L "$dir"
+ test "$(stat -c '%a:%u' "$dir")" = "700:$(id -u)"
+done
+# Distinct oracle lock; only one operator/publisher on this host.
+exec 9< "$RUN"
+flock -n 9
+node --check services/hybrid/oracle-warmup.mjs
+node --experimental-strip-types services/hybrid/oracle-warmup.mjs "$MODE"
