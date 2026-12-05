@@ -37,9 +37,11 @@ export async function verifyOraclePrefix({prefix,anchor,connection,finalContext}
  let finalized=0,expired=0,verified=0;
  for(const row of prefix.ordered.slice(0,at+1)){
   const local=prefix.receipts.get(row.signature);
-  assert.ok(local,"Unresolved historical oracle intent");
-  if(local.kind==="expired"){assert.notEqual(row.signature,anchor.signature);expired++;continue;}
-  if(local.kind==="finalized"&&row.signature!==anchor.signature){assert.ok(local.slot<=finalContext,"Oracle receipt beyond finalized context");finalized++;continue;}
+  // Only the exact finalized feed anchor may be ahead of its local receipt.
+  // All historical predecessors still require their durable disposition.
+  assert.ok(local||row.signature===anchor.signature,"Unresolved historical oracle intent");
+  if(local?.kind==="expired"){assert.notEqual(row.signature,anchor.signature);expired++;continue;}
+  if(local?.kind==="finalized"&&row.signature!==anchor.signature){assert.ok(local.slot<=finalContext,"Oracle receipt beyond finalized context");finalized++;continue;}
   assert.ok(++verified<=180,"Oracle historical verification bound");
   const response=await connection.getSignatureStatuses([row.signature],{searchTransactionHistory:true}),s=response.value?.[0];
   assert.ok(response.context.slot>=row.context&&s?.confirmationStatus==="finalized"&&s.confirmations===null&&s.err===null&&safe(s.slot)&&s.slot>=row.context&&s.slot<=finalContext,"Oracle prefix not finalized");
@@ -47,7 +49,7 @@ export async function verifyOraclePrefix({prefix,anchor,connection,finalContext}
   assert.ok(tx?.meta&&tx.meta.err===null&&tx.meta.fee===row.fee&&tx.slot===s.slot&&tx.transaction.signatures[0]===row.signature&&hash(Buffer.from(tx.transaction.message.serialize()))===row.messageSha,"Oracle prefix receipt mismatch");
   finalized++;
  }
- return {anchorIndex:at,finalized,expired,verified,prefixDigest:prefix.digest};
+ return {anchorIndex:at,finalized,expired,verified,anchorReceiptLocal:prefix.receipts.has(anchor.signature),prefixDigest:prefix.digest};
 }
 export function checkOracleLiveTail(prefix,anchor,feed,{maximum=8}={}){
  const index=prefix.ordered.findIndex(r=>r.signature===anchor.signature);
