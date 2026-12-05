@@ -31,8 +31,8 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
   const current = useRef<{ chart: IChartApi; trades: ISeriesApi<"Candlestick">; volume: ISeriesApi<"Histogram">; lines: IPriceLine[] } | null>(null);
   const rendered = useRef<{ timeframe: Interval; rows: Candle[]; count:number; factor:number } | null>(null);
   const usdCap=snapshot?.market?.usdCap;
-  const usd=validUsdCap(usdCap);
-  const factor=usd?usdCap.usdPerSolPrice:1;
+  const usd=validUsdCap(usdCap)&&Boolean(snapshot?.candles.length);
+  const factor=usd&&usdCap?usdCap.usdPerSolPrice:1;
   const formatter=usd?usdCapText:tokenPriceText;
   const formatRef=useRef(formatter);formatRef.current=formatter;
   const hasData=Boolean(active&&snapshot?.candles.length);
@@ -114,7 +114,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
         <span className="tiny muted" role="region" aria-label="Market data connection" aria-live="polite">{markFallback ? `Oracle ${markStatus ?? "unverified"} · trade history unavailable` : partial ? `Partial trade sample · ${state === "Stale / disconnected" ? "stale" : "incomplete"}` : state}</span>
       </div>
       <div className="row between native-chart-summary">
-        <b>{usd?`Market cap ${usdCapText(usdCap.marketCapUsd)}`:snapshot?.spot?`Price ${tokenPriceText(decimal(snapshot.spot.price))} SOL`:"Price unavailable"}</b>
+        <b>{usd&&usdCap?`Market cap ${usdCapText(usdCap.marketCapUsd)}`:snapshot?.spot?`Price ${tokenPriceText(decimal(snapshot.spot.price))} SOL`:"Price unavailable"}</b>
         <span className="muted">{usd?"USD · current supply & SOL/USD":"SOL / token"}</span>
       </div>
       {hasData ? <><output className="native-ohlc" ref={hover}/><div ref={mount} className="native-chart-surface" data-interval={timeframe} /><div className="row native-scale-controls"><button type="button" onClick={resetView} title="Reset to latest candles">Reset</button><button type="button" aria-pressed={logScale} onClick={()=>setLogScale(v=>!v)}>Log</button><button type="button" aria-pressed={autoScale} onClick={()=>setAutoScale(v=>!v)}>Auto</button></div></> :
@@ -122,7 +122,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
         <p className="native-chart-empty muted">Historical candles unavailable</p>}
       {snapshot?.coverage?.through && <p className="native-coverage muted">
         {snapshot.coverage.since ? timeFormat.format(snapshot.coverage.since * 1000) + " → " : ""}
-        {timeFormat.format(snapshot.coverage.through * 1000)} UTC · {partial ? `Incomplete sample · ${snapshot.coverage.excluded ?? 0} excluded receipts` : `Verified coverage${snapshot.coverage.gap ? " · Gap pending" : ""}`}
+        {timeFormat.format(snapshot.coverage.through * 1000)} UTC · {partial ? snapshot.coverage.audit?.pages?`Partial · ${snapshot.coverage.audit.indexed} indexed · ${snapshot.coverage.audit.excluded} unresolved in audited receipts`:`Incomplete sample · ${snapshot.coverage.excluded ?? 0} prior exclusions` : `Verified coverage${snapshot.coverage.gap ? " · Gap pending" : ""}`}
       </p>}
       {snapshot?.market?.reference && <p className="native-coverage muted">
         Reserve reference {tokenPriceText(decimal(snapshot.market.reference.price))+" SOL"} · 1% depth floor {compactSol(BigInt(snapshot.market.reference.depth))}
