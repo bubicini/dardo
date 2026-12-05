@@ -137,7 +137,16 @@ export function createHybridReviewGateway({connection,readSnapshot,deploymentPin
    return {kind:"pair",address:p.address.toBase58(),side:maker?t.makerSide:t.makerSide==="long"?"short":"long",margin:maker?t.makerMargin:t.takerMargin,leverage:maker?t.makerLeverage:t.takerLeverage,notional:p.notional,profitCap:maker?t.makerCap:t.takerCap,entry:p.entry};
   });
   const orders=s.orders.filter(o=>eq(o.maker,r.owner)).map(o=>({kind:"order",address:o.address.toBase58(),side:o.terms.makerSide,margin:o.terms.makerMargin,leverage:o.terms.makerLeverage,notional:o.notional,profitCap:o.terms.makerCap,escrow:o.escrow,limitPrice:o.terms.limitPrice,expiresAtSlot:o.terms.expiresAtSlot}));
-  return JSON.parse(json({owner:body.owner,mint:body.mint,context:s.context,slot:s.slot,oracleStatus:s.oracle.status,active:s.active,complete:false,rows:[...positions,...pairs,...orders],executionAuthorized:false}));
+  const l=s.limits,oracle=s.oracle;
+  const tiers=[[5,3600n,500n],[10,21600n,300n],[25,86400n,150n],[50,604800n,75n],[100,2592000n,25n]];
+  const base=Math.min(s.sourceCap,s.globalCap,s.bookCap,l.maxLeverage);
+  const opening=s.active&&oracle.status==="Active"&&oracle.depth>=l.minDepth&&oracle.age>=l.minAge&&oracle.volatility<=BigInt(l.maxVolatilityBps)&&!s.publishers.some(p=>eq(p,r.owner));
+  let riskCap=0;
+  if(opening)for(let i=1;i<=base;i++){const t=tiers.find(t=>i<=t[0]);if(t&&oracle.age>=t[1]&&oracle.volatility<=t[2])riskCap=i;}
+  const free=s.capital>s.floor+s.reserved?s.capital-s.floor-s.reserved:0n;
+  const bucketFree=l.maxTotalReserved>s.bucketReserved?l.maxTotalReserved-s.bucketReserved:0n;
+  const maxReserve=[l.maxPositionReserve,free,bucketFree].reduce((a,b)=>a<b?a:b);
+  return JSON.parse(json({owner:body.owner,mint:body.mint,context:s.context,slot:s.slot,oracleStatus:oracle.status,active:s.active,complete:false,rows:[...positions,...pairs,...orders],market:{mark:oracle.mark,volatility:oracle.volatility,riskCap,maxReserve,maxNotional:l.maxPositionNotional,openInterest:s.longOi+s.shortOi},executionAuthorized:false}));
  }
  async function prepare(body,execute=false){
   req(!execute||submitReviewed,"Submission disabled");
