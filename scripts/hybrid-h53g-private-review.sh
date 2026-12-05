@@ -53,7 +53,8 @@ case "$1" in
     node --test tests/hybrid/pilot-health.test.mjs
     node --test --test-name-pattern="pilot journal cumulative limit" tests/hybrid/activation-oracle-prefix.test.mjs
   fi
-  node --test tests/hybrid/native-data-boundary.test.mjs
+  if [[ "$1" == --pilot-prepare ]]; then node --test tests/hybrid/native-data-boundary.test.mjs; fi
+  node --experimental-strip-types --test tests/market-data/native-usd-audit.test.mjs
   corepack pnpm --filter @adaptive-perps/web typecheck
   node --check services/deploy/hybrid-pilot-prepare.mjs
   node --check services/deploy/hybrid-pilot-owner-prepare.mjs
