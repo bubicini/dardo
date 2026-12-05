@@ -4,10 +4,12 @@ export function Landing({
   active,
   navigate,
   live = false,
+  hybrid = false,
 }: {
   active: boolean;
   navigate: Navigate;
   live?: boolean;
+  hybrid?: boolean;
 }) {
   return (
     <section id="landing" className={`view${active ? " show" : ""}`}>
@@ -24,7 +26,7 @@ export function Landing({
             <br />
             <span className="green">bounded risk.</span>
           </h1>
-          <p>{live ? "Go long or short. Up to 10× on Devnet, subject to admission." : "Go long or short. Built for up to 100× leverage."}</p>
+          <p>{live ? (hybrid ? "Go long or short. Up to 100× on Devnet, subject to risk and admission." : "Go long or short. Up to 10× on Devnet, subject to admission.") : "Go long or short. Built for up to 100× leverage."}</p>
           <div className="row hero-actions">
             <button
               className="primary"
