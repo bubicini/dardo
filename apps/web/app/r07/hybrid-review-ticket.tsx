@@ -7,15 +7,18 @@ import { PRICE_MAX, U64_MAX } from "@adaptive-perps/sdk/quote";
 import { amount, formatUnits, sol } from "./live/admission";
 import type { WalletSession } from "./live/wallet-provider";
 import { createHybridReviewClient, type HybridReview, type HybridLifecycleReview, type HybridLifecycleRequest, type HybridInventory, type HybridInventoryRow, type HybridReceipt, type ExecutionClient } from "./hybrid-review-client.mjs";
-import { HybridOwnerInventory, HybridLifecycleDetails } from "./hybrid-lifecycle";
+import { HybridLifecycleDetails } from "./hybrid-lifecycle";
+import { Positions } from "./components/trade/positions";
+import { quote as protocolQuote } from "@adaptive-perps/sdk/quote";
+import { HYBRID_TERMS } from "@adaptive-perps/sdk/hybrid-math";
 import { createHybridWalletAdapter } from "./hybrid-wallet-adapter.mjs";
 
 type Adapter = ReturnType<typeof createHybridWalletAdapter>;
 type Client = ReturnType<typeof createHybridReviewClient>;
 const showSol = (value: string) => sol(BigInt(value));
-export function HybridReviewTicket({ mint, session, assertCurrent, connect, disabled, allowExecution = false, active=true, onMarket }: {
+export function HybridReviewTicket({ mint, session, assertCurrent, connect, disabled, allowExecution = false, active=true, onMarket, marketLabel="TROLL / SOL", entryLabel }: {
   mint: string; session: WalletSession | null; assertCurrent: (s: WalletSession) => void;
-  connect: () => void; disabled: boolean; allowExecution?: boolean; active?:boolean; onMarket?:(market:HybridInventory|null)=>void;
+  connect: () => void; disabled: boolean; allowExecution?: boolean; active?:boolean; onMarket?:(market:HybridInventory|null)=>void; marketLabel?:string; entryLabel?:(price:bigint)=>string;
 }) {
   const current = useRef<{ adapter: Adapter; client: Client; execution?: ExecutionClient } | null>(null);
   const assert = useRef(assertCurrent); assert.current = assertCurrent;
@@ -153,6 +156,12 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
     } finally { if (live()) setBusy(false); }
   }
   const frozen = busy || disabled;
+  const usableMark=Boolean(freshInventory?.market&&["Active","Reduce only"].includes(freshInventory.oracleStatus));
+  const positionRows=(inventory?.rows??[]).filter(row=>row.kind!=="order").map(row=>{
+    let pnl="—";if(usableMark&&row.kind==="position"&&freshInventory?.market){try{pnl=sol(protocolQuote({margin:BigInt(row.margin),leverage:BigInt(row.leverage),entry:BigInt(row.entry),mark:BigInt(freshInventory.market.mark),side:row.side,terms:HYBRID_TERMS,permissionless:false,profitReserve:BigInt(row.profitCap)}).pnl);}catch{}}
+    return {id:row.address,market:marketLabel,side:row.side.toUpperCase(),size:showSol(row.notional),entry:entryLabel?.(BigInt(row.entry))??formatUnits(BigInt(row.entry),18)+" SOL",pnl,disabled:frozen||!usableMark,reason:!usableMark?"Waiting for verified mark":undefined,close:()=>choose(row),actionLabel:row.kind==="pair"?"Close pair":"Close"};
+  });
+  const orderRows=(inventory?.rows??[]).filter(row=>row.kind==="order");
   const tradeFrozen = frozen || unresolved;
   function choose(row: HybridInventoryRow) { clearReview();setMakerOpen(false);setTarget(row);setMinimumPayout("");setInitialConsent(false); }
   function reviewTarget() {
@@ -177,10 +186,12 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
             <button type="button" aria-pressed={side==="long"} disabled={frozen} onClick={()=>{clearReview();setSide("long");}}>Long</button>
             <button type="button" className="short" aria-pressed={side==="short"} disabled={frozen} onClick={()=>{clearReview();setSide("short");}}>Short</button>
           </div>
-          <label className="field hybrid-amount">Margin · SOL<input aria-label="Hybrid margin in SOL" inputMode="decimal" placeholder="0.00" value={marginInput} disabled={frozen} onChange={e=>{clearReview();setMargin(e.target.value);}}/></label>
+          <label className="field hybrid-amount"><span>Margin · SOL</span><input aria-label="Hybrid margin in SOL" inputMode="decimal" placeholder="0.00" autoComplete="off" value={marginInput} disabled={frozen} onChange={e=>{clearReview();setMargin(e.target.value);}}/></label>
           <div className="row between lev-head"><label htmlFor="hybrid-leverage">Leverage</label><b className="green">{leverage}×</b></div>
-          <input className="slider" id="hybrid-leverage" type="range" min={1} max={100} value={leverage} disabled={frozen} onChange={e=>{clearReview();setLeverage(e.target.valueAsNumber);}}/>
-          <div className="hybrid-presets">{[1,10,25,50,100].map(x=><button key={x} type="button" aria-pressed={leverage===x} disabled={frozen||x>riskCap} onClick={()=>{clearReview();setLeverage(x);}}>{x}×</button>)}</div>
+          <div className="hybrid-detent-slider">
+            <input className="slider" id="hybrid-leverage" type="range" min={1} max={100} step={1} value={leverage} aria-valuetext={leverage+" times"} disabled={frozen} onChange={e=>{const next=e.target.valueAsNumber;if(next!==leverage){clearReview();setLeverage(next);if(next%5===0||next===1||next===100)navigator.vibrate?.(8);}}}/>
+            <div className="hybrid-detents" aria-hidden="true">{Array.from({length:21},(_,i)=><i key={i}/>)}</div>
+          </div>
           <div className="quote hybrid-summary">
             <div className="row between"><span>Position size</span><b>{margin>0n?sol(notional):"—"}</b></div>
             <div className="row between"><span>Est. max loss + opening fee</span><b>{margin>0n?sol(margin+(notional*6n+9999n)/10000n+3n):"—"}</b></div>
@@ -191,7 +202,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
           <div className="row between tiny muted"><span>{allowExecution?"Devnet · Test SOL":"Simulation only"}</span><button type="button" disabled={frozen} onClick={()=>void run("inventory")}>Refresh</button></div>
           {riskCap===0&&<p className="detail-note">{!freshInventory?"Refresh market to check availability":`New positions unavailable · ${inventory?.oracleStatus==="Active"?"risk limits":inventory?.oracleStatus}`}</p>}
           {allowExecution&&(unresolved||receipt)&&<div className="quote"><span>{receipt?receipt.state.replaceAll("_"," "):"Check previous transaction"}</span><button type="button" disabled={frozen} onClick={()=>void run("receipt")}>Check receipt</button>{receipt&&<a href={"https://explorer.solana.com/tx/"+receipt.signature+"?cluster=devnet"} target="_blank" rel="noreferrer">View transaction</a>}</div>}
-          {inventoryHost&&createPortal(<div className="hybrid-position-content"><div className="row between"><b>Positions &amp; orders</b><div className="row"><button type="button" disabled={frozen} onClick={()=>{clearReview();setTarget(null);setMakerOpen(true);}}>Maker order</button><button type="button" disabled={frozen} onClick={()=>void run("inventory")}>Refresh</button></div></div><HybridOwnerInventory inventory={inventory} disabled={frozen} refresh={()=>void run("inventory")} choose={choose} compact /></div>,inventoryHost)}
+          {inventoryHost&&createPortal(<Positions live={{rows:positionRows,empty:inventory?"No open positions":"Positions not verified",stale:!freshInventory,history:receipt?.state.startsWith("FINALIZED_")?<div className="position-history"><ul className="receipt-history"><li><span>{receipt.state==="FINALIZED_OK"?"Confirmed transaction":"Failed transaction"}</span> <a href={"https://explorer.solana.com/tx/"+receipt.signature+"?cluster=devnet"} target="_blank" rel="noreferrer">Receipt ↗</a></li></ul></div>:undefined,orders:<><div className="row between hybrid-order-tools"><span className="muted tiny">Maker orders</span><button type="button" disabled={frozen} onClick={()=>{clearReview();setTarget(null);setMakerOpen(true);}}>New order</button></div><div className="scroll"><table className="table"><thead><tr><th>Market</th><th>Side</th><th>Size</th><th>Limit</th><th>Action</th></tr></thead><tbody>{orderRows.map(row=><tr key={row.address}><td>{marketLabel}</td><td data-side={row.side.toUpperCase()}>{row.side.toUpperCase()} · {row.leverage}×</td><td>{showSol(row.notional)}</td><td>{formatUnits(BigInt(row.limitPrice),18)}</td><td><button type="button" disabled={frozen} onClick={()=>choose(row)}>Cancel</button></td></tr>)}</tbody></table></div>{orderRows.length===0&&<div className="empty"><b>No open orders</b></div>}</>,tools:<button type="button" disabled={frozen} onClick={()=>void run("inventory")}>Refresh</button>}}/>,inventoryHost)}
           <dialog className="hybrid-action-dialog" ref={dialog} aria-label="Trade review" onCancel={e=>{if(busy)e.preventDefault();else{clearReview();setTarget(null);setMakerOpen(false);}}}>
           {status&&<p className="detail-note" role="status">{status}</p>}
           <div className="row between"><b>{makerOpen?"Maker order":target?"Position action":"Confirm trade"}</b><button type="button" disabled={busy} onClick={()=>{clearReview();setTarget(null);setMakerOpen(false);}}>×</button></div>
