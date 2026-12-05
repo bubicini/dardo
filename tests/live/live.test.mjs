@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { PublicKey } from "@solana/web3.js";
-import { AMM, PUMP, canonicalPool, decodeSnapshot, migrationTime } from "../../services/live/pumpswap.mjs";
+import { utils } from "@coral-xyz/anchor";
+import { AMM, PUMP, WSOL, canonicalPool, decodeSnapshot, migrationTime } from "../../services/live/pumpswap.mjs";
 import { relayStep } from "../../services/live/relay.mjs";
 import { devnetSender, helius, requireCluster } from "../../services/live/runtime.mjs";
 import { liveKeeper } from "../../services/live/keeper.mjs";
@@ -34,16 +35,22 @@ test("refuses invalid discriminators, owners, reserves, features and disabled ma
   }
 });
 
-test("requires a successful canonical Pump migration and creation in the same transaction", () => {
-  const keys = new Map([[0, PUMP], [3, base], [10, canonical.pool]]);
-  const tx = { blockTime: 100, meta: { err: null, preBalances: Array(11).fill(0), postBalances: Array(11).fill(1) },
-    transaction: { message: { getAccountKeys: () => keys, compiledInstructions: [{
-      programIdIndex: 0, accountKeyIndexes: Array.from({ length: 10 }, (_, i) => i + 1),
-      data: Uint8Array.from([155,234,231,146,236,158,162,30]),
-    }] } } };
-  assert.equal(migrationTime(tx, canonical), 100n);
-  tx.meta.preBalances[10] = 1;
-  assert.throws(() => migrationTime(tx, canonical), /migration-proof/);
+test("legacy and v2 migration prove exact SOL pair, AMM and new canonical account, including CPI", () => {
+  for (const layout of [{tag:"9beae792ec9ea21e",pool:9,amm:8,quote:14},{tag:"bbcb121fceedfe29",pool:10,amm:9,quote:3}]) {
+    for(const inner of [false,true]){
+      const keys=new Map([[0,PUMP],[3,base],[layout.pool+1,canonical.pool],[layout.amm+1,AMM],[layout.quote+1,WSOL]]);
+      const indices=Array.from({length:15},(_,i)=>i+1),data=Buffer.from(layout.tag,"hex");
+      const tx={blockTime:100,meta:{err:null,preBalances:Array(16).fill(0),postBalances:Array(16).fill(1),
+        innerInstructions:inner?[{index:0,instructions:[{programIdIndex:0,accounts:indices,data:utils.bytes.bs58.encode(data)}]}]:[]},
+        transaction:{message:{getAccountKeys:()=>keys,compiledInstructions:inner?[]:[{programIdIndex:0,accountKeyIndexes:indices,data}]}}};
+      assert.equal(migrationTime(tx,canonical),100n);
+      for(const [index,bad] of [[layout.quote+1,base],[layout.amm+1,PUMP],[layout.pool+1,WSOL]]){
+        const old=keys.get(index);keys.set(index,bad);assert.throws(()=>migrationTime(tx,canonical),/migration-proof/);keys.set(index,old);
+      }
+      tx.meta.preBalances[layout.pool+1]=1;assert.throws(()=>migrationTime(tx,canonical),/migration-proof/);
+      tx.meta.preBalances[layout.pool+1]=0;tx.meta.err={InstructionError:[0,"Custom"]};assert.throws(()=>migrationTime(tx,canonical),/invalid-migration/);
+    }
+  }
 });
 
 test("relay consumes a coherent snapshot, then rejects repeats and stale source time", async () => {

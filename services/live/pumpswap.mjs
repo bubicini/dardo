@@ -1,3 +1,4 @@
+import { utils } from "@coral-xyz/anchor";
 import { PublicKey, SystemProgram } from "@solana/web3.js";
 import { PRICE_MAX } from "../../packages/sdk/quote.ts";
 
@@ -9,7 +10,10 @@ export const TOKEN = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
 export const TOKEN_2022 = new PublicKey("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
 const ATA = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
 const POOL = Buffer.from([241,154,109,4,17,177,109,188]);
-const MIGRATE = Buffer.from([155,234,231,146,236,158,162,30]);
+export const MIGRATION_LAYOUTS = Object.freeze([
+  Object.freeze({ tag: "9beae792ec9ea21e", mint: 2, pool: 9, quote: 14, amm: 8 }),
+  Object.freeze({ tag: "bbcb121fceedfe29", mint: 2, pool: 10, quote: 3, amm: 9 }),
+]);
 
 function check(condition, reason) {
   if (!condition) throw new Error(reason);
@@ -158,15 +162,19 @@ export function migrationTime(tx, expected) {
   check(tx && tx.meta && !tx.meta.err && Number.isSafeInteger(tx.blockTime) && tx.blockTime > 0, "invalid-migration");
   const message = tx.transaction.message;
   const keys = message.getAccountKeys({ accountKeysFromLookups: tx.meta.loadedAddresses });
-  const found = message.compiledInstructions.some(ix => {
-    const key = i => keys.get(ix.accountKeyIndexes[i]);
-    return keys.get(ix.programIdIndex)?.equals(PUMP)
-      && Buffer.from(ix.data).subarray(0, 8).equals(MIGRATE)
-      && key(2)?.equals(expected.base)
-      && key(9)?.equals(expected.pool)
-      && tx.meta.preBalances[ix.accountKeyIndexes[9]] === 0
-      && tx.meta.postBalances[ix.accountKeyIndexes[9]] > 0;
-  });
+  const inspect = (programIdIndex, indices, data) => {
+    const key = i => keys.get(indices[i]);
+    if (!keys.get(programIdIndex)?.equals(PUMP)) return false;
+    const layout = MIGRATION_LAYOUTS.find(l => Buffer.from(data).subarray(0,8).toString("hex") === l.tag);
+    if (!layout || indices.length <= Math.max(layout.pool, layout.quote, layout.amm, layout.mint)) return false;
+    const index = indices[layout.pool];
+    return key(layout.mint)?.equals(expected.base) && key(layout.pool)?.equals(expected.pool)
+      && key(layout.quote)?.equals(WSOL) && key(layout.amm)?.equals(AMM)
+      && tx.meta.preBalances[index] === 0 && tx.meta.postBalances[index] > 0;
+  };
+  const found = message.compiledInstructions.some(ix => inspect(ix.programIdIndex, ix.accountKeyIndexes, ix.data))
+    || (tx.meta.innerInstructions ?? []).some(group =>
+      group.instructions.some(ix => inspect(ix.programIdIndex, ix.accounts, utils.bytes.bs58.decode(ix.data))));
   check(found, "migration-proof-mismatch");
   return BigInt(tx.blockTime);
 }

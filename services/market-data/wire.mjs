@@ -1,7 +1,7 @@
 import { utils } from "@coral-xyz/anchor";
 import { PublicKey } from "@solana/web3.js";
 import { createHash } from "node:crypto";
-import { AMM, PUMP, WSOL, TOKEN, TOKEN_2022, associatedToken, canonicalPool } from "../live/pumpswap.mjs";
+import { AMM, PUMP, WSOL, TOKEN, TOKEN_2022, associatedToken, canonicalPool, MIGRATION_LAYOUTS } from "../live/pumpswap.mjs";
 
 export const TROLL = "5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2";
 export const TROLL_MIGRATION = "3LcJn6WuBNwYHyjx6AzntY15q4gKd6ou8qdVRJGLRAhbr4Lrm8AkGJUKiB2hPXUwDNa7EcRuLQJLzn4izxy6H2kJ";
@@ -15,10 +15,6 @@ const reconciledRevision = {
 const eventTags = { buy: Buffer.from([103,244,82,31,44,245,119,119]), sell: Buffer.from([62,47,55,10,165,3,220,42]) };
 const eventCpi = Buffer.from("e445a52e51cb9a1d", "hex");
 const eventAuthority = PublicKey.findProgramAddressSync([Buffer.from("__event_authority")], AMM)[0].toBase58();
-const migrations = [
-  { tag: Buffer.from([155,234,231,146,236,158,162,30]), mint: 2, pool: 9, quote: 14, amm: 8 },
-  { tag: Buffer.from([187,203,18,31,206,237,254,41]), mint: 2, pool: 10, quote: 3, amm: 9 },
-];
 const optionalTail = new Set([0, 16, 32, 48, 49, 57, 73, 81]);
 const metadataProgram = new PublicKey("metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s");
 const amm = AMM.toBase58();
@@ -83,7 +79,7 @@ export function migrationProof(tx, signature) {
     Number.isSafeInteger(tx.blockTime) && tx.blockTime > 0, "invalid-migration-receipt");
   return walk(tx).flatMap(ix => {
     if (ix.program !== PUMP.toBase58()) return [];
-    const layout = migrations.find(item => ix.data.subarray(0, 8).equals(item.tag));
+    const layout = MIGRATION_LAYOUTS.find(item => ix.data.subarray(0, 8).toString("hex") === item.tag);
     if (!layout || ix.accounts[layout.amm] !== amm || ix.accounts[layout.quote] !== wsol) return [];
     if (!asAddress(ix.accounts[layout.mint]) || ix.accounts[layout.mint] === wsol) return [];
     const expected = canonicalPool(new PublicKey(ix.accounts[layout.mint]));
