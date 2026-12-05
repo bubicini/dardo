@@ -13,7 +13,7 @@ const AMM=new PublicKey("pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA");
 const CLMM=new PublicKey("CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK");
 const TROLL=new PublicKey("5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2");
 const TROLL_POOL=new PublicKey("4w2cysotX6czaUGmmWg13hDpY4QEMG2CzeKYEQyK9Ama");
-test("H4.2c2 authenticated wallet proof and actual signed simulation against three source modes",async()=>{
+test("H4.3a owner lifecycle and exact signed simulation against three source modes",async()=>{
  assert.ok(process.env.DARDO_HYBRID_IDL&&process.env.DARDO_HYBRID_ELF);
  const gatewayModule=await import("../../services/hybrid/review-gateway.mjs");
  const reader=await import("../../services/hybrid/snapshot.mjs"),admission=await import("../../services/hybrid/admission.mjs"),sdk=await import("../../packages/sdk/hybrid.ts");
@@ -299,8 +299,54 @@ test("H4.2c2 authenticated wallet proof and actual signed simulation against thr
   assert.equal(after.orders.length,0);assert.equal(after.positions.length,1);assert.equal(after.pairs.length,1);
   assert.equal(after.reserved,1000n);assert.equal(after.traderNonce,nonce+2n);
   assert.equal(admission.keeperCandidates(after,other.publicKey).length,0);check();
+  // H4.3a: lifecycle review shares the same exact packet, fee, deployment
+  // and one-shot signed simulation boundary, but uses actual owner accounts.
   const exp=sdk.hybridOrderAddress(lp.publicKey,makerNonce+1n);
+  const lifecycle=gatewayModule.createHybridReviewGateway({connection,deploymentPin:pin,now:()=>nowMs,
+   readSnapshot:({owner:who,mint:requested,minContextSlot})=>{
+    assert.ok(requested.equals(mint));return get({owner:who,orders:[exp],positions:[position],pairs:[pair],minContextSlot});
+   }});
+  const lifecycleBody=(action,who,extra)=>({action,owner:who.publicKey.toBase58(),mint:mint.toBase58(),...extra});
+  const signedAction=(r,who)=>{const tx=Transaction.from(Buffer.from(r.unsignedWire,"base64"));tx.sign(who);return {id:r.id,digest:r.digest,signedWire:tx.serialize().toString("base64")};};
+  const unchanged=()=>{assert.ok(svm.getAccount(position));assert.ok(svm.getAccount(pair));assert.equal(value("hybridMasterVault",master,"reserved"),1000n);assert.equal(value("hybridTrader",makerTrader,"nextNonce"),makerNonce+1n);check();};
+  const place=lifecycleBody("place-order",lp,{side:"short",makerMargin:String(terms.makerMargin),makerLeverage:cap,takerMargin:String(terms.takerMargin),takerLeverage:cap,makerCap:"1000",takerCap:"1000",limitPrice:String(P),validForSlots:64,maxOpenFee:String(S),acceptCoClose:true});
+  await assert.rejects(lifecycle.prepare({...place,acceptCoClose:false}),/Invalid maker terms/);
+  await assert.rejects(lifecycle.prepare({...place,takerMargin:String(S)}),/InvalidPair/);
+  await assert.rejects(lifecycle.prepare({...place,maxOpenFee:"0"}),/RiskLimit: order terms/);
+  const placeReview=await lifecycle.prepare(place);
+  assert.equal(placeReview.review.address,exp.toBase58());
+  assert.equal(placeReview.review.terms.nonce,String(makerNonce+1n));
+  assert.equal(placeReview.review.escrow,String(terms.makerMargin+withOrder.orders[0].fee));
+  assert.equal(placeReview.review.coClose,true);
+  const placedSim=await lifecycle.validate(signedAction(placeReview,lp));
+  assert.equal(placedSim.validated,true);assert.equal(placedSim.executionAuthorized,false);
+  assert.equal(svm.getAccount(exp),null);unchanged();
+  await assert.rejects(lifecycle.validate(signedAction(placeReview,lp)),/Review missing or expired/);
+  const cp=lifecycleBody("close-position",owner,{address:position.toBase58(),minPayout:"0"});
+  await assert.rejects(lifecycle.prepare(lifecycleBody("close-position",other,{address:position.toBase58(),minPayout:"0"})),/Owner position unavailable/);
+  await assert.rejects(lifecycle.prepare({...cp,minPayout:String(1000n*S)}),/Minimum payout/);
+  const positionReview=await lifecycle.prepare(cp);
+  assert.equal(positionReview.review.profitCap,"1000");assert.equal(positionReview.review.coClose,false);
+  assert.equal(positionReview.review.reason,"VOLUNTARY");
+  assert.ok((await lifecycle.validate(signedAction(positionReview,owner))).validated);unchanged();
+  const pairBody=lifecycleBody("close-pair",owner,{address:pair.toBase58(),minPayout:"0",acceptCoClose:true});
+  await assert.rejects(lifecycle.prepare({...pairBody,acceptCoClose:false}),/Explicit atomic co-close consent/);
+  await assert.rejects(lifecycle.prepare(lifecycleBody("close-pair",other,{address:pair.toBase58(),minPayout:"0",acceptCoClose:true})),/Owner pair unavailable/);
+  const pairReview=await lifecycle.prepare(pairBody);
+  assert.equal(pairReview.review.coClose,true);assert.equal(pairReview.review.maker,lp.publicKey.toBase58());
+  assert.equal(pairReview.review.payout,pairReview.review.takerPayout);
+  assert.ok((await lifecycle.validate(signedAction(pairReview,owner))).validated);unchanged();
+  const makerReview=await lifecycle.prepare({...pairBody,owner:lp.publicKey.toBase58()});
+  assert.equal(makerReview.review.payout,makerReview.review.makerPayout);
+  assert.ok((await lifecycle.validate(signedAction(makerReview,lp))).validated);unchanged();
   await send(lp,[sdk.placeHybridOrder(market,registry.mode,lp.publicKey,{...terms,nonce:makerNonce+1n,expiresAtSlot:after.slot+1n})]);
+  const cancel=lifecycleBody("cancel-order",lp,{address:exp.toBase58()});
+  await assert.rejects(lifecycle.prepare({...cancel,owner:owner.publicKey.toBase58()}),/Owner order unavailable/);
+  const cancelReview=await lifecycle.prepare(cancel);
+  assert.equal(cancelReview.review.minimumReviewedRefund,String(svm.getAccount(exp).lamports));
+  assert.ok((await lifecycle.validate(signedAction(cancelReview,lp))).validated);
+  assert.ok(svm.getAccount(exp));check();
+  console.log("H43A_OWNER_LIFECYCLE_SIGNED_SIMULATION_PASS "+mode);
   // Discovery scans are mock transport over known SVM accounts; assert
   // filters and bounded context, then reread actual full account bytes.
   const lists=new Map([[189,[exp]],[170,[position]],[245,[pair]]]);
@@ -314,6 +360,11 @@ test("H4.2c2 authenticated wallet proof and actual signed simulation against thr
   now+=16n;svm.warpToSlot(after.slot+1n);clock();
   const stale=await get(discovered);assert.equal(stale.oracle.status,"Stale");assert.equal(stale.reserved,1000n);
   assert.throws(()=>admission.reviewHybridOpening(stale,request,{networkFeeBudget:1000000n}),/RiskLimit: oracle/);
+  await assert.rejects(lifecycle.prepare(cp),/Close oracle unavailable/);
+  await assert.rejects(lifecycle.prepare(place),/RiskLimit: oracle or market/);
+  const staleCancel=await lifecycle.prepare(cancel);
+  assert.ok((await lifecycle.validate(signedAction(staleCancel,lp))).validated);
+  assert.ok(svm.getAccount(exp));check();
   const expired=admission.keeperCandidates(stale,other.publicKey);
   assert.deepEqual(expired.map(x=>x.kind),["expire"]);await send(other,[expired[0].instruction]);
   assert.equal(svm.getAccount(exp),null);assert.ok(svm.getAccount(pair));assert.ok(svm.getAccount(position));
@@ -326,6 +377,10 @@ test("H4.2c2 authenticated wallet proof and actual signed simulation against thr
   await call(risk,"pauseHybridBucket",[],{config,master,bucket,authority:risk.publicKey});
   after=await get({positions:[position],pairs:[pair]});
   assert.equal(after.active,false);
+  const pausedOwnerClose=await lifecycle.prepare(cp);
+  assert.equal(pausedOwnerClose.review.reason,"CAP");
+  assert.ok((await lifecycle.validate(signedAction(pausedOwnerClose,owner))).validated);
+  assert.ok(svm.getAccount(position));check();
   const tasks=admission.keeperCandidates(after,other.publicKey);
   assert.deepEqual(tasks.map(x=>x.kind),["position","pair"]);
   for(const task of tasks)await send(other,[task.instruction]);
