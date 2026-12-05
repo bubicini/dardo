@@ -184,7 +184,7 @@ test("H4.2a exact reviewed packet, deployment pin and signed simulation against 
    }
    return batch(keys,opts);
   };
-  let feeValue=5000,simReject=false,simCount=0,nowMs=1000;
+  let feeValue=5000,simReject=false,simCount=0,nowMs=1000,omitOrder=false;
   connection.getLatestBlockhashAndContext=async()=>({context:{slot:Number(svm.getClock().slot)},value:{blockhash:svm.latestBlockhash(),lastValidBlockHeight:1000}});
   connection.getFeeForMessage=async()=>({context:{slot:Number(svm.getClock().slot)},value:feeValue});
   connection.getBlockHeight=async()=>1;
@@ -197,7 +197,7 @@ test("H4.2a exact reviewed packet, deployment pin and signed simulation against 
   };
   const gateway=gatewayModule.createHybridReviewGateway({connection,deploymentPin:pin,now:()=>nowMs,
    readSnapshot:({owner:who,mint:requested,minContextSlot})=>{
-    assert.ok(requested.equals(mint));return get({owner:who,orders:[order],minContextSlot});
+    assert.ok(requested.equals(mint));return get({owner:who,orders:omitOrder?[]:[order],minContextSlot});
    }});
   const body={owner:owner.publicKey.toBase58(),mint:mint.toBase58(),side:"long",margin:String(S/5n),leverage:cap,limitPrice:String(P),
    allowPair:true,allowVault:true,vaultProfitBps:"1",minProfitCap:"2000",minMatchedNotional:String(S*BigInt(cap)/10n),maxTotalOpenFee:String(S)};
@@ -234,6 +234,18 @@ test("H4.2a exact reviewed packet, deployment pin and signed simulation against 
   await assert.rejects(gateway.validate(payload(r6)),/Signed simulation rejected/);simReject=false;
   const r7=await gateway.prepare(pairOnly);deploymentBytes[45]^=1;
   await assert.rejects(gateway.validate(payload(r7)),/Deployment ELF mismatch/);deploymentBytes[45]^=1;
+  const r8=await gateway.prepare(pairOnly);
+  await assert.rejects(gateway.validate({...payload(r8),digest:"0".repeat(64)}),/Review digest mismatch/);
+  const r9=await gateway.prepare(pairOnly);omitOrder=true;
+  await assert.rejects(gateway.validate(payload(r9)),/Unfilled route|Route limits/);omitOrder=false;
+  const mixed=await gateway.prepare(body);
+  assert.deepEqual(mixed.review.legs.map(x=>x.kind),["pair","vault"]);
+  assert.equal(mixed.review.legs[0].coClose,true);assert.equal(mixed.review.legs[1].coClose,false);
+  assert.equal(mixed.review.legs[1].profitCap,String(S*BigInt(cap)/10n/10000n));
+  assert.equal(mixed.review.matchedNotional,String(S*BigInt(cap)/10n));
+  assert.equal((await gateway.validate(payload(mixed))).validated,true);
+  // Both signed simulations must leave the actual balances and accounts unchanged.
+  assert.ok(svm.getAccount(order));
   assert.equal(value("hybridTrader",trader,"nextNonce"),nonce);assert.equal(value("hybridMasterVault",master,"reserved"),0n);check();
   // Actual mixed route from the previously accepted admission test.
   await send(owner,plan.instructions);

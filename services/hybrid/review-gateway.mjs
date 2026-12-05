@@ -8,6 +8,7 @@ import {U64_MAX,PRICE_MAX} from "../../packages/sdk/quote.ts";
 import {reviewHybridOpening} from "./admission.mjs";
 export const HYBRID_ELF_SHA="ef34d7b211126a366d60c3dd0df8f62aeb4b6f82c7d658e82f93fd93ad6d1057";
 const GENESIS="EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
+const WSOL=new PublicKey("So11111111111111111111111111111111111111112");
 const LOADER=new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
 const PROGRAM_DATA=PublicKey.findProgramAddressSync([HYBRID_PROGRAM_ID.toBytes()],LOADER)[0];
 const req=(x,m)=>{if(!x)throw Error(m);};
@@ -79,7 +80,7 @@ function decodeSigned(wire,expected,owner){
  return tx;
 }
 async function fee(connection,message,context){
- const r=await connection.getFeeForMessage(message,{commitment:"confirmed",minContextSlot:context});
+ const r=await connection.getFeeForMessage(message,"confirmed");
  req(safeSlot(r.context.slot)&&r.context.slot>=context&&Number.isSafeInteger(r.value)&&r.value>0&&BigInt(r.value)<=FEE_BUDGET,"Network fee unavailable");
  return BigInt(r.value);
 }
@@ -90,8 +91,9 @@ export function createHybridReviewGateway({connection,readSnapshot,deploymentPin
  const pin=Object.freeze({...deploymentPin}),reviews=new Map();
  const clean=()=>{for(const [id,x] of reviews)if(x.deadline<=now())reviews.delete(id);};
  const snapshot=async(r,floor)=>{
+  const market=PublicKey.findProgramAddressSync([Buffer.from("market"),r.mint.toBytes(),WSOL.toBytes(),Buffer.from([1,0])],HYBRID_PROGRAM_ID)[0];
   const s=await readSnapshot({owner:r.owner,mint:r.mint,minContextSlot:floor});
-  req(s&&eq(s.owner,r.owner)&&safeSlot(s.context)&&s.context>=floor&&s.executionAuthorized===false&&["live","dual"].includes(s.mode),"Snapshot scope");
+  req(s&&eq(s.market,market)&&eq(s.owner,r.owner)&&safeSlot(s.context)&&s.context>=floor&&s.executionAuthorized===false&&["live","dual"].includes(s.mode),"Snapshot scope");
   return s;
  };
  async function prepare(body){
