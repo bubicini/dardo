@@ -8,7 +8,7 @@ export type HybridLeg = {
   makerMargin?: string; makerLeverage?: number; makerCap?: string; makerLimitPrice?: string; makerExpiry?: string;
 };
 export type HybridReview = {
-  id: string; digest: string; expiresAt: number; quoteMark: string; networkFee: string; unsignedWire: string; executionAuthorized: false;
+  id: string; digest: string; expiresAt: number; quoteMark: string; networkFee: string; unsignedWire: string; executionAuthorized: false; submissionRequested?: true;
   review: { owner: string; mint: string; market: string; mode: string; side: "long" | "short"; margin: string; leverage: number; limitPrice: string;
     sequence: string; expiresAtSlot: string; legs: HybridLeg[]; matchedNotional: string; vaultNotional: string; profitCap: string;
     openingFees: string; rent: string; networkFeeBudget: string; maxWalletDebit: string };
@@ -32,10 +32,23 @@ export type HybridLifecycleReview = Omit<HybridReview,"review"> & { review: Hybr
 type InventoryBase = { address: string; side: "long" | "short"; margin: string; leverage: number; notional: string; profitCap: string };
 export type HybridInventoryRow = InventoryBase & ({ kind: "position" | "pair"; entry: string } | { kind: "order"; escrow: string; limitPrice: string; expiresAtSlot: string });
 export type HybridInventory = { owner: string; mint: string; context: number; slot: string; oracleStatus: "Active" | "Reduce only" | "Warmup" | "Stale" | "Halted"; active: boolean; complete: false; rows: HybridInventoryRow[]; executionAuthorized: false };
-export function createHybridReviewClient(options: { fetcher?: typeof fetch; now?: () => number; connectedOwner: () => string | null }): {
+export type HybridReceipt = { owner:string; mint:string; reviewId:string; signature:string; state:"PENDING"|"PENDING_UNKNOWN"|"EXPIRED_UNRESOLVED"|"FINALIZED_OK"|"FINALIZED_ERR"; slot?:number };
+type ClientOptions = { fetcher?: typeof fetch; now?: () => number; connectedOwner: () => string | null };
+type ReviewResult = { validated: true; executionAuthorized: false; reviewId: string; context: number; unitsConsumed: number };
+type SignInput = { review: HybridReview | HybridLifecycleReview; acceptedDigest: string; acceptCoClose: boolean; signWire: (wire: string) => Promise<string> };
+type Client = {
   prepare(body: HybridOpeningRequest): Promise<HybridReview>;
   prepare(body: HybridLifecycleRequest): Promise<HybridLifecycleReview>;
   inventory(body: {owner: string; mint: string}): Promise<HybridInventory>;
-  signAndValidate(input: { review: HybridReview | HybridLifecycleReview; acceptedDigest: string; acceptCoClose: boolean; signWire: (wire: string) => Promise<string> }): Promise<{ validated: true; executionAuthorized: false; reviewId: string; context: number; unitsConsumed: number }>;
+  signAndValidate(input: SignInput): Promise<ReviewResult>;
   clear(): void;
 };
+type ExecutionClient = Client & {
+  prepareExecution(body: HybridOpeningRequest): Promise<HybridReview>;
+  prepareExecution(body: HybridLifecycleRequest): Promise<HybridLifecycleReview>;
+  signAndSubmit(input: SignInput & {acceptExecution:true}): Promise<ReviewResult & {receipt:HybridReceipt}>;
+  receipt(reviewId?:string|null):Promise<HybridReceipt|null>;
+  pendingReview():{owner:string;id:string}|null;
+};
+export function createHybridReviewClient(options: ClientOptions & {allowExecution:true}):ExecutionClient;
+export function createHybridReviewClient(options: ClientOptions & {allowExecution?:false}):Client;
