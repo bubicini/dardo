@@ -207,6 +207,54 @@ function reconciledAmounts(payload, tail, target) {
     vaultQuote: String(vaultQuote), buyback: String(buyback) };
 }
 
+// Display-only proof for the native SOL hop of a documented pool-to-pool
+// multi-hop route. No event-only admission; the exact SPL movements must match.
+function reconciledMultiAmounts(payload,tail,market,target,side){
+ const {parent}=target,{accounts,data}=parent,buy=side==="buy";
+ assert(data.length===24&&accounts.length>=21&&(accounts.length-16)%5===0&&target.events.length===1&&!target.ambiguous,"unsupported-hop-layout");
+ const hops=[];for(let i=16;i<accounts.length;i+=5)hops.push(accounts.slice(i,i+5));
+ assert(new Set(hops.map(h=>h[2])).size===hops.length,"unsupported-hop-layout");
+ const pos=buy?0:hops.length-1,h=hops[pos];
+ assert(h[0]===market.mint&&h[1]===wsol&&h[2]===market.pool&&payload.length-tail===89,"unsupported-hop-layout");
+ assert(accounts[3]===String(canonicalPool(new PublicKey(market.mint),new PublicKey(market.tokenProgram??tokenProgram)).global)&&accounts[7]===tokenProgram,"historical-swap-account-layout");
+ const user=accounts[0],quoteAccount=accounts[buy?1:2],pool=h[2],baseVault=h[3],quoteVault=h[4],baseProgram=market.tokenProgram??tokenProgram;
+ const neighbor=hops.length===1?null:hops[buy?1:pos-1];
+ if(neighbor)assert(neighbor[1]===market.mint,"unsupported-hop-layout");
+ const peer=neighbor?neighbor[4]:accounts[buy?2:1],peerSigner=neighbor?neighbor[2]:user;
+ const base=payload.readBigUInt64LE(8),a=payload.readBigUInt64LE(56),b=payload.readBigUInt64LE(104),eventVault=payload.readBigUInt64LE(96);
+ const lp=payload.readBigUInt64LE(72),protocol=payload.readBigUInt64LE(88),creator=payload.readBigUInt64LE(344),buyback=payload.readBigUInt64LE(tail+24);
+ const holder=payload.readBigUInt64LE(tail+65),cashback=payload.readBigUInt64LE(tail+8);
+ assert(base>0n&&buyback<=protocol&&cashback===0n&&(!holder||holder===creator)&&(!neighbor||lp===0n&&creator===0n),"unsupported-swap-fee-mode");
+ const fee=lp+protocol+creator,candidates=[];
+ for(const [gross,userAmount] of [[a,b],[b,a]]){
+  if(gross<=0n||userAmount<=0n||eventVault!==(buy?gross+lp:gross-lp)||userAmount!==(buy?gross+fee:gross-fee))continue;
+  if(buy&&userAmount>data.readBigUInt64LE(8)||!buy&&userAmount<data.readBigUInt64LE(16))continue;
+  const expected=new Map(),key=(from,to,signer,program)=>[from,to,signer,program].join(":");
+  const leg=(from,to,signer,program,amount,mint,decimals)=>{
+   if(amount<=0n)return;
+   const k=key(from,to,signer,program);assert(!expected.has(k),"ambiguous-swap-cpi");
+   expected.set(k,{amount,mint,decimals});
+  };
+  leg(buy?baseVault:peer,buy?peer:baseVault,buy?pool:peerSigner,baseProgram,base,market.mint,market.decimals);
+  leg(buy?quoteAccount:quoteVault,buy?quoteVault:quoteAccount,buy?user:pool,tokenProgram,buy?userAmount-buyback:userAmount,wsol,9);
+  leg(buy?quoteAccount:quoteVault,accounts[6],buy?user:pool,tokenProgram,buyback,wsol,9);
+  const touches=ix=>[baseVault,quoteVault,quoteAccount].some(x=>ix.accounts.includes(x));
+  if(target.nestedTokenCalls.some(touches))continue;
+  let ok=true;
+  for(const ix of target.tokenCalls){
+   if(!touches(ix))continue;
+   const checked=ix.data[0]===12;
+   if(!(checked||ix.data[0]===3)||ix.data.length!==(checked?10:9)||ix.accounts.length!==(checked?4:3)){ok=false;break;}
+   const match=expected.get(key(ix.accounts[0],ix.accounts[checked?2:1],ix.accounts[checked?3:2],ix.program));
+   if(!match||checked&&(ix.accounts[1]!==match.mint||ix.data[9]!==match.decimals)){ok=false;break;}
+   const n=ix.data.readBigUInt64LE(1);if(!n||n>match.amount){ok=false;break;}match.amount-=n;
+  }
+  if(ok&&[...expected.values()].every(x=>x.amount===0n)&&!candidates.some(x=>x.quote===gross))candidates.push({base,quote:gross,instruction:"multi_hop_swap",userQuote:String(userAmount),vaultQuote:String(buy?userAmount-buyback:userAmount+buyback),buyback:String(buyback)});
+ }
+ assert(candidates.length===1,"swap-cpi-amount-mismatch");
+ return candidates[0];
+}
+
 function swapEvent(payload, side, market, user, target, receiptSlot, revision) {
   // Pump public IDLs df5013e (2025-04) and 224aad7 (2025-07):
   // original 304-byte event, then 352 bytes with creator fee fields.
@@ -234,7 +282,7 @@ function swapEvent(payload, side, market, user, target, receiptSlot, revision) {
   // The new revision is not allowed to fall back to unproved event fields.
   // Standard zero-virtual/no-holder/no-cashback swaps only, exact IDL tail.
   if(candidate) {
-    assert(!target.multi && extra===89,"unsupported-event-layout");
+    assert((!target.multi||target.historicalObservation)&&extra===89,"unsupported-event-layout");
     const feeMode={virtual:String((payload.readBigInt64LE(tail+40)<<64n)|payload.readBigUInt64LE(tail+32)),
       cashbackBps:String(payload.readBigUInt64LE(tail)),cashback:String(payload.readBigUInt64LE(tail+8)),
       holderBps:String(payload.readBigUInt64LE(tail+57)),holder:String(payload.readBigUInt64LE(tail+65)),
@@ -247,15 +295,14 @@ function swapEvent(payload, side, market, user, target, receiptSlot, revision) {
   const reviewed = reviewedAmm(revision, receiptSlot);
   // Historical display is deliberately independent of the deployed execution revision.
   // The exact known event and SPL CPI amounts must still reconcile; no event-only fallback.
-  const reconciled = (reviewed || candidate || target.historicalObservation) && !target.multi;
-  if(target.historicalObservation)assert(!target.multi,"unsupported-hop-layout");
+  const reconciled = ((reviewed || candidate || target.historicalObservation) && !target.multi)||(target.multi&&target.historicalObservation);
   assert(optionalTail.has(extra) || (extra === 89 && reconciled), "unsupported-event-layout");
   let base = payload.readBigUInt64LE(8), quote = payload.readBigUInt64LE(56), evidence;
   if (reconciled) {
     assert(!target.ambiguous, "ambiguous-swap-cpi");
-    try { evidence = reconciledAmounts(payload, tail, target); }
+    try { evidence = target.multi?reconciledMultiAmounts(payload,tail,market,target,side):reconciledAmounts(payload, tail, target); }
     catch (error) {
-      error.swapInstruction = target.trade.name;
+      error.swapInstruction = target.trade?.name??"multi_hop_swap";
       error.amountProof = Object.fromEntries([["base", 8], ["eventQuote", 56], ["lpFee", 72], ["protocolFee", 88],
         ["eventVault", 96], ["eventUser", 104], ["creatorFee", 344],
         ...(extra >= 32 ? [["buyback", tail + 24]] : [])].map(([field, offset]) => [field, String(payload.readBigUInt64LE(offset))]));
@@ -359,7 +406,7 @@ export function decodeSwaps(tx, signature, market, order, revision, { virtualObs
     stack.set(ix.depth, ix);
     if (tokenPrograms.has(ix.program)) for (const invocation of stack.values()) {
       const target = swaps.get(invocation);
-      if (target && !target.multi) (invocation === parent ? target.tokenCalls : target.nestedTokenCalls).push(ix);
+      if (target && (!target.multi||target.historicalObservation)) (invocation === parent ? target.tokenCalls : target.nestedTokenCalls).push(ix);
     }
     if (ix.program !== amm) continue;
     if (ix.data.subarray(0, 8).equals(eventCpi)) {
@@ -392,7 +439,7 @@ export function decodeSwaps(tx, signature, market, order, revision, { virtualObs
       const hop = [market.mint, wsol, market.pool, expected.baseVault.toBase58(), expected.quoteVault.toBase58()];
       assert(remaining.length % 5 === 0 && remaining.some((_, index) => index % 5 === 0 && hop.every((key, i) => remaining[index + i] === key)),
         "unsupported-hop-layout");
-      swaps.set(ix, { multi: true, events: [] });
+      swaps.set(ix, { multi: true, historicalObservation, virtualObservation, parent:ix, tokenCalls:[],nestedTokenCalls:[],events: [] });
       continue;
     }
     if (ix.accounts[0] !== market.pool) continue;
