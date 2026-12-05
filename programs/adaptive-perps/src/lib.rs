@@ -6,10 +6,10 @@ pub mod risk;
 pub mod state;
 
 use instructions::markets::*;
-use instructions::{custody::*, hybrid::*, hybrid_trade::*, oracle::*, session::*, trade::*};
+use instructions::{custody::*, hybrid::*, hybrid_pair::*, hybrid_trade::*, oracle::*, session::*, trade::*};
 use state::{
     custody::{CloseIntent, OpenIntent, TradeSide, ProfitLimits},
-    hybrid::HybridLimits,
+    hybrid::{HybridLimits, PairOrderTerms},
     oracle::{PriceUpdate, SourceNetwork},
 };
 
@@ -257,6 +257,26 @@ pub mod adaptive_perps {
 
     pub fn settle_hybrid_position(ctx: Context<FinishHybridPosition>, nonce: u64) -> Result<()> {
         instructions::hybrid_trade::settle_hybrid_position(ctx, nonce)
+    }
+
+    pub fn place_hybrid_order(ctx: Context<PlaceHybridOrder>, terms: PairOrderTerms) -> Result<()> {
+        instructions::hybrid_pair::place_hybrid_order(ctx, terms)
+    }
+
+    pub fn cancel_hybrid_order(ctx: Context<CancelHybridOrder>) -> Result<()> {
+        instructions::hybrid_pair::cancel_hybrid_order(ctx)
+    }
+
+    pub fn fill_hybrid_order(ctx: Context<FillHybridOrder>, intent: OpenIntent, expected_cap: u64) -> Result<()> {
+        instructions::hybrid_pair::fill_hybrid_order(ctx, intent, expected_cap)
+    }
+
+    pub fn close_hybrid_pair(ctx: Context<FinishHybridPair>, intent: CloseIntent) -> Result<()> {
+        instructions::hybrid_pair::close_hybrid_pair(ctx, intent)
+    }
+
+    pub fn settle_hybrid_pair(ctx: Context<FinishHybridPair>) -> Result<()> {
+        instructions::hybrid_pair::settle_hybrid_pair(ctx)
     }
 
     pub fn initialize_probe(ctx: Context<InitializeProbe>) -> Result<()> {

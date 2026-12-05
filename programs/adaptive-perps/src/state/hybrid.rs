@@ -180,3 +180,72 @@ pub struct HybridSettled {
     pub payout: u64,
     pub reason: super::custody::CloseReason,
 }
+
+pub const HYBRID_ORDER: &[u8] = b"hybrid-order";
+pub const HYBRID_PAIR: &[u8] = b"hybrid-pair";
+
+/// Entire bilateral contract is committed by the maker. Taker signs the
+/// immutable order address and its own price, fee, nonce and cap limits.
+/// Both sides explicitly accept atomic co-close; no partial fill in H3.0.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, InitSpace)]
+pub struct PairOrderTerms {
+    pub nonce: u64,
+    pub maker_side: TradeSide,
+    pub maker_margin: u64,
+    pub maker_leverage: u8,
+    pub taker_margin: u64,
+    pub taker_leverage: u8,
+    pub maker_cap: u64,
+    pub taker_cap: u64,
+    pub limit_price: u128,
+    pub expires_at_slot: u64,
+    pub atomic_close_consent: bool,
+}
+#[account]
+#[derive(InitSpace)]
+pub struct HybridOrder {
+    pub bucket: Pubkey,
+    pub trader: Pubkey,
+    pub maker: Pubkey,
+    pub terms: PairOrderTerms,
+    pub notional: u64,
+    pub fee: u64,
+    pub bump: u8,
+}
+#[account]
+#[derive(InitSpace)]
+pub struct HybridPair {
+    pub bucket: Pubkey,
+    pub order: Pubkey,
+    pub maker: Pubkey,
+    pub taker: Pubkey,
+    pub terms: PairOrderTerms,
+    pub taker_nonce: u64,
+    pub entry: u128,
+    pub notional: u64,
+    pub fee: u64,
+    pub bump: u8,
+}
+#[event]
+pub struct HybridPairOpened {
+    pub bucket: Pubkey,
+    pub pair: Pubkey,
+    pub maker: Pubkey,
+    pub taker: Pubkey,
+    pub notional: u64,
+    pub entry: u128,
+    pub maker_cap: u64,
+    pub taker_cap: u64,
+}
+#[event]
+pub struct HybridPairSettled {
+    pub bucket: Pubkey,
+    pub pair: Pubkey,
+    pub maker: Pubkey,
+    pub taker: Pubkey,
+    pub mark: u128,
+    pub maker_pnl: i128,
+    pub maker_payout: u64,
+    pub taker_payout: u64,
+    pub fee: u64,
+}

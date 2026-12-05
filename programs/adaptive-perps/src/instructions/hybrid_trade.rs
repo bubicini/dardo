@@ -12,15 +12,15 @@ use super::{
     oracle::{read_mark, devnet_pilot_market, devnet_pilot_limits, UsableMark},
 };
 
-const MIN_MARGIN: u64 = 10_000_000;
-const TERMS: TradeTerms = TradeTerms { cap: 0, open_bps: 6, close_bps: 6, ko_bps: 8500, reward_cap: 0 };
+pub(super) const MIN_MARGIN: u64 = 10_000_000;
+pub(super) const TERMS: TradeTerms = TradeTerms { cap: 0, open_bps: 6, close_bps: 6, ko_bps: 8500, reward_cap: 0 };
 
-fn backed(account: &AccountInfo, liability: u64) -> Result<()> {
+pub(super) fn backed(account: &AccountInfo, liability: u64) -> Result<()> {
     let rent = Rent::get()?.minimum_balance(account.data_len());
     require!(account.lamports().checked_sub(rent).is_some_and(|x| x >= liability), HybridError::Insolvent);
     Ok(())
 }
-fn move_sol<'info>(from: &AccountInfo<'info>, to: &AccountInfo<'info>, amount: u64) -> Result<()> {
+pub(super) fn move_sol<'info>(from: &AccountInfo<'info>, to: &AccountInfo<'info>, amount: u64) -> Result<()> {
     if amount == 0 { return Ok(()); }
     require_keys_neq!(*from.key, *to.key, CustodyError::InvalidDestination);
     backed(from, amount)?;
@@ -29,21 +29,21 @@ fn move_sol<'info>(from: &AccountInfo<'info>, to: &AccountInfo<'info>, amount: u
     to.add_lamports(amount)?;
     Ok(())
 }
-fn transfer_in<'info>(owner:&Signer<'info>,system:&Program<'info,System>,to:AccountInfo<'info>,amount:u64)->Result<()> {
+pub(super) fn transfer_in<'info>(owner:&Signer<'info>,system:&Program<'info,System>,to:AccountInfo<'info>,amount:u64)->Result<()> {
     if amount==0{return Ok(());}
     system_program::transfer(CpiContext::new(system.to_account_info(),system_program::Transfer{
         from:owner.to_account_info(),to
     }),amount)
 }
-fn verify(master: &Account<HybridMasterVault>, margin: &Account<HybridMarginVault>,
+pub(super) fn verify(master: &Account<HybridMasterVault>, margin: &Account<HybridMarginVault>,
     treasury: &Account<HybridTreasury>, bucket: &Account<HybridMarketBucket>) -> Result<()> {
     verify_master(master)?;
     require!(master.free_capacity().is_some() && bucket.reserved <= master.reserved &&
-        bucket.paired_notional == 0, HybridError::ProtectedCapacity);
+        bucket.paired_notional <= bucket.long_oi && bucket.paired_notional <= bucket.short_oi, HybridError::ProtectedCapacity);
     backed(&margin.to_account_info(), margin.locked)?;
     backed(&treasury.to_account_info(), treasury.accrued)
 }
-fn priced(feed: &AccountInfo, book: &MarketBook, opening: bool, intent: Option<(u64,u64)>) -> Result<UsableMark> {
+pub(super) fn priced(feed: &AccountInfo, book: &MarketBook, opening: bool, intent: Option<(u64,u64)>) -> Result<UsableMark> {
     let clock = Clock::get()?;
     let p = read_mark(feed, book.market, &clock, opening, book.max_leverage)?;
     if let Some((sequence, deadline)) = intent {
@@ -52,7 +52,7 @@ fn priced(feed: &AccountInfo, book: &MarketBook, opening: bool, intent: Option<(
     }
     Ok(p)
 }
-fn policy_fits(bucket: &HybridMarketBucket, p: &ProfitLimits) -> bool {
+pub(super) fn policy_fits(bucket: &HybridMarketBucket, p: &ProfitLimits) -> bool {
     let b = &bucket.limits;
     valid_profit_limits(p) && p.max_position_notional <= b.max_position_notional &&
         p.max_position_reserve <= b.max_position_reserve && p.max_total_reserved <= b.max_total_reserved &&

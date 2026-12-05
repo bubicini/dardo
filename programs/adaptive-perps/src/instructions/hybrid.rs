@@ -143,4 +143,5 @@ pub enum HybridError {
     #[msg("Withdrawal would consume protected or reserved capital")] ProtectedCapacity,
     #[msg("Market identity does not match")] InvalidMarket,
     #[msg("Invalid market risk ceilings")] InvalidLimits,
+    #[msg("Invalid or unfunded paired order terms")] InvalidPair,
 }

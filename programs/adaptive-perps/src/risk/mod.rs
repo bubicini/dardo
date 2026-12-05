@@ -256,3 +256,21 @@ mod tests {
         assert_eq!(leverage_limit(thin, Side::Short, sol, sol), 10);
     }
 }
+
+// Paired positions are backed by the opposing escrow, not Master Vault
+// reservations. Preserve both legs' source/age/volatility and gross OI
+// budgets. No independent LP reserve is reduced or credited.
+pub fn paired_allowed(m: MarketRisk, n:u64, maker_cap:u64, taker_cap:u64,
+    maker_leverage:u8, taker_leverage:u8, l:&ProfitLimits) -> bool {
+    if !valid_profit_limits(l) || !m.healthy || n==0 || n>l.max_position_notional ||
+        maker_cap==0 || taker_cap==0 || maker_cap>l.max_position_reserve || taker_cap>l.max_position_reserve ||
+        m.depth<l.min_depth || m.age<l.min_age || m.volatility_bps>l.max_volatility_bps {return false;}
+    for leverage in [maker_leverage,taker_leverage] {
+        if leverage==0 || leverage>l.max_leverage.min(m.global_cap).min(m.market_cap).min(m.source_cap) {return false;}
+        let Some((_,_,age,vol,_))=TIERS.iter().copied().find(|t| leverage<=t.0) else {return false;};
+        if m.age<age || m.volatility_bps>vol {return false;}
+    }
+    let long=u128::from(m.long_oi)+u128::from(n);
+    let short=u128::from(m.short_oi)+u128::from(n);
+    long+short<=u128::from(l.max_gross_oi) && long.abs_diff(short)<=u128::from(l.max_skew)
+}
