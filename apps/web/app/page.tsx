@@ -1,6 +1,6 @@
 import LocalInspector from "./inspect/page";
 import { LiveShell } from "./r07/live-shell";
-import { hybridMarketMints } from "./api/hybrid/config";
+import { hybridMarketMints, hybridExecutionEnabled } from "./api/hybrid/config";
 
 export const metadata = {
   title: "Dardo — Trade the long tail",
@@ -15,5 +15,5 @@ export default function Home({
 }) {
   if (process.env.DARDO_LOCAL_READS === "1")
     return <LocalInspector searchParams={searchParams} />;
-  return <LiveShell hybridMints={hybridMarketMints()} />;
+  return <LiveShell hybridMints={hybridMarketMints()} hybridExecution={hybridExecutionEnabled()} />;
 }
