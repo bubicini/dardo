@@ -1,6 +1,7 @@
 import "server-only";
 import { constants, openSync, fstatSync, readFileSync, closeSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { createHash } from "node:crypto";
 import { privateRpcConfig } from "../terminal/upstream";
 import { parseHybridManifest } from "../../../../../services/hybrid/manifest.mjs";
 
@@ -25,11 +26,12 @@ function load() {
   try {
     const manifest = parseHybridManifest(JSON.parse(localFile(process.env.DARDO_HYBRID_MANIFEST, 32768).toString("utf8")));
     const idlBytes = localFile(process.env.DARDO_HYBRID_IDL, 1_048_576);
+    if (createHash("sha256").update(idlBytes).digest("hex") !== "7fd1fbd75a58d0242017b70136778f0a7d4a49e2ef459997dca639172c9f8348") return null;
     return { rpc, origin, manifest, idlBytes };
   } catch { return null; }
 }
 let config: ReturnType<typeof load> | undefined;
-export function hybridConfig() { return config ?? (config = load()); }
+export function hybridConfig() { return config === undefined ? (config = load()) : config; }
 export function hybridMarketMints(): string[] {
   return hybridConfig()?.manifest.markets.map(m => m.mint.toBase58()) ?? [];
 }
