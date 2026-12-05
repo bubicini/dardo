@@ -40,13 +40,15 @@ async function verifyDeployment(connection,pin,minContextSlot,expectedElf){
  req(hash(d.subarray(45,45+pin.elfLength))===expectedElf&&d.subarray(45+pin.elfLength).every(x=>x===0),"Deployment ELF mismatch");
  return {slot:pin.slot,context:context.slot,elfSha:expectedElf};
 }
-function normalize(body){
- fields(body,["owner","mint","side","margin","leverage","limitPrice","allowPair","allowVault","vaultProfitBps","minProfitCap","minMatchedNotional","maxTotalOpenFee"]);
+function normalize(body,release=false){
+ const absolute=release&&Object.hasOwn(body,"vaultProfitReserve");
+ fields(body,["owner","mint","side","margin","leverage","limitPrice","allowPair","allowVault",absolute?"vaultProfitReserve":"vaultProfitBps","minProfitCap","minMatchedNotional","maxTotalOpenFee"]);
+ if(absolute)req(body.allowVault===true&&body.allowPair===false,"Absolute reserve requires vault-only route");
  req(["long","short"].includes(body.side)&&Number.isInteger(body.leverage)&&body.leverage>=1&&body.leverage<=100&&typeof body.allowPair==="boolean"&&typeof body.allowVault==="boolean"&&(body.allowPair||body.allowVault),"Invalid route terms");
- const margin=int(body.margin),limitPrice=int(body.limitPrice,PRICE_MAX),vaultProfitBps=int(body.vaultProfitBps,10000n);
- req(margin>=10000000n&&limitPrice>0n&&(!body.allowVault||vaultProfitBps>0n),"Invalid route size");
+ const margin=int(body.margin),limitPrice=int(body.limitPrice,PRICE_MAX),vaultProfitBps=absolute?null:int(body.vaultProfitBps,10000n),vaultProfitReserve=absolute?int(body.vaultProfitReserve):null;
+ req(margin>=10000000n&&limitPrice>0n&&(!body.allowVault||(absolute?vaultProfitReserve>0n:vaultProfitBps>0n)),"Invalid route size");
  return Object.freeze({owner:key(body.owner),mint:key(body.mint),side:body.side,margin,leverage:body.leverage,limitPrice,
-  allowPair:body.allowPair,allowVault:body.allowVault,vaultProfitBps,minProfitCap:int(body.minProfitCap),minMatchedNotional:int(body.minMatchedNotional),maxTotalOpenFee:int(body.maxTotalOpenFee)});
+  allowPair:body.allowPair,allowVault:body.allowVault,vaultProfitBps,vaultProfitReserve,minProfitCap:int(body.minProfitCap),minMatchedNotional:int(body.minMatchedNotional),maxTotalOpenFee:int(body.maxTotalOpenFee)});
 }
 function normalizeLifecycle(body){
  const base=["action","owner","mint"];
@@ -87,7 +89,7 @@ function descriptionFor(s,r,plan,intent,v2,release=false){
 }
 function requestFor(r,intent){
  return {side:r.side,margin:r.margin,leverage:r.leverage,intent,allowPair:r.allowPair,allowVault:r.allowVault,minProfitCap:r.minProfitCap,minMatchedNotional:r.minMatchedNotional,maxTotalOpenFee:r.maxTotalOpenFee,
- vaultProfitCap:margin=>margin*BigInt(r.leverage)*r.vaultProfitBps/10000n};
+ vaultProfitCap:margin=>r.vaultProfitReserve??margin*BigInt(r.leverage)*r.vaultProfitBps/10000n};
 }
 function describe(s,r,plan,intent){
  let nonce=intent.nonce;
@@ -180,7 +182,7 @@ function gateway({connection,readSnapshot,deploymentPin,now=Date.now,submitRevie
  }
  async function prepare(body,execute=false){
   req(!execute||submitReviewed,"Submission disabled");
-  const r=body&&Object.hasOwn(body,"action")?normalizeLifecycle(body):normalize(body);clean();req(reviews.size<MAX_REVIEWS,"Review capacity");
+  const r=body&&Object.hasOwn(body,"action")?normalizeLifecycle(body):normalize(body,release);clean();req(reviews.size<MAX_REVIEWS,"Review capacity");
   const deployment=await verifyPin(connection,pin);
   const s=await snapshot(r,deployment.context);
   checkOpening(s,r,execute);
