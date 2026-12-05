@@ -289,8 +289,8 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
     const { decimals, mark, depth, base: reserve, sol, embeddedMetadata } = snapshotValues;
     assert(includeMetadata || decimals === market.decimals, "market-decimals-changed");
     return { ...market, ...(includeMetadata ? tokenMetadata(values[6], market.mint, embeddedMetadata) : {}), decimals,
-      tokenProgram: String(expected.baseProgram), poolMode: snapshotValues.poolMode ?? "standard-observation",
-      reference: { price: String(mark), depth: String(depth), base: String(reserve), quote: String(sol), slot: snapshot.context.slot } };
+      supply: String(values[1].data.readBigUInt64LE(36)), tokenProgram: String(expected.baseProgram), poolMode: snapshotValues.poolMode ?? "standard-observation",
+      reference: { price: String(mark), depth: String(depth), base: String(reserve), quote: String(sol), slot: snapshot.context.slot, observedAt: Date.now() } };
   }
 
   async function register(proof, checked) {
