@@ -66,7 +66,7 @@ export function Trade({
             </div>
             {nativeChart ?? <Chart {...chart} />}
           </section>
-          {hybridMode ? <section className="panel hybrid-position-note"><b>Positions</b><p className="muted tiny">Hybrid positions are not exposed in this simulation-only review.</p></section> : !watchOnly && <Positions {...positions} />}
+          {hybridMode ? <section className="panel hybrid-position-note"><b>Positions</b><p className="muted tiny">Open Positions & maker orders in the private trade ticket to load your verified accounts. No live orders are submitted.</p></section> : !watchOnly && <Positions {...positions} />}
         </div>
         {hybridMode ? hybridTicket : !watchOnly && <Ticket {...ticket} />}
       </div>
