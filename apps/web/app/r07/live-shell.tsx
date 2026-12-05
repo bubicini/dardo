@@ -27,7 +27,7 @@ import "./r07.css";
 
 const executionMint = DEFAULT_MINT;
 
-export function LiveShell({ hybridMints = [] }: { hybridMints?: string[] } = {}) {
+export function LiveShell({ hybridMints = [], hybridExecution = false }: { hybridMints?: string[]; hybridExecution?: boolean } = {}) {
   const { view, navigate } = useNavigation();
   const terminal = useTerminal();
   const catalog = useCatalog(terminal.mint);
@@ -254,8 +254,8 @@ export function LiveShell({ hybridMints = [] }: { hybridMints?: string[] } = {})
           </time>}
         </div>}
         <Trade active={view === "trade"} openInterest={state ? compactSol(state.longOi + state.shortOi) : "—"}
-          health={hybridMode ? "Private review" : watchOnly ? "Watch only" : health} watchOnly={watchOnly}
-          hybridMode={hybridMode} hybridTicket={hybridMode && view === "trade" ? <HybridReviewTicket key={terminal.mint} mint={terminal.mint} session={wallet.session} assertCurrent={wallet.assertCurrent} connect={() => setPicking(true)} disabled={terminal.busy || terminal.pending || wallet.switching} /> : undefined}
+          health={hybridMode ? (hybridExecution ? "Private Devnet" : "Private review") : watchOnly ? "Watch only" : health} watchOnly={watchOnly}
+          hybridMode={hybridMode} hybridTicket={hybridMode && view === "trade" ? <HybridReviewTicket allowExecution={hybridExecution} key={terminal.mint} mint={terminal.mint} session={wallet.session} assertCurrent={wallet.assertCurrent} connect={() => setPicking(true)} disabled={terminal.busy || terminal.pending || wallet.switching} /> : undefined}
           picker={{ active: view === "trade", market, markets, onSelect: selectMarket, onResolve: catalog.resolve, lookup: catalog.lookup }}
           nativeChart={<NativeChart key={market.mint} mint={market.mint ?? executionMint} active={view === "trade"} overlays={overlays} marks={state?.oracleMarks} markStatus={stale ? "Stale" : state?.oracle.status} capBasis={capBasis} />}
           chart={{ active: view === "trade", market, candles: [], depthRows: [],
