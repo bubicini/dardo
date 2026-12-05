@@ -140,6 +140,9 @@ export async function POST(request: NextRequest) {
       (input.params?.[1]?.sigVerify === true ? "signed-simulation" : "unsigned-simulation") : input.method;
     const candidate = (body as { id?: unknown } | null)?.id;
     if (typeof candidate === "string" && /^[\w-]{1,64}$/.test(candidate) || validSlot(candidate)) id = candidate;
+    if (process.env.DARDO_HYBRID_ONLY === "1" && input?.method === "sendTransaction") {
+      return Response.json({ jsonrpc: "2.0", id, error: { code: -32000, message: "legacy_submission_disabled" } }, { status: 403, headers });
+    }
     const result = await gateway(body, AbortSignal.any([request.signal, AbortSignal.timeout(14_000)]), mint);
     if (operation === "signed-simulation" || operation === "unsigned-simulation") {
       const failure = (result.result as { value?: { err?: unknown } } | null)?.value?.err;
