@@ -123,7 +123,7 @@ export function createHybridReviewGateway({connection,readSnapshot,deploymentPin
  const snapshot=async(r,floor)=>{
   const market=PublicKey.findProgramAddressSync([Buffer.from("market"),r.mint.toBytes(),WSOL.toBytes(),Buffer.from([1,0])],HYBRID_PROGRAM_ID)[0];
   const s=await readSnapshot({owner:r.owner,mint:r.mint,minContextSlot:floor});
-  req(s&&eq(s.market,market)&&eq(s.owner,r.owner)&&safeSlot(s.context)&&s.context>=floor&&s.executionAuthorized===false&&["live","dual"].includes(s.mode),"Snapshot scope");
+  req(s&&eq(s.market,market)&&eq(s.owner,r.owner)&&safeSlot(s.context)&&s.context>=floor&&s.executionAuthorized===false&&!s.riskV2&&["live","dual"].includes(s.mode),"Snapshot scope");
   return s;
  };
  async function inventory(body){
