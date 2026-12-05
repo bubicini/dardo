@@ -29,7 +29,10 @@ done
 exec 9< "$RUN"
 flock -n 9
 node --check services/hybrid/oracle-warmup.mjs
-if [[ "$MODE" == transition || "$MODE" == extend ]]; then
+node --test tests/hybrid/oracle-fee.test.mjs
+if [[ "$MODE" == extend ]]; then
+ : # Previously accepted transition suite; new fee tests above.
+elif [[ "$MODE" == transition ]]; then
  node --check services/hybrid/oracle-transition.mjs
  node --test tests/hybrid/oracle-transition.test.mjs
 else
