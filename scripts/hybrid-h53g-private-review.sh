@@ -51,6 +51,13 @@ case "$1" in
   node --check services/market-data/replay-h53h-arguments.mjs
   node --experimental-strip-types services/market-data/replay-h53h-arguments.mjs
   ;;
+ --diagnose-amount-resume)
+  test ! -L "$KEEPER/review-market-worker.lock"
+  exec 7>"$KEEPER/review-market-worker.lock"; flock -n 7
+  # FX fairness regression was accepted on bbbe158; only check changed CLI.
+  node --check services/market-data/diagnose-h53h-exclusions.mjs
+  node --experimental-strip-types services/market-data/diagnose-h53h-exclusions.mjs amount
+  ;;
  --diagnose-amount)
   test ! -L "$KEEPER/review-market-worker.lock"
   exec 7>"$KEEPER/review-market-worker.lock"; flock -n 7

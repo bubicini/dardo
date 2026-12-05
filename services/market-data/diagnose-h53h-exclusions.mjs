@@ -30,7 +30,7 @@ try {
   await rpc("getGenesisHash", [], 4);
   for (const expected of receipts) {
     const tx = await rpc("getTransaction", [expected.signature, {
-      commitment: "finalized", encoding: "json", maxSupportedTransactionVersion: 0,
+      commitment: "finalized", encoding: "json", maxSupportedTransactionVersion: 1,
     }], 4);
     assert(tx && tx.slot === expected.slot && tx.transaction?.signatures?.[0] === expected.signature &&
       tx.meta?.err === null, "excluded-receipt-identity");
@@ -52,6 +52,6 @@ try {
   emit("H53H_EXCLUDED_RECEIPTS_READ", { receipts: receipts.length, rpcRequests: reads });
 } catch (error) {
   const reason = /^[a-z0-9_-]{1,100}$/.test(error?.message ?? "") ? error.message : "history-diagnostic-failed";
-  emit("H53H_EXCLUDED_RECEIPTS_BLOCKED", { reason, rpcRequests: reads });
+  emit("H53H_EXCLUDED_RECEIPTS_BLOCKED", { reason, rpcCode: Number.isSafeInteger(error?.rpcCode) ? error.rpcCode : undefined, rpcRequests: reads });
   process.exitCode = 1;
 } finally { governor?.close(); }
