@@ -526,7 +526,7 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
     const done=rows.length<historyPage||eligible.length!==rows.length;
     assert(!done||headSeen,"historical-audit-head-unavailable");
     const oldest=eligible.at(-1),since=Number.isSafeInteger(oldest?.blockTime)?Math.min(coverage.since??oldest.blockTime,oldest.blockTime+1):coverage.since;
-    const checkpoint={...old,headSeen,pages:old.pages+1,before:rows.at(-1)?.signature??old.before,done,oldestSlot:oldest?.slot??old.oldestSlot??null,oldestTime:oldest?.blockTime??old.oldestTime??null};
+    const checkpoint={...old,headSeen,pages:old.pages+1,before:rows.at(-1)?.signature??old.before,done,endReason:eligible.length!==rows.length?"reviewed-revision-floor":rows.length<historyPage?"rpc-history-exhausted":null,oldestSlot:oldest?.slot??old.oldestSlot??null,oldestTime:oldest?.blockTime??old.oldestTime??null};
     store.apply(mint,events,{...coverage,since,gap:true,partialCandidate:true},sync,null,null,{rows:auditRows,checkpoint});
     changed(mint);
     return {...checkpoint,events:events.length,scanned:eligible.length,audit:store.receiptAudit(mint),executionAuthorized:false};
