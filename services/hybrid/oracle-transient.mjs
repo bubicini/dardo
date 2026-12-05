@@ -1,6 +1,8 @@
+import {OracleQuoteUnavailable} from "./oracle-fee.mjs";
 // Only explicitly known temporary read/transport conditions are recoverable.
 // Never print raw provider messages, URLs, RPC parameters, or response bodies.
 export function classifyOracleError(error){
+ if(error instanceof OracleQuoteUnavailable&&["oracle-blockhash-context-behind","oracle-fee-context-behind","oracle-fee-unavailable"].includes(error.message))return {reason:error.message,retryable:true};
  if(error?.name==="AssertionError")return {reason:"invariant-failed",retryable:false};
  const m=typeof error?.message==="string"?error.message:"";
  const code=error?.code??error?.rpcCode;
