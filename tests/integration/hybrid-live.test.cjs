@@ -49,7 +49,9 @@ test("H2.2 fixture-free ELF: exclusive routing, authenticated single/pilot/dual 
  await call(oracle,"initializeHybridTrader",[],{config,master,trader:oracleTrader,owner:oracle.publicKey,systemProgram});
  const limits={maxPositionNotional:bn(100n*S),maxPositionReserve:bn(2n*S),maxTotalReserved:bn(3n*S),maxGrossOi:bn(100n*S),maxSkew:bn(100n*S),maxLeverage:100};
  const policyFor=(cap)=>({...limits,maxLeverage:cap,minDepth:bn(cap===100?10n*S:S/4n),minAge:bn(cap===100?2592000:3600),maxVolatilityBps:cap===100?25:300,utilizationBps:4000});
- let nonce=0n;
+ const makerTrader=derive("hybrid-trader",master,lp.publicKey);
+ await call(lp,"initializeHybridTrader",[],{config,master,trader:makerTrader,owner:lp.publicKey,systemProgram});
+ let nonce=0n,makerNonce=0n;
  async function setup(mode){
   const mint=mode==="pilot"?TROLL:Keypair.generate().publicKey,pool=mode==="pilot"?TROLL_POOL:Keypair.generate().publicKey;
   const market=derive("market",mint,WSOL,Buffer.from([1,0])),book=derive("market-book",market),lpVault=derive("lp-vault",market),legacyMargin=derive("margin-vault",market),feeVault=derive("fee-vault",market),source=derive("source-config",market),primaryFeed=derive("price-feed",market),dualFeed=derive("dual-price-feed",market),secondary=derive("dual-source",market),legacyPolicy=derive("profit-policy",market),bucket=derive("hybrid-bucket",master,market),policy=derive("hybrid-policy",bucket);
@@ -161,19 +163,45 @@ test("H2.2 fixture-free ELF: exclusive routing, authenticated single/pilot/dual 
    beforePosition=accounts().position;
    assert.equal(value("hybridMasterVault",master,"reserved"),S);check();
   }
+  // H3.1: exercise the real signed-feed route while an independent
+  // position is live. A partially filled maker order remains collateralized.
+  const order=derive("hybrid-order",makerTrader,bn(makerNonce).toArrayLike(Buffer,"le",8));
+  const pairNonce=nonce+1n, pair=derive("hybrid-pair",order,owner.publicKey,bn(pairNonce).toArrayLike(Buffer,"le",8));
+  const terms={nonce:bn(makerNonce),makerSide:{short:{}},makerMargin:bn(S/10n),makerLeverage:cap,
+    takerMargin:bn(S/10n),takerLeverage:cap,makerCap:bn(S/10n),takerCap:bn(S/10n),
+    limitPrice:bn(P),expiresAtSlot:bn(1000),atomicCloseConsent:true};
+  const place={config,master,bucket,policy,book,feed,trader:makerTrader,order,maker:lp.publicKey,systemProgram};
+  await call(lp,"placeHybridOrder",[terms],place);
+  const fill={config,master,bucket,policy,book,feed,marginVault,treasury,trader,order,pair,maker:lp.publicKey,taker:owner.publicKey,systemProgram};
+  const pairIntent={nonce:bn(pairNonce),sequence:bn(seq),expiresAtSlot:bn(1000),limitPrice:bn(P),maxOpenFee:bn(S)};
+  await call(owner,"fillHybridOrderPartial",[pairIntent,bn(S/20n),true,bn(S*BigInt(cap)/20n)],fill);
+  assert.equal(value("hybridOrder",order,"notional"),S*BigInt(cap)/20n);
+  assert.equal(value("hybridMarketBucket",bucket,"pairedNotional"),S*BigInt(cap)/20n);
+  assert.equal(value("hybridMarginVault",marginVault,"locked"),S/5n);
+  assert.equal(value("hybridMasterVault",master,"reserved"),S);check();
+  const pairFinish={config,master,bucket,book,feed,marginVault,treasury,pair,maker:lp.publicKey,taker:owner.publicKey,actor:owner.publicKey};
+  const pairClose=()=>[{sequence:bn(seq),expiresAtSlot:bn(1000),minPayout:bn(0)}];
   // Stale feed cannot settle, but the full reservation survives.
   now+=16n;clock();
   await reject(owner,"closeHybridPosition",closeArgs(),finish(),/Halted/);
+  await reject(owner,"closeHybridPair",pairClose(),pairFinish,/Halted/);
+  // Resting collateral can still be cancelled without a functioning oracle.
+  await call(lp,"cancelHybridOrder",[],{order,maker:lp.publicKey,actor:lp.publicKey});
+  assert.equal(svm.getAccount(order),null);assert.ok(svm.getAccount(pair));
   assert.ok(svm.getAccount(beforePosition));assert.equal(value("hybridMasterVault",master,"reserved"),S);
   for(let i=0;i<63;i++)await publish();
   await call(risk,"pauseHybridBucket",[],{config,master,bucket,authority:risk.publicKey});
   await reject(admin,"activateMarket",[],legacyAct,/RiskLimit/);
+  await call(owner,"closeHybridPair",pairClose(),pairFinish);
+  assert.equal(svm.getAccount(pair),null);
+  assert.equal(value("hybridMarketBucket",bucket,"pairedNotional"),0n);
   await call(owner,"closeHybridPosition",closeArgs(),finish());
   assert.equal(svm.getAccount(beforePosition),null);
   assert.equal(value("hybridMasterVault",master,"reserved"),0n);assert.equal(value("hybridMarginVault",marginVault,"locked"),0n);
   assert.equal(value("hybridMarketBucket",bucket,"longOi"),0n);assert.equal(decode("marketBook",book).terms.cap,255);
-  check();nonce++;
+  check();nonce+=2n;makerNonce++;
  }
  for(const mode of ["single","pilot","dual"])await setup(mode);
- assert.equal(value("hybridTrader",trader,"nextNonce"),5n);
+ assert.equal(value("hybridTrader",trader,"nextNonce"),8n);
+ assert.equal(value("hybridTrader",makerTrader,"nextNonce"),3n);
 });

@@ -99,7 +99,7 @@ test("H3.0 escrow, atomic paired/residual fill, consent, cancellation and zero-s
  await pass("placeHybridOrder",[terms(2)],placeAccounts(2),a);
  await reject("fillHybridOrder",liveArgs(0,false),fillAccounts(2),b,[],/InvalidPair/);
  await reject("fillHybridOrder",liveArgs(0,true,S-1n),fillAccounts(2),b,[],/QuoteLimit/);
- await reject("fillHybridOrder",liveArgs(3),fillAccounts(2,m1,a),a,[],/InvalidPair/);
+ await reject("fillHybridOrder",liveArgs(3),fillAccounts(2,m1,a,3),a,[],/InvalidPair/);
  await reject("fillHybridOrder",liveArgs(0),fillAccounts(2,m2),b);
  assert.equal(nonce(b),0n);assert.equal(pairOi(),0n);assert.equal(reserved(),0n);
  // Multi-instruction transaction: paired full fill + independent residual.
