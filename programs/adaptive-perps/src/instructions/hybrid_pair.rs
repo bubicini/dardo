@@ -83,12 +83,18 @@ pub fn fill_hybrid_order(ctx:Context<FillHybridOrder>,intent:OpenIntent,expected
     let margin=a.margin_vault.to_account_info();let master=a.master.to_account_info();let treasury=a.treasury.to_account_info();
     let escrow=a.order.to_account_info();
     let lp_fee=f/2;let tr_fee=sub(f,lp_fee)?;
+    // Complete ALL System Program CPIs before touching program-owned
+    // escrow lamports. Otherwise CPI synchronization can expose the credit
+    // to its destination without the corresponding debit from escrow
+    // (which is not a System transfer account), triggering UnbalancedInstruction.
+    // Admission was checked before either party's fee is booked; any failure
+    // rolls back all transfers, the order close, the pair init and the nonce.
+    transfer_in(&a.taker,&a.system_program,margin.clone(),t.taker_margin)?;
+    transfer_in(&a.taker,&a.system_program,master.clone(),lp_fee)?;
+    transfer_in(&a.taker,&a.system_program,treasury.clone(),tr_fee)?;
     move_sol(&escrow,&margin,t.maker_margin)?;
     move_sol(&escrow,&master,lp_fee)?;
     move_sol(&escrow,&treasury,tr_fee)?;
-    transfer_in(&a.taker,&a.system_program,margin,t.taker_margin)?;
-    transfer_in(&a.taker,&a.system_program,master,lp_fee)?;
-    transfer_in(&a.taker,&a.system_program,treasury,tr_fee)?;
     a.margin_vault.locked=add(a.margin_vault.locked,add(t.maker_margin,t.taker_margin)?)?;
     a.master.capital=add(a.master.capital,add(lp_fee,lp_fee)?)?;
     a.treasury.accrued=add(a.treasury.accrued,add(tr_fee,tr_fee)?)?;

@@ -111,6 +111,12 @@ test("H3.0 escrow, atomic paired/residual fill, consent, cancellation and zero-s
  assert.ok(bad instanceof FailedTransactionMetadata);assert.match(bad.meta().logs().join("\n"),/RiskLimit/);
  assert.equal(wallet(orderAddress(2)),before.escrow);assert.equal(svm.getAccount(pairAddress(2)),null);
  assert.equal(nonce(b),0n);assert.equal(capital(),before.capital);assert.equal(accrued(),before.accrued);assert.equal(pairOi(),0n);assert.equal(locked(),0n);check();
+ // H3.0 regression: first instruction must actually complete; merely
+ // matching a risk error in some earlier instruction is not sufficient.
+ const badLogs=bad.meta().logs().join("\n");
+ assert.match(badLogs,/Instruction: FillHybridOrder[\s\S]*Program GvLxkeuVj4ytT7YQEmRuAJqERcFqKmVWjiGKTk7oXEJM success[\s\S]*Instruction: OpenHybridPosition/);
+ assert.doesNotMatch(badLogs,/sum of account balances before and after instruction do not match/);
+
  const good=await txMany(b,[fill,residual(S)]);
  assert.ok(good instanceof TransactionMetadata,good.meta?.().logs().join("\n"));
  assert.equal(svm.getAccount(orderAddress(2)),null);assert.equal(nonce(b),2n);
