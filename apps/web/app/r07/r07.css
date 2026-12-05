@@ -4729,3 +4729,21 @@ body:has(> .r07) {
  .r07-live .native-chart {flex:none;}
  .r07-live .native-chart-body {flex:none;height:clamp(248px,39vh,418px);}
 }
+
+/* Compact live terminal — one aligned baseline, responsive wrap, no duplicated quote. */
+.r07-live .market-header {gap:14px;flex-wrap:wrap;}
+.r07-live .market-header .live-market-stats {display:flex;align-items:flex-start;gap:clamp(9px,1.1vw,19px);flex:1 1 auto;flex-wrap:wrap;}
+.r07-live .market-header .live-market-stats .stat {display:flex;flex-direction:column;align-items:flex-start;gap:5px;min-width:0;}
+.r07-live .market-header .live-market-stats .stat .label {font-size:10px;line-height:12px;white-space:nowrap;}
+.r07-live .market-header .live-market-stats .stat b {font-size:13px;line-height:16px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums;}
+.r07-live .market-header .live-market-stats .stat:nth-child(3){display:flex;}
+.r07-live .market-header .market-health {margin-left:auto;}
+.r07-live .native-chart-header {margin-bottom:4px;}
+.r07-live .native-denomination {gap:6px;margin-left:auto;}
+.r07-live .native-denomination button,.r07-live .native-scale-controls button {font-size:11px;line-height:16px;padding:2px 6px;min-height:22px;border:1px solid #2b2d2e;border-radius:4px;background:#101112;color:var(--muted);}
+.r07-live .native-denomination button[aria-pressed=true],.r07-live .native-scale-controls button[aria-pressed=true]{color:var(--green);background:#122018;}
+.r07-live .devnet-state,.r07-live .devnet-state .dot {color:var(--green);}
+.r07-live .devnet-state .dot {background:var(--green);animation:dardo-devnet-pulse 1.7s ease-in-out infinite;}
+@keyframes dardo-devnet-pulse {0%,100%{opacity:1}50%{opacity:.3}}
+@media(prefers-reduced-motion:reduce){.r07-live .devnet-state .dot {animation:none;}}
+.r07-live .token img {width:100%;height:100%;object-fit:cover;border-radius:50%;}

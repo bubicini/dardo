@@ -10,13 +10,14 @@ const argumentReceipts = [
   { signature: "jWwP9AhkMemcQinqevr8vnBykEKv8oxAkQot9jbaYcp7ZU8tpKJBen1ikZ5ivHSJUVqWmFrtQVHwWifC6MnmqBJ", slot: 477863926 },
 ];
 const amountReceipt = { signature:"2PBa54BS5LMr6WpgWd7uRKU14onRfXAN7zrE5ESoofTERJjSR4BF4YiVUu9m1uNxrmWUrtuyi4MXoc5ga1V3QzFU", slot:477611622 };
+const batchReceipts=[{signature:"4inTJ3rhW5hvq6eyMxPNscLdxZpiUv3STN4GX3WuegaDM24Tzz2XkjC7DzfnLaKzpnXxLbQatSx3uhKsQQ2XwTKZ",slot:477513439},{signature:"5NJJdKeRxmcYNY9xxNnFdkk87Hvs3C1PBaJ9CfYx5uyARCsPFwxKzrihnbRw6hZXeCVuzmhBcqM6tsFwsyWWMeWs",slot:477119354}];
 const pool = canonicalPool(new PublicKey(TROLL)).pool.toBase58();
 const emit = (kind, fields) => console.log(JSON.stringify({ kind, ...fields, executionAuthorized: false }));
 let governor, reads = 0;
 try {
   assert(process.env.DARDO_PRIVATE_RPC === "1", "private-rpc-required");
-  assert(process.argv.length===2 || (process.argv.length===3 && process.argv[2]==="amount"),"invalid-diagnostic-mode");
-  const receipts=process.argv[2]==="amount"?[amountReceipt]:argumentReceipts;
+  assert(process.argv.length===2 || (process.argv.length===3 && ["amount","amount-batch"].includes(process.argv[2])),"invalid-diagnostic-mode");
+  const receipts=process.argv[2]==="amount-batch"?batchReceipts:process.argv[2]==="amount"?[amountReceipt]:argumentReceipts;
   governor = configuredGovernor();
   assert(governor?.status().open, "credit_budget");
   // Count actual governor-admitted requests including retries, not just logical calls.

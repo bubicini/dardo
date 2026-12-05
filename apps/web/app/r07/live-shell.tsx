@@ -73,10 +73,19 @@ export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnl
     watch: false,
   };
   const discovery = catalog.markets;
-  const capBasis=catalog.markets.find(t=>t.mint===terminal.mint)?.usdCap;
+  const nativeMarket=catalog.markets.find(t=>t.mint===terminal.mint);
+  const capBasis=nativeMarket?.usdCap;
   const usdMode=validUsdCap(capBasis);
-  const marketRows: PreviewMarket[] = [registered, ...discovery.filter(token => token.mint !== executionMint).map(token => ({
-    mint: token.mint, symbol: token.symbol, name: token.name, watchOnly: hybridOnly || !catalog.configured.includes(token.mint), watch: false,
+  const compactNumber=(n:number)=>Number.isFinite(n)&&n>=0?new Intl.NumberFormat("en-US",{notation:"compact",maximumFractionDigits:2}).format(n):"—";
+  const elapsed=typeof nativeMarket?.time==="number"?Math.floor(Date.now()/1000-nativeMarket.time):NaN;
+  const age=Number.isFinite(elapsed)&&elapsed>=0?(elapsed>=86400?Math.floor(elapsed/86400)+"d":elapsed>=3600?Math.floor(elapsed/3600)+"h":Math.floor(elapsed/60)+"m"):"—";
+  const reference=nativeMarket?.reference;
+  const freshReference=reference&&typeof reference.observedAt==="number"&&Date.now()-reference.observedAt<=120000;
+  const liquidity=freshReference&&reference?.base&&reference.quote&&typeof nativeMarket?.decimals==="number"?Number(reference.base)/10**nativeMarket.decimals*Number(reference.price)/1e18+Number(reference.quote)/1e9:NaN;
+  const volume=nativeMarket?.indexedVolume24h;
+  const marketStats={price:freshReference?nativePriceText(reference?.price):"—",age,volume:volume?compactNumber(Number(volume.lamports)/1e9)+" SOL":"—",volumePartial:volume?.complete!==true,liquidity:Number.isFinite(liquidity)?(usdMode?usdCapText(liquidity*capBasis.solUsd):compactNumber(liquidity)+" SOL"):"—"};
+  const marketRows: PreviewMarket[] = [{...registered,metadataUri:discovery.find(t=>t.mint===executionMint)?.metadataUri}, ...discovery.filter(token => token.mint !== executionMint).map(token => ({
+    mint: token.mint, symbol: token.symbol, name: token.name, metadataUri:token.metadataUri, watchOnly: hybridOnly || !catalog.configured.includes(token.mint), watch: false,
     price: validUsdCap(token.usdCap)?usdCapText(token.usdCap.marketCapUsd):"—", change: "—", max: 0, color: "",
   }))];
   for (const mint of [...new Set([...catalog.configured, ...hybridMints])]) {
@@ -277,7 +286,7 @@ export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnl
             Last verified {new Date(terminal.verifiedAt).toLocaleTimeString()}
           </time>}
         </div>}
-        <Trade usdMarketCap={usdMode} active={view === "trade"} openInterest={hybridMode&&hybridSummary ? compactSol(BigInt(hybridSummary.openInterest)) : state ? compactSol(state.longOi + state.shortOi) : "—"}
+        <Trade marketStats={marketStats} usdMarketCap={usdMode} active={view === "trade"} openInterest={hybridMode&&hybridSummary ? compactSol(BigInt(hybridSummary.openInterest)) : state ? compactSol(state.longOi + state.shortOi) : "—"}
           health={hybridMode ? (hybridSnapshot?.oracleStatus ?? (hybridExecution ? "Private Devnet" : "Private review")) : watchOnly ? "Watch only" : health} watchOnly={watchOnly}
           hybridMode={hybridMode} hybridTicket={hybridMode ? <HybridReviewTicket active={view==="trade"} onMarket={setHybridInventory} marketLabel={marketLabel} entryLabel={price=>marketLevelText(price,capBasis)} allowExecution={hybridExecution} key={terminal.mint} mint={terminal.mint} session={wallet.session} assertCurrent={wallet.assertCurrent} connect={() => setPicking(true)} disabled={terminal.busy || terminal.pending || wallet.switching} /> : undefined}
           picker={{ active: view === "trade", market, markets, onSelect: selectMarket, onResolve: catalog.resolve, lookup: catalog.lookup }}

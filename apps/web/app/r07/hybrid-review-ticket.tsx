@@ -238,7 +238,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
   }
   return (
     <aside className="panel ticket hybrid-ticket" aria-label="Private hybrid review">
-      <div className="ticket-head"><h2>Trade</h2><span className="muted tiny">Hybrid · private Devnet</span></div>
+      <div className="ticket-head"><h2>Trade</h2></div>
       {!authenticated&&inventoryHost&&createPortal(<Positions live={{rows:[],empty:session?"Connecting wallet session":"Connect a wallet to view positions"}}/>,inventoryHost)}
       <>
           <div className="seg">

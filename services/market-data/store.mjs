@@ -141,6 +141,11 @@ export function storeAt(path) {
     quarantine(mint, revision, reason) { quarantine.run(mint, revision, reason, Date.now()); trimQuarantine.run(); },
     proof(mint) { return JSON.parse(readProof.get(mint)?.data ?? "null"); },
     saveProof(item) { saveProof.run(item.mint, item.slot, JSON.stringify(item)); },
+    indexedVolume24h(mint,now=Date.now()){
+      const end=Math.floor(now/60000)*60,start=end-86400,c=get("coverage:"+mint);
+      const complete=!!c&&!c.gap&&c.since<=start&&c.through>=end&&now-c.verifiedAt<=seriesMillis;
+      return {lamports:String(daily.all(mint,start,end).reduce((sum,row)=>sum+BigInt(row.quote),0n)),complete};
+    },
     search(query, offset = 0) { return find.all(query.toLowerCase(), query.toLowerCase(), query, query, offset).map(row => JSON.parse(row.data)); },
     trades(mint, throughSlot) { return receipts.all(mint, throughSlot); },
     register(item) {

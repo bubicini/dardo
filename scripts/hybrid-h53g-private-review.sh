@@ -58,6 +58,10 @@ case "$1" in
   node --check services/market-data/replay-h53h-arguments.mjs
   node --experimental-strip-types services/market-data/replay-h53h-arguments.mjs amount
   ;;
+ --diagnose-amount-batch)
+  node --check services/market-data/diagnose-h53h-exclusions.mjs
+  node --experimental-strip-types services/market-data/diagnose-h53h-exclusions.mjs amount-batch
+  ;;
  --diagnose-amount-resume)
   test ! -L "$KEEPER/review-market-worker.lock"
   exec 7>"$KEEPER/review-market-worker.lock"; flock -n 7

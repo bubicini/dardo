@@ -515,7 +515,10 @@ export function tokenMetadata(info, mint, embedded) {
       return text.replace(/\p{C}/gu, "").trim();
     };
     const name = field(32), symbol = field(maxSymbol);
-    return name || symbol ? { name: name || fallback.name, symbol: symbol || fallback.symbol, metadataSource } : fallback;
+    let metadataUri;
+    // Optional URI must not invalidate independently decoded name/symbol.
+    try {if(offset+4<=data.length){const uri=field(200);if(/^(https:\/\/|ipfs:\/\/|ar:\/\/)/i.test(uri))metadataUri=uri;}}catch{}
+    return name || symbol ? { name: name || fallback.name, symbol: symbol || fallback.symbol, metadataSource, ...(metadataUri?{metadataUri}:{}) } : fallback;
   }
   if (embedded) {
     try {

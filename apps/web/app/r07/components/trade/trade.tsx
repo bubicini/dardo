@@ -8,6 +8,7 @@ import { Ticket } from "./ticket";
 export function Trade({
   active,
   usdMarketCap=false,
+  marketStats,
   picker,
   chart,
   ticket,
@@ -21,6 +22,7 @@ export function Trade({
 }: {
   active: boolean;
   usdMarketCap?:boolean;
+  marketStats?:{price:string;age:string;volume:string;volumePartial:boolean;liquidity:string};
   picker: ComponentProps<typeof MarketPicker>;
   chart: ComponentProps<typeof Chart>;
   ticket: ComponentProps<typeof Ticket>;
@@ -40,14 +42,20 @@ export function Trade({
           <section className="panel">
             <div className="market-header">
               <MarketPicker {...picker} />
-              <div className="stats">
+              <div className={"stats"+(marketStats?" live-market-stats":"")}>
                 <div className="stat mark">
-                  <div className="label">{usdMarketCap?"Market cap · USD":"Mark price · SOL"}</div>
+                  <div className="label">{marketStats?"Market cap":usdMarketCap?"Market cap · USD":"Mark price · SOL"}</div>
                   <b className="mono" id="markPrice">
-                    {market.price}
+                    {marketStats&&!usdMarketCap?"—":market.price}
                   </b>
                 </div>
-                {market.change !== "—" && <div className="stat">
+                {marketStats&&<>
+                  <div className="stat"><div className="label">Price · SOL</div><b>{marketStats.price}</b></div>
+                  <div className="stat" title="Age since verified pool migration"><div className="label">Pool age</div><b>{marketStats.age}</b></div>
+                  <div className="stat" title={marketStats.volumePartial?"Indexed trades only; incomplete 24-hour coverage":"Verified 24-hour pool volume"}><div className="label">{marketStats.volumePartial?"24h vol. (partial)":"24h volume"}</div><b>{marketStats.volume}</b></div>
+                  <div className="stat" title="Pool reserves valued at the reference price, not executable depth"><div className="label">Liquidity</div><b>{marketStats.liquidity}</b></div>
+                </>}
+                {!marketStats && market.change !== "—" && <div className="stat">
                   <div className="label">24h change</div>
                   <b className={changeClass(market)} id="change">
                     {market.change}

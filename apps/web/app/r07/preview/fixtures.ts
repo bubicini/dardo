@@ -8,6 +8,7 @@ export type PreviewMarket = {
   color: string;
   watch: boolean;
   icon?: string;
+  metadataUri?:string|null;
   mint?: string;
   watchOnly?: boolean;
 };

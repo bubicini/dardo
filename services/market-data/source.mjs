@@ -288,7 +288,7 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
     }
     const { decimals, mark, depth, base: reserve, sol, embeddedMetadata } = snapshotValues;
     assert(includeMetadata || decimals === market.decimals, "market-decimals-changed");
-    return { ...market, ...(includeMetadata ? tokenMetadata(values[6], market.mint, embeddedMetadata) : {}), decimals,
+    return { ...market, ...(includeMetadata ? {metadataUri:null,...tokenMetadata(values[6], market.mint, embeddedMetadata)} : {}), decimals,
       supply: String(values[1].data.readBigUInt64LE(36)), mintAuthorityRevoked:values[1].data.readUInt32LE(0)===0, tokenProgram: String(expected.baseProgram), poolMode: snapshotValues.poolMode ?? "standard-observation",
       reference: { price: String(mark), depth: String(depth), base: String(reserve), quote: String(sol), slot: snapshot.context.slot, observedAt: Date.now() } };
   }
@@ -475,7 +475,7 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
         }
         return output;
       });
-      const refreshed = result.caughtUp ? await reserves(item, checked) : null;
+      const refreshed = result.caughtUp ? await reserves(item, checked, !Object.hasOwn(item,"metadataUri")) : null;
       await verify(true);
       const prior = store.get(`coverage:${mint}`);
       const since = prior?.since ?? (Number.isSafeInteger(oldestCovered?.blockTime)

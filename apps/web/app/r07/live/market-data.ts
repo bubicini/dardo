@@ -7,7 +7,9 @@ export type Interval = "1m" | "5m" | "15m" | "1h" | "4h" | "1D";
 export type NativeUsdCap = {marketCapUsd:number;usdPerSolPrice:number;solUsd:number;publishTime:number;supply:string;supplyDecimals:number;supplySlot:number;basis:"current-total-supply-and-sol-usd";executionAuthorized:false};
 export type Token = {
   mint: string; pool: string; symbol: string; name: string;
-  reference?: { price: string; depth: string; slot: number };
+  time?:number; decimals?:number; metadataUri?:string|null;
+  indexedVolume24h?:{lamports:string;complete:boolean};
+  reference?: { price: string; depth: string; slot: number; base?:string; quote?:string; observedAt?:number };
   usdCap?:NativeUsdCap|null;
 };
 export type UsdCandle = {time:number;open:number;high:number;low:number;close:number;quote:string;trades:number};

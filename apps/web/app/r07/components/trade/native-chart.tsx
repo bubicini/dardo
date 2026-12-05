@@ -62,7 +62,6 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
   const hasData=Boolean(active&&snapshot?.candles.length);
   const overlayKey = JSON.stringify(overlays);
   const markFallback = active && factor > 0 && !hasData && Boolean(marks?.length);
-  const partial = snapshot?.coverage?.partialCandidate === true;
   useEffect(() => {
     if (!hasData || !mount.current) return;
     const chart = createChart(mount.current, {
@@ -149,30 +148,22 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
     if(scale.options().mode!==mode)scale.applyOptions({mode});
     if(scale.options().autoScale!==autoScale)scale.applyOptions({autoScale});
   },[autoScale,logScale,hasData]);
-  function resetView(){const view=current.current,count=rendered.current?.count;if(!view||!count)return;setAutoScale(true);view.trades.priceScale().applyOptions({autoScale:true});view.chart.timeScale().setVisibleLogicalRange({from:Math.max(0,count-65),to:count+4});}
   function toggleAuto(){const scale=current.current?.trades.priceScale();if(!scale)return;const next=!scale.options().autoScale;scale.applyOptions({autoScale:next});setAutoScale(next);}
-  const state = connection === "disconnected" || snapshot?.state === "stale" ? snapshot?.candles.length ? "Stale / disconnected" : "Source unavailable" :
-    connection === "loading" ? "Loading" : snapshot?.state === "partial" ? "Recovering historical coverage" :
-      snapshot?.state === "empty" ? "No verified swaps in coverage" : "Finalized";
   return (
-    <section className="native-chart" aria-label={usd?"USD market cap chart":"SOL price chart"}>
+    <section className="native-chart" aria-label={usd?"USD market cap chart":"SOL price chart"} data-connection={connection} aria-description={snapshot?.coverage?.gap?"Incomplete historical data":undefined}>
       <div className="row between native-chart-header">
         <div className="tabs" role="group" aria-label="Candle interval">
           {intervals.map(value => <button key={value} type="button" aria-pressed={timeframe === value}
             className={timeframe === value ? "active" : undefined} onClick={() => setTimeframe(value)}>{value}</button>)}
         </div>
-        <span className="tiny muted" role="region" aria-label="Market data connection" aria-live="polite">{markFallback ? `Oracle ${markStatus ?? "unverified"} · trade history unavailable` : partial ? (state === "Stale / disconnected" ? "Data delayed" : "Partial history") : state}</span>
-      </div>
-      <div className="row between native-chart-summary">
-        <b>{usd?(validUsdCap(usdCap)?`Market cap ${usdCapText(usdCap.marketCapUsd)}`:`Last reconstructed cap ${usdCapText(historical.at(-1)?.close)}`):snapshot?.spot?`Price ${tokenPriceText(decimal(snapshot.spot.price))} SOL`:"Price unavailable"}</b>
-        <div className="row"><button type="button" aria-pressed={denomination==="USD"} onClick={()=>setDenomination("USD")}>USD</button><button type="button" aria-pressed={denomination==="SOL"} onClick={()=>setDenomination("SOL")}>SOL</button><span className="muted">{usd?"Historical USD cap":"SOL / token"}</span></div>
+        <div className="row native-denomination"><button type="button" aria-pressed={denomination==="USD"} onClick={()=>setDenomination("USD")}>USD</button><button type="button" aria-pressed={denomination==="SOL"} onClick={()=>setDenomination("SOL")}>SOL</button></div>
       </div>
       {hasData ? <>
         <output className="native-ohlc" ref={hover}/><div className="native-chart-body">
           <div ref={mount} className="native-chart-surface" data-interval={timeframe} data-usd-matched={historical.length} data-candle-count={snapshot?.candles.length??0} onPointerUp={()=>{const scale=current.current?.trades.priceScale();if(scale)setAutoScale(scale.options().autoScale);}}/>
           {usd&&!historical.length&&<p className="native-usd-empty muted">USD history unavailable. Select SOL.</p>}
         </div>
-        <div className="row native-scale-controls"><span className="muted native-volume-label">Volume · SOL</span><button type="button" onClick={resetView} title="Reset to latest candles">Reset</button><button type="button" aria-pressed={logScale} onClick={()=>setLogScale(v=>!v)}>Log</button><button type="button" aria-pressed={autoScale} onClick={toggleAuto}>Auto</button></div></> :
+        <div className="row native-scale-controls"><button type="button" aria-pressed={logScale} onClick={()=>setLogScale(v=>!v)}>Log</button><button type="button" aria-pressed={autoScale} onClick={toggleAuto}>Auto</button></div></> :
         markFallback&&!usd ? <OracleMarkChart mint={mint} marks={marks!} status={markStatus} overlays={overlays} factor={1} /> :
         <p className="native-chart-empty muted">Historical candles unavailable</p>}
     </section>
