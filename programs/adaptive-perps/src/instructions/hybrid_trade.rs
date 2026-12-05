@@ -112,6 +112,16 @@ pub(super) fn entry_v2(policy:&Account<HybridRiskPolicy>,market:Pubkey)->Result<
 /// Explicit one-way candidate activation, only after dual governance review.
 /// Existing close/cancel/settle routes do not depend on the extension.
 pub fn activate_hybrid_risk_v2(ctx: Context<ActivateHybridRiskV2>) -> Result<()> {
+    apply_hybrid_risk_v2(ctx,false)
+}
+
+/// Renew only after expiry, with a freshly staged immutable digest and flat
+/// exposure. An irreversible bucket pause cannot be undone by renewal.
+pub fn renew_hybrid_risk_v2(ctx: Context<ActivateHybridRiskV2>) -> Result<()> {
+    apply_hybrid_risk_v2(ctx,true)
+}
+
+fn apply_hybrid_risk_v2(ctx: Context<ActivateHybridRiskV2>,renew:bool) -> Result<()> {
     enabled()?;
     require!(cfg!(feature="hybrid-risk-v2-execution-candidate"),HybridError::CandidateDisabled);
     let a=ctx.accounts;
@@ -132,12 +142,27 @@ pub fn activate_hybrid_risk_v2(ctx: Context<ActivateHybridRiskV2>) -> Result<()>
     let p=priced(&a.feed.to_account_info(),&a.book,true,None)?;
     require!(p.depth>=limits.min_depth && p.age>=limits.min_age,CustodyError::RiskLimit);
     let info=a.policy.to_account_info();
-    require!(info.data_len()==POLICY_V1_SIZE,HybridError::InvalidLimits);
     let size=POLICY_V1_SIZE+POLICY_V2_TAIL_SIZE;
-    let rent=Rent::get()?.minimum_balance(size);
-    transfer_in(&a.admin,&a.system_program,info.clone(),rent.saturating_sub(info.lamports()))?;
-    #[allow(deprecated)]
-    info.realloc(size,false)?;
+    if renew {
+        require!(info.data_len()==size,HybridError::InvalidLimits);
+        let data=info.try_borrow_data()?;
+        let tail=&data[POLICY_V1_SIZE..];
+        require!(&tail[..8]==POLICY_V2_MAGIC,HybridError::InvalidLimits);
+        let old_digest:[u8;32]=tail[8..40].try_into().map_err(|_|error!(HybridError::InvalidLimits))?;
+        let old_n=u64::from_le_bytes(tail[40..48].try_into().map_err(|_|error!(HybridError::InvalidLimits))?);
+        let old_g=u64::from_le_bytes(tail[48..56].try_into().map_err(|_|error!(HybridError::InvalidLimits))?);
+        let old_expiry=u64::from_le_bytes(tail[56..64].try_into().map_err(|_|error!(HybridError::InvalidLimits))?);
+        require!(old_expiry.checked_sub(1).is_some_and(|prior|
+            valid_v2_stage(&limits,old_n,old_g,old_digest,prior,old_expiry)) &&
+            slot>=old_expiry && stage.staged_at_slot>old_expiry &&
+            stage.evidence_hash!=old_digest,HybridError::InvalidLimits);
+    } else {
+        require!(info.data_len()==POLICY_V1_SIZE,HybridError::InvalidLimits);
+        let rent=Rent::get()?.minimum_balance(size);
+        transfer_in(&a.admin,&a.system_program,info.clone(),rent.saturating_sub(info.lamports()))?;
+        #[allow(deprecated)]
+        info.realloc(size,false)?;
+    }
     let mut data=info.try_borrow_mut_data()?;
     let tail=&mut data[POLICY_V1_SIZE..];
     tail[..8].copy_from_slice(POLICY_V2_MAGIC);
