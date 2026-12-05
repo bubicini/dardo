@@ -2,24 +2,20 @@ const { test, expect } = require("@playwright/test");
 const { createTerminalFixture, attachTerminal } = require("../support/terminal.cjs");
 const mint="5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2";
 
-test("landing renders pixelated mark before hydration",async({browser})=>{
- const page=await browser.newPage({javaScriptEnabled:false,viewport:{width:1440,height:900}});
- await page.goto("/preview");
- await expect(page.locator("#landing .hero-matrix-first-frame")).toBeVisible();
- await expect(page.locator("#landing .hero-matrix-first-frame path").first()).toHaveAttribute("d",/^M 0 100/);
- const phase=page.locator(".hero-dot-phase-a");
- await expect(phase).toHaveCSS("animation-name","hero-dot-a");
- const initial=await phase.evaluate(e=>getComputedStyle(e).opacity);
- await expect.poll(()=>phase.evaluate(e=>getComputedStyle(e).opacity),{timeout:2000}).not.toBe(initial);
- await page.close();
-});
-test("landing canvas needs no asynchronous isotipo fetch",async({page})=>{
- const errors=[];page.on("pageerror",e=>errors.push(e.message));
+test("landing animates same pixel grid without hydration or asset requests",async({browser})=>{
+ const page=await browser.newPage({javaScriptEnabled:false,viewport:{width:1440,height:900},reducedMotion:"no-preference"});
  await page.route("**/r07/dardo-isotipo.svg",route=>route.abort());
  await page.goto("/preview");
- await expect(page.locator("#dots")).toHaveAttribute("data-matrix-ready","true");
- expect(await page.locator("#dots").evaluate(c=>c.getContext("2d").getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4===3&&v>0))).toBe(true);
- expect(errors).toEqual([]);
+ const hero=page.locator("svg#dots");
+ await expect(hero).toBeVisible();
+ await expect(hero.locator("path[data-phase]")).toHaveCount(12);
+ const phase=hero.locator("path[data-phase]").first();
+ await expect(phase).toHaveCSS("animation-name","hero-pixel-flicker");
+ const initial=await phase.evaluate(e=>getComputedStyle(e).opacity);
+ await expect.poll(()=>phase.evaluate(e=>getComputedStyle(e).opacity),{timeout:2000}).not.toBe(initial);
+ await page.emulateMedia({reducedMotion:"reduce"});
+ await expect(phase).toHaveCSS("animation-name","none");
+ await page.close();
 });
 test("verified historical USD and SOL chart switches do not crash",async({page})=>{
  const errors=[];page.on("pageerror",e=>errors.push(e.message));
@@ -49,7 +45,7 @@ test("verified historical USD and SOL chart switches do not crash",async({page})
  expect(fixture.signed).toBe(0);
 });
 
-test("live chart preserves manual zoom with fewer than forty candles and supports tools",async({page})=>{
+test("basic live chart preserves manual zoom and exposes controls without overlap",async({page})=>{
  const errors=[];page.on("pageerror",e=>errors.push(e.message));
  await page.setViewportSize({width:1440,height:900});
  await page.emulateMedia({reducedMotion:"reduce"});
@@ -71,9 +67,14 @@ test("live chart preserves manual zoom with fewer than forty candles and support
  const chart=page.locator(".native-chart"),surface=chart.locator(".native-chart-surface");
  await expect(surface).toHaveAttribute("data-data-revision",/^[1-9]/);
  await chart.getByRole("button",{name:"SOL",exact:true}).click();
- await chart.getByRole("button",{name:"SMA 20",exact:true}).click();
- await chart.getByRole("button",{name:"EMA 20",exact:true}).click();
- await expect(chart.getByRole("button",{name:"SMA 20",exact:true})).toHaveAttribute("aria-pressed","true");
+ await expect(chart.getByRole("group",{name:"Chart tools"})).toHaveCount(0);
+ await page.setViewportSize({width:1440,height:758});
+ for(const name of ["Reset","Log","Auto"]){
+  const button=chart.getByRole("button",{name,exact:true});
+  await expect(button).toBeVisible();
+  await button.click({trial:true});
+ }
+ await page.setViewportSize({width:1440,height:900});
  const bounds=await surface.boundingBox();
  const range=async()=>[Number(await surface.getAttribute("data-visible-from")),Number(await surface.getAttribute("data-visible-to"))];
  const before=await range();
@@ -83,12 +84,6 @@ test("live chart preserves manual zoom with fewer than forty candles and support
  const zoom=await range(),rev=Number(await surface.getAttribute("data-data-revision"));
  await expect.poll(async()=>Number(await surface.getAttribute("data-data-revision")),{timeout:15000}).toBeGreaterThan(rev);
  const after=await range();expect(after[0]).toBeCloseTo(zoom[0],1);expect(after[1]).toBeCloseTo(zoom[1],1);
- await chart.getByRole("button",{name:"Level",exact:true}).click();
- await expect(chart.getByText("Click a price",{exact:true})).toBeVisible();
- await chart.getByRole("button",{name:"Level",exact:true}).click();
- await chart.getByRole("button",{name:"Trend",exact:true}).click();
- await expect(chart.getByText("Choose start point",{exact:true})).toBeVisible();
- await chart.getByRole("button",{name:"Trend",exact:true}).click();
  usdAvailable=false;
  await expect.poll(()=>revision,{timeout:15000}).toBeGreaterThan(3);
  await chart.getByRole("button",{name:"USD",exact:true}).click();

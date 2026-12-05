@@ -4712,32 +4712,28 @@ body:has(> .r07) {
 .r07-live .native-scale-controls button { font-size:11px; padding:2px 5px; color:var(--muted); }
 .r07-live .native-scale-controls button[aria-pressed="true"] { color:var(--green); }
 
-/* First paint: same pixelated mark in server-rendered HTML; replace only
-   when the canvas actually has a frame. No asset fetch or hydration gate. */
-:where(.r07) .hero-matrix-first-frame {
-  position:absolute; z-index:-1; pointer-events:none; width:min(69%, calc(2.45 * 100%));
-  max-height:96%; height:auto; left:70%; top:48%; transform:translate(-50%,-50%) rotate(-19.48deg);
-  opacity:.78;
-  animation:hero-matrix-first-pulse 1.2s ease-in-out infinite alternate;
-}
-:where(.r07) #dots[data-matrix-ready="true"] + .hero-matrix-first-frame { visibility:hidden; animation:none; }
-@keyframes hero-matrix-first-pulse { from {opacity:.68} to {opacity:.88} }
-@media (prefers-reduced-motion:reduce) { :where(.r07) .hero-matrix-first-frame { animation:none; } }
 
-/* Immediate, independently phased pixel motion before JS hydration. */
-:where(.r07) .hero-matrix-first-frame { animation:none;opacity:.92; }
-:where(.r07) .hero-dot-phase-a { animation:hero-dot-a 480ms steps(2,end) infinite; }
-:where(.r07) .hero-dot-phase-b { animation:hero-dot-b 360ms steps(2,end) infinite; }
-@keyframes hero-dot-a { 0%,100% {opacity:1} 50% {opacity:.08} }
-@keyframes hero-dot-b { 0%,100% {opacity:.18} 50% {opacity:1} }
-@media (prefers-reduced-motion:reduce) {
- :where(.r07) .hero-dot-phase-a,:where(.r07) .hero-dot-phase-b {animation:none;}
+/* Permanent, pre-rendered hero pixels: no canvas handoff or hydration delay. */
+:where(.r07) .hero-matrix-live {position:absolute;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none;shape-rendering:crispEdges;}
+:where(.r07) .hero-pixel-phase {animation:hero-pixel-flicker 640ms steps(1,end) infinite;}
+@keyframes hero-pixel-flicker {0%,100%{opacity:1} 24%{opacity:.35} 49%{opacity:.9} 73%{opacity:.18}}
+@media (prefers-reduced-motion:reduce) {:where(.r07) .hero-pixel-phase {animation:none;opacity:1;}}
+/* Fit chart and controls inside its grid cell, independent of Positions. */
+.r07-live .native-chart {display:flex;flex-direction:column;flex:1 1 0;min-height:0;overflow:hidden;gap:0;}
+.r07-live .native-chart-header,.r07-live .native-chart-summary,.r07-live .native-ohlc,.r07-live .native-scale-controls,.r07-live .native-data-details {flex:none;}
+.r07-live .native-chart-body {position:relative;flex:1 1 0;min-height:0;min-width:0;overflow:hidden;}
+.r07-live .native-chart-body .native-chart-surface {height:100%;width:100%;}
+.r07-live .native-scale-controls {padding:4px 0 2px;min-height:25px;}
+.r07-live .native-volume-label {margin-right:auto;font-size:10px;}
+.r07-live .native-data-details {font-size:10px;color:var(--muted);margin-top:2px;}
+.r07-live .native-data-details summary {cursor:pointer;}
+.r07-live .native-data-detail-body {max-height:80px;overflow:auto;}
+.r07-live .native-usd-empty {position:absolute;top:34%;left:50%;transform:translate(-50%,-50%);max-width:90%;width:max-content;text-align:center;font-size:11px;pointer-events:none;background:#060607cc;padding:6px;}
+@media (min-width:1061px) {
+ .r07-live .center>section:first-child:has(.native-chart) {overflow:hidden;}
+ .r07-live .hybrid-positions-host {overflow:auto;}
 }
-.r07-live .native-chart-tools {gap:6px;padding:2px 12px;flex-wrap:wrap;min-height:26px;}
-.r07-live .native-chart-tools button {font:10px var(--mono,monospace);padding:3px 6px;color:#a5aca8;border:1px solid #27292a;border-radius:4px;background:#101112;}
-.r07-live .native-chart-tools button[aria-pressed="true"] {color:#00FF8D;border-color:#286b48;background:#10251a;}
-.r07-live .native-chart-tools button:disabled {opacity:.36;}
-.r07-live .chart-tool-separator {height:14px;width:1px;background:#26282a;margin-inline:2px;}
-.r07-live .native-chart-tools > span:last-child {margin-left:auto;font-size:10px;}
-.r07-live .native-chart-surface.drawing {cursor:crosshair;}
-.r07-live .native-usd-empty {font-size:11px;margin:2px 12px;}
+@media (max-width:1060px) {
+ .r07-live .native-chart {flex:none;}
+ .r07-live .native-chart-body {flex:none;height:clamp(248px,39vh,418px);}
+}

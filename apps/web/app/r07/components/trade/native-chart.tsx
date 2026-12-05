@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
-  CandlestickSeries, ColorType, HistogramSeries, LineSeries, PriceScaleMode, createChart, type IChartApi, type IPriceLine,
+  CandlestickSeries, ColorType, HistogramSeries, PriceScaleMode, createChart, type IChartApi, type IPriceLine,
   type ISeriesApi, type Time, type UTCTimestamp, type Logical, type CandlestickData, type WhitespaceData, type HistogramData,
 } from "lightweight-charts";
 import { intervals, useNativeSeries, type Candle, type UsdCandle, type Interval } from "../../live/market-data";
@@ -14,10 +14,7 @@ import { tokenPriceText, usdCapText, validUsdCap } from "../../live/commercial-c
 type Overlay = { label: string; price: string; color: string };
 type Bar = CandlestickData<UTCTimestamp> | WhitespaceData<UTCTimestamp>;
 type Vol = HistogramData<UTCTimestamp>;
-type DrawTool = "none"|"level"|"trend";
-type Anchor = {time:UTCTimestamp;value:number};
-type Drawing = {line:IPriceLine}|{series:ISeriesApi<"Line">};
-type View = {chart:IChartApi;trades:ISeriesApi<"Candlestick">;volume:ISeriesApi<"Histogram">;lines:IPriceLine[];sma:ISeriesApi<"Line">;ema:ISeriesApi<"Line">;drawings:Drawing[]};
+type View = {chart:IChartApi;trades:ISeriesApi<"Candlestick">;volume:ISeriesApi<"Histogram">;lines:IPriceLine[]};
 type Rendered = {timeframe:Interval;rows:Candle[];count:number;usd:boolean;bars:Bar[];volumes:Vol[]};
 const same = (a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 // Avoid resetting the price/time scales on status-only or unchanged snapshots.
@@ -28,22 +25,6 @@ function syncRows<T extends {time:UTCTimestamp}>(old:T[]|undefined,next:T[],set:
     for(const row of next.slice(old.length-1))update(row);
   }else set(next);
   return true;
-}
-function averages(bars:Bar[]){
-  const sma:({time:UTCTimestamp;value:number}|{time:UTCTimestamp})[]=[],ema:typeof sma=[];
-  let window:number[]=[],mean:number|undefined;
-  for(const bar of bars){
-    if(!("close" in bar)){window=[];mean=undefined;sma.push({time:bar.time});ema.push({time:bar.time});continue;}
-    window.push(bar.close);if(window.length>20)window.shift();
-    if(window.length<20){sma.push({time:bar.time});ema.push({time:bar.time});continue;}
-    const average=window.reduce((a,b)=>a+b,0)/20;
-    mean=mean===undefined?average:mean+(bar.close-mean)*2/21;
-    sma.push({time:bar.time,value:average});ema.push({time:bar.time,value:mean});
-  }
-  return {sma,ema};
-}
-function eraseDrawing(view:View,drawing:Drawing){
-  if("line" in drawing)view.trades.removePriceLine(drawing.line);else view.chart.removeSeries(drawing.series);
 }
 // Display-only decimal tick size: reciprocal must be an exact safe integer.
 // Do not change the 1e18 fixed-point price inputs or settlement arithmetic.
@@ -67,13 +48,6 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
   const hover = useRef<HTMLOutputElement>(null);
   const current = useRef<View|null>(null);
   const rendered = useRef<Rendered|null>(null);
-  const [smaEnabled,setSmaEnabled]=useState(false),[emaEnabled,setEmaEnabled]=useState(false);
-  const [tool,setTool]=useState<DrawTool>("none"),[drawingCount,setDrawingCount]=useState(0),[pendingPoint,setPendingPoint]=useState(false);
-  const toolRef=useRef<DrawTool>("none"),anchorRef=useRef<Anchor|null>(null);
-  const cancelTool=()=>{toolRef.current="none";anchorRef.current=null;setTool("none");setPendingPoint(false);};
-  function chooseTool(next:DrawTool){const chosen=toolRef.current===next?"none":next;toolRef.current=chosen;anchorRef.current=null;setTool(chosen);setPendingPoint(false);}
-  function undoDrawing(){const view=current.current,d=view?.drawings.pop();if(view&&d)eraseDrawing(view,d);setDrawingCount(view?.drawings.length??0);cancelTool();}
-  function clearDrawings(){const view=current.current;if(view){for(const d of view.drawings)eraseDrawing(view,d);view.drawings=[];}setDrawingCount(0);cancelTool();}
   const usdCap=snapshot?.market?.usdCap;
   const historical=snapshot?.usdHistory?.executionAuthorized===false&&snapshot.usdHistory.basis==="historical-receiver-cpi-and-mint-supply"&&Array.isArray(snapshot.usdCandles)?snapshot.usdCandles.filter(validUsdRow):[];
   const [selection,setDenomination]=useState<"USD"|"SOL"|null>(null);
@@ -92,7 +66,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
   useEffect(() => {
     if (!hasData || !mount.current) return;
     const chart = createChart(mount.current, {
-      autoSize: true, layout: { background: { type: ColorType.Solid, color: "#060607" }, textColor: "#a5aca8", attributionLogo: true, panes:{separatorColor:"#1b1d20",separatorHoverColor:"#343b37",enableResize:true} },
+      autoSize: true, layout: { background: { type: ColorType.Solid, color: "#060607" }, textColor: "#a5aca8", attributionLogo: true, panes:{separatorColor:"#202224",separatorHoverColor:"#202224",enableResize:false} },
       grid: { vertLines: { color: "#151719" }, horzLines: { color: "#151719" } },
       rightPriceScale: { borderColor: "#242426", autoScale:scaleRef.current.autoScale, mode:scaleRef.current.logScale?PriceScaleMode.Logarithmic:PriceScaleMode.Normal, scaleMargins:{top:0.14,bottom:0.14} }, timeScale: { timeVisible: true, borderColor: "#242426", rightOffset: 4, barSpacing:7, minBarSpacing:2, shiftVisibleRangeOnNewBar:false },
       localization: { locale: "en-GB", timeFormatter: (time: Time) => typeof time === "number" ? timeFormat.format(time * 1000) + " UTC" : String(time) },
@@ -103,10 +77,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
     });
     const histogram = chart.addSeries(HistogramSeries, { priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false }, 1);
     chart.panes()[1]?.setHeight(62);
-    const indicatorOptions={lineWidth:1 as const,visible:false,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:()=>null,priceFormat:{type:"custom" as const,minMove:SOL_MIN_MOVE,formatter:(value:number)=>formatRef.current(value)}};
-    const sma=chart.addSeries(LineSeries,{...indicatorOptions,color:"#e2b967"});
-    const ema=chart.addSeries(LineSeries,{...indicatorOptions,color:"#71a7ff"});
-    const view:View = { chart, trades, volume: histogram, lines: [],sma,ema,drawings:[] };
+    const view:View={chart,trades,volume:histogram,lines:[]};
     current.current = view;
     chart.timeScale().subscribeVisibleLogicalRangeChange(range=>{
       if(range&&mount.current){mount.current.dataset.visibleFrom=String(range.from);mount.current.dataset.visibleTo=String(range.to);}
@@ -118,30 +89,8 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
       hover.current.textContent = row && "open" in row ?
         `O ${formatRef.current(row.open)}  H ${formatRef.current(row.high)}  L ${formatRef.current(row.low)}  C ${formatRef.current(row.close)}  V ${bar && "value" in bar && Number.isSafeInteger(Math.round(bar.value*1e9)) ? compactSol(BigInt(Math.round(bar.value*1e9))) : "—"}` : "";
     });
-    chart.subscribeClick(event=>{
-      const mode=toolRef.current;
-      if(mode==="none"||event.paneIndex!==0||!event.point||typeof event.time!=="number"||view.drawings.length>=32)return;
-      const value=trades.coordinateToPrice(event.point.y);
-      if(value===null||!Number.isFinite(value)||value<=0)return;
-      const row=event.seriesData.get(trades);
-      if(!row||!("close" in row))return; // no drawings on unknown USD candles
-      const point={time:event.time as UTCTimestamp,value};
-      if(mode==="level"){
-        view.drawings.push({line:trades.createPriceLine({price:value,color:"#d9b76a",lineWidth:1,title:"Level",axisLabelVisible:true})});
-      }else if(!anchorRef.current){anchorRef.current=point;setPendingPoint(true);return;}
-      else {
-        const first=anchorRef.current;if(first.time===point.time)return;
-        const line=chart.addSeries(LineSeries,{color:"#d9b76a",lineWidth:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:()=>null,priceFormat:{type:"custom",minMove:rendered.current?.usd?0.01:SOL_MIN_MOVE,formatter:(n:number)=>formatRef.current(n)}});
-        line.setData([first,point].sort((a,b)=>a.time-b.time));view.drawings.push({series:line});
-      }
-      setDrawingCount(view.drawings.length);cancelTool();
-    });
-    return () => { chart.remove(); current.current = null; rendered.current = null; anchorRef.current=null;toolRef.current="none"; };
-  }, [hasData, mint]);
-
-  // Drawings are local to the selected market, timeframe and units.
-  useEffect(()=>{clearDrawings();},[mint,timeframe,usd,hasData]);
-  useEffect(()=>{current.current?.sma.applyOptions({visible:smaEnabled});current.current?.ema.applyOptions({visible:emaEnabled});},[smaEnabled,emaEnabled,hasData,mint]);
+    return () => { chart.remove(); current.current=null; rendered.current=null; };
+  },[hasData,mint]);
 
   useEffect(() => {
     const view = current.current;
@@ -152,7 +101,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
     if(!previous||previous.usd!==usd){
       if(hover.current)hover.current.textContent="";
       const priceFormat={type:"custom" as const,minMove:usd?0.01:SOL_MIN_MOVE,formatter:(value:number)=>formatRef.current(value)};
-      view.trades.applyOptions({priceFormat});view.sma.applyOptions({priceFormat});view.ema.applyOptions({priceFormat});
+      view.trades.applyOptions({priceFormat});
       view.trades.priceScale().applyOptions({autoScale:true});setAutoScale(true);
     }
     // Missing historical conversions remain blank. Never substitute today's
@@ -166,8 +115,11 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
     const volumes=rows.map(volume);
     const changed=syncRows(sameScope?previous?.bars:undefined,series,d=>view.trades.setData(d),d=>view.trades.update(d));
     const volumeChanged=syncRows(sameScope?previous?.volumes:undefined,volumes,d=>view.volume.setData(d),d=>view.volume.update(d));
-    if(changed){const study=averages(series);view.sma.setData(study.sma);view.ema.setData(study.ema);}
-    if(!sameScope)timeScale.setVisibleLogicalRange({from:Math.max(0,rows.length-65),to:rows.length+4});
+    if(!sameScope){
+      const lastVerified=usd?series.reduce((last,bar,i)=>"close" in bar?i:last,-1):rows.length-1;
+      const end=lastVerified>=0?lastVerified+5:rows.length+4;
+      timeScale.setVisibleLogicalRange({from:Math.max(0,end-69),to:end});
+    }
     else if(range&&(changed||volumeChanged)&&previous){
       // Preserve the user's logical zoom and pan even if older candles
       // were prepended or the capped history discarded its earliest bar.
@@ -216,21 +168,14 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
         <div className="row"><button type="button" aria-pressed={denomination==="USD"} onClick={()=>setDenomination("USD")}>USD</button><button type="button" aria-pressed={denomination==="SOL"} onClick={()=>setDenomination("SOL")}>SOL</button><span className="muted">{usd?"Historical USD cap":"SOL / token"}</span></div>
       </div>
       {hasData ? <>
-        <div className="row native-chart-tools" role="group" aria-label="Chart tools">
-          <button type="button" aria-pressed={smaEnabled} onClick={()=>setSmaEnabled(v=>!v)} title="20-bar simple moving average">SMA 20</button>
-          <button type="button" aria-pressed={emaEnabled} onClick={()=>setEmaEnabled(v=>!v)} title="20-bar exponential moving average">EMA 20</button>
-          <span className="chart-tool-separator"/>
-          <button type="button" aria-pressed={tool==="level"} onClick={()=>chooseTool("level")} title="Horizontal price line">Level</button>
-          <button type="button" aria-pressed={tool==="trend"} onClick={()=>chooseTool("trend")} title="Two-point trend line">Trend</button>
-          <button type="button" disabled={!drawingCount} onClick={undoDrawing} title="Undo last drawing">Undo</button>
-          <button type="button" disabled={!drawingCount} onClick={clearDrawings} title="Clear drawings">Clear</button>
-          <span className="tiny muted" aria-live="polite">{tool==="level"?"Click a price":tool==="trend"?(pendingPoint?"Choose end point":"Choose start point"):"Volume · SOL"}</span>
+        <output className="native-ohlc" ref={hover}/><div className="native-chart-body">
+          <div ref={mount} className="native-chart-surface" data-interval={timeframe} data-usd-matched={historical.length} data-candle-count={snapshot?.candles.length??0} onPointerUp={()=>{const scale=current.current?.trades.priceScale();if(scale)setAutoScale(scale.options().autoScale);}}/>
+          {usd&&!historical.length&&<p className="native-usd-empty muted">USD history not verified yet. Select SOL for available native candles.</p>}
         </div>
-        {usd&&!historical.length&&<p className="native-usd-empty muted">USD history not verified yet. Select SOL for available native candles.</p>}
-        <output className="native-ohlc" ref={hover}/><div ref={mount} className={"native-chart-surface"+(tool!=="none"?" drawing":"")} data-interval={timeframe} onPointerUp={()=>{const scale=current.current?.trades.priceScale();if(scale)setAutoScale(scale.options().autoScale);}}/>
-        <div className="row native-scale-controls"><button type="button" onClick={resetView} title="Reset to latest candles">Reset</button><button type="button" aria-pressed={logScale} onClick={()=>setLogScale(v=>!v)}>Log</button><button type="button" aria-pressed={autoScale} onClick={toggleAuto}>Auto</button></div></> :
+        <div className="row native-scale-controls"><span className="muted native-volume-label">Volume · SOL</span><button type="button" onClick={resetView} title="Reset to latest candles">Reset</button><button type="button" aria-pressed={logScale} onClick={()=>setLogScale(v=>!v)}>Log</button><button type="button" aria-pressed={autoScale} onClick={toggleAuto}>Auto</button></div></> :
         markFallback&&!usd ? <OracleMarkChart mint={mint} marks={marks!} status={markStatus} overlays={overlays} factor={1} /> :
         <p className="native-chart-empty muted">Historical candles unavailable</p>}
+      <details className="native-data-details"><summary>{usd&&snapshot?.usdHistory?`USD history · ${snapshot.usdHistory.matched}/${snapshot.usdHistory.total} candles`:"Market data details"}</summary><div className="native-data-detail-body">
       {denomination==="USD"&&snapshot?.usdHistory&&<p className="native-coverage muted">Historical USD: {snapshot.usdHistory.matched}/{snapshot.usdHistory.total} candles reconstructed{snapshot.usdHistory.complete?"":" · missing conversions are not estimated"}.</p>}
       {snapshot?.coverage?.through && <p className="native-coverage muted">
         {snapshot.coverage.since ? timeFormat.format(snapshot.coverage.since * 1000) + " → " : ""}
@@ -245,7 +190,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
         <summary>Position levels · {usd?"USD market cap":"SOL / token"}</summary>
         <ul>{overlays.map(level => <li key={level.label}>{level.label} · {usd&&!validUsdCap(usdCap)?"—":formatter(decimal(level.price)*factor)+(usd?"":" SOL")}</li>)}</ul>
       </details>}
-      <a className="native-attribution" href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noreferrer">Charts by TradingView ↗</a>
+      <a className="native-attribution" href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noreferrer">Charts by TradingView ↗</a></div></details>
     </section>
   );
 }
