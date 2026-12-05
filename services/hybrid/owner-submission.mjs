@@ -13,7 +13,7 @@ const sig=v=>typeof v==="string"&&/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(v);
 const hex=(v,n)=>typeof v==="string"&&v.length===n&&/^[0-9a-f]+$/.test(v);
 const safe=n=>Number.isSafeInteger(n)&&n>=0;
 const GENESIS="EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
-export function openOwnerSubmission({path,create=false,approval,allowedOwners,deploymentPin,sendExact,assertArmed,now=Date.now}){
+export function openOwnerSubmission({path,create=false,approval,allowedOwners,deploymentPin,sendExact,assertArmed,assertOpeningReady,now=Date.now}){
  req(approval&&hex(approval.id,64)&&safe(approval.expiresAt)&&approval.expiresAt<=now()+3600000&&Number.isInteger(approval.maxAttempts)&&approval.maxAttempts>=1&&approval.maxAttempts<=64,"Bounded owner submission approval required");
  req(Array.isArray(allowedOwners)&&allowedOwners.length>=1&&allowedOwners.length<=64&&allowedOwners.every(key)&&new Set(allowedOwners).size===allowedOwners.length,"Owner submission allowlist required");
  req(deploymentPin?.elfSha===HYBRID_ELF_SHA&&typeof sendExact==="function"&&typeof assertArmed==="function","Private submission dependencies required");
@@ -47,6 +47,7 @@ export function openOwnerSubmission({path,create=false,approval,allowedOwners,de
   e.signal?.throwIfAborted();
   atomic(()=>{
    assertReady(e.owner);
+   if(assertOpeningReady&&e.opensExposure===true){req(assertOpeningReady()===true,"Pilot workers not ready");req(db.prepare("SELECT count(*) AS n FROM receipts").get().n<lease.maxAttempts-4,"Keep four attempts available for exits");}
    db.prepare("INSERT INTO receipts VALUES(?,?,?,?,?,?,?,?,'PENDING',NULL)").run(e.reviewId,signature,e.owner,e.mint,e.digest,e.context,e.lastValidBlockHeight,e.networkFee);
   });
   // The intent is durable before the one allowed transport call. Lost
