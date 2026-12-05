@@ -103,10 +103,10 @@ function reviewFailure(error: unknown, name: WalletName, stage: keyof typeof sta
   return `${name} · ${stageErrors[stage]}`;
 }
 
-export function useTerminal() {
-  const [mint, setMint] = useState(DEFAULT_MINT);
-  const [enabled, setEnabled] = useState(true);
-  const selection = useRef<Selection>({ mint: DEFAULT_MINT, enabled: true });
+export function useTerminal(initialHybridMint?: string) {
+  const [mint, setMint] = useState(initialHybridMint ?? DEFAULT_MINT);
+  const [enabled, setEnabled] = useState(!initialHybridMint);
+  const selection = useRef<Selection>({ mint: initialHybridMint ?? DEFAULT_MINT, enabled: !initialHybridMint });
   const rpc = useMemo(() => terminalConnection(mint), [mint]);
   const [state, setState] = useState<TerminalState | null>(null);
   const [watchBalance, setWatchBalance] = useState<{ owner: string; version: number; lamports: bigint; at: number } | null>(null);
