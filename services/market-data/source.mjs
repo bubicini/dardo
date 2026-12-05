@@ -409,7 +409,7 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
     const revision = checked.revisions[1];
     assert(observation.slot >= revision.slot, "historical-program-revision-unverified");
     try {
-      const events = decodeSwaps(observation, signature, market, 0, revision);
+      const events = decodeSwaps(observation, signature, market, 0, revision, {virtualObservation:partialCandidate});
       assert(partialCandidate ? events.every(event=>event.candidateRevision && event.amountProof==="spl-cpi") : !events.some(event=>event.candidateRevision), "candidate-receipt-review-required");
       if (!events.length) return { order: null, events };
       const order = await getOrder(observation.slot, signature, priority);
@@ -458,18 +458,18 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
     try {
       const checked = await verify();
       const historyFloorSlot = Math.max(item.slot, checked.revisions[1].slot);
-      let oldestCovered, skipped=0;
+      let oldestCovered, skipped=0;const auditRows=[];
       const result = await page(item.pool, key, checked, async rows => {
         const output = [];
         for (const row of rows) {
           if (row.slot < historyFloorSlot) break;
           oldestCovered = row;
-          if (row.err) continue;
+          if (row.err){auditRows.push({signature:row.signature,slot:row.slot,time:row.blockTime,state:"failed-tx"});continue;}
           const observation = await receipt(row);
-          try { output.push(...(await verifiedSwaps(observation, row.signature, item, checked)).events); }
+          try { const events=(await verifiedSwaps(observation,row.signature,item,checked)).events;output.push(...events);auditRows.push({signature:row.signature,slot:row.slot,time:row.blockTime,state:events.length?"indexed":"non-swap"}); }
           catch(error){
             if(!partialCandidate || !["unsupported-swap-fee-mode","unsupported-event-layout","unsupported-boost-revision","unreviewed-pool-instruction","unsupported-hop-layout"].includes(error.message))throw error;
-            skipped++;
+            skipped++;auditRows.push({signature:row.signature,slot:row.slot,time:row.blockTime,state:"excluded",reason:error.message});
             console.log(JSON.stringify({kind:"PARTIAL_RECEIPT_EXCLUDED",mint,signature:row.signature,slot:row.slot,reason:error.message,feeMode:error.feeMode}));
           }
         }
@@ -486,7 +486,7 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
       } : null;
       store.apply(mint, result.events, { since, historyFloorSlot, through: result.clock ?? prior?.through ?? null,
         gap: partialCandidate || !result.caughtUp, verifiedAt: result.caughtUp ? Date.now() : prior?.verifiedAt ?? null,
-        ...(partialCandidate && {partialCandidate:true,excluded:(prior?.excluded??0)+skipped}) }, result.next, refreshed, historical);
+        ...(partialCandidate && {partialCandidate:true,excluded:(prior?.excluded??0)+skipped}) }, result.next, refreshed, historical,partialCandidate?{rows:auditRows}:null);
       if (refreshed || result.events.length || !prior || prior.gap !== !result.caughtUp) changed(mint);
       return { events: result.events.length, caughtUp: result.caughtUp, ...(partialCandidate && {partialCandidate:true,skipped}) };
     } catch (error) {
@@ -495,6 +495,41 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
       changed(mint);
       throw error;
     }
+  }
+
+  // Independent resumable sweep of the reviewed historical revision, starting
+  // from the current finalized head. Duplicate swaps are idempotent. Never
+  // advance the live sync cursor or promote a partial chart into oracle proof.
+  async function auditHistory(mint){
+    assert(partialCandidate&&mint===TROLL,"partial-history-scope");
+    const item=store.market(mint),coverage=store.get(`coverage:${mint}`),sync=store.get(`sync:${mint}`);
+    if(!item||!coverage?.verifiedAt||!sync?.head||sync.flight)return null;
+    const checked=await verify(),floor=Math.max(item.slot,checked.revisions[1].slot);
+    const old=store.get(`partial-audit-v2:${mint}`)??{before:null,pages:0,done:false,revision:checked.revisions[1].payloadSha,floor,head:sync.head,headSeen:false};
+    assert(old.revision===checked.revisions[1].payloadSha&&old.floor===floor,"historical-audit-revision-changed");
+    if(old.done)return null;
+    const rows=await history(item.pool,old.before,checked.context,4);validateRows(rows,old.before);
+    const eligible=rows.filter(r=>r.slot>=floor),events=[],auditRows=[];
+    for(const row of eligible){
+      const audit={signature:row.signature,slot:row.slot,time:row.blockTime};
+      if(row.err){auditRows.push({...audit,state:"failed-tx"});continue;}
+      const observation=await receipt(row,4);
+      try{const decoded=(await verifiedSwaps(observation,row.signature,item,checked,4)).events;events.push(...decoded);auditRows.push({...audit,state:decoded.length?"indexed":"non-swap"});}
+      catch(error){
+        if(!["unsupported-swap-fee-mode","unsupported-event-layout","unsupported-boost-revision","unreviewed-pool-instruction","unsupported-hop-layout"].includes(error.message))throw error;
+        auditRows.push({...audit,state:"excluded",reason:error.message});
+        console.log(JSON.stringify({kind:"PARTIAL_HISTORY_EXCLUDED",mint,signature:row.signature,slot:row.slot,reason:error.message,feeMode:error.feeMode}));
+      }
+    }
+    await verify(true);
+    const headSeen=old.headSeen||rows.some(r=>r.signature===old.head);
+    const done=rows.length<historyPage||eligible.length!==rows.length;
+    assert(!done||headSeen,"historical-audit-head-unavailable");
+    const oldest=eligible.at(-1),since=Number.isSafeInteger(oldest?.blockTime)?Math.min(coverage.since??oldest.blockTime,oldest.blockTime+1):coverage.since;
+    const checkpoint={...old,headSeen,pages:old.pages+1,before:rows.at(-1)?.signature??old.before,done,oldestSlot:oldest?.slot??old.oldestSlot??null,oldestTime:oldest?.blockTime??old.oldestTime??null};
+    store.apply(mint,events,{...coverage,since,gap:true,partialCandidate:true},sync,null,null,{rows:auditRows,checkpoint});
+    changed(mint);
+    return {...checkpoint,events:events.length,scanned:eligible.length,audit:store.receiptAudit(mint),executionAuthorized:false};
   }
 
   async function backfill(mint) {
@@ -585,7 +620,7 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
     store.set(key, result.next);
     return { caughtUp: result.caughtUp, cursor: result.next.head, markets, proofs, quarantined };
   }
-  return { resolve, sync, backfill, discover, verify,
+  return { resolve, sync, backfill, auditHistory, discover, verify,
     async inspectSwapReceipt(row, market) {
       const checked = await verify();
       const observation = await receipt(row);
