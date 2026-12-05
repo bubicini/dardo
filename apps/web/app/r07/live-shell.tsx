@@ -35,6 +35,8 @@ export function LiveShell({ hybridMints = [] }: { hybridMints?: string[] } = {})
   const capBasis = commercial.find(row => row.mint === terminal.mint);
   const [selected, setSelected] = useState<PreviewMarket | null>(null);
   const hybridMode = hybridMints.includes(terminal.mint);
+  // Also disable legacy review/polling for an initially selected hybrid mint.
+  useEffect(() => { if (hybridMode) terminal.selectMarket(terminal.mint, false); }, [hybridMode, terminal.mint]);
   const watchOnly = !hybridMode && selected !== null && !catalog.configured.includes(selected.mint ?? "");
   const [picking, setPicking] = useState(false);
   const { owner, stale } = terminal;
@@ -240,7 +242,7 @@ export function LiveShell({ hybridMints = [] }: { hybridMints?: string[] } = {})
             <span className="notice-countdown" aria-hidden="true"><span ref={noticeBar} /></span>
           </> : <>
             <span>{status}</span>
-            {terminal.retryReview && <button type="button" onClick={terminal.retryReview}>Review again</button>}
+            {!hybridMode && terminal.retryReview && <button type="button" onClick={terminal.retryReview}>Review again</button>}
           </>}
         </div>
       )}
@@ -303,10 +305,10 @@ export function LiveShell({ hybridMints = [] }: { hybridMints?: string[] } = {})
       </main>
       <Footer navigate={navigate} />
       <PreviewDialog content={picking ? walletPicker(wallet, () => setPicking(false)) :
-        terminal.reviewDialog && { ...terminal.reviewDialog, market: marketLabel, onSwitchWallet: terminal.reviewDialog.isTrade ? undefined : () => {
+        !hybridMode && terminal.reviewDialog ? { ...terminal.reviewDialog, market: marketLabel, onSwitchWallet: terminal.reviewDialog.isTrade ? undefined : () => {
           terminal.closeReview();
           setPicking(true);
-        } }} onClose={() => { setPicking(false); terminal.closeReview(); }} />
+        } } : null} onClose={() => { setPicking(false); terminal.closeReview(); }} />
     </div>
   );
 }
