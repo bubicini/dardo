@@ -101,7 +101,13 @@ function reconciledAmounts(payload, tail, target) {
   // The reviewed AMM revision also accepted a 24-byte legacy exact-input
   // invocation (finalized slot 477338976). Other lengths remain unsupported.
   const exactLegacyWithoutFlag = (exactIn||target.historicalObservation) && !retained && data.length === 24;
-  assert(exactLegacyWithoutFlag || (data.length === (buy && !retained ? 25 : 24) &&
+  // Two finalized TROLL buys at slots 477869588 and 477863926 use the
+  // exact 26-byte observed suffix 01 01. Only historical display may accept
+  // this wire shape; all identity, fee and CPI proofs below remain mandatory.
+  const observedDoubleFlag = target.historicalObservation && trade.name === "buy" &&
+    data.length === 26 && data[24] === 1 && data[25] === 1 &&
+    payload.length - tail === 89 && payload[352] === 1;
+  assert(exactLegacyWithoutFlag || observedDoubleFlag || (data.length === (buy && !retained ? 25 : 24) &&
     (!buy || retained || data[24] <= 1)), "unsupported-swap-arguments");
   const base = payload.readBigUInt64LE(8);
   const eventQuote = payload.readBigUInt64LE(56);

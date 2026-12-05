@@ -634,7 +634,38 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
     store.set(key, result.next);
     return { caughtUp: result.caughtUp, cursor: result.next.head, markets, proofs, quarantined };
   }
-  return { resolve, sync, backfill, auditHistory, discover, verify,
+  // Reconcile only explicitly excluded argument layouts, preserving the
+  // live and migration cursors. A failed proof leaves its original exclusion.
+  async function replayHistoricalArguments(mint) {
+    assert(partialCandidate && mint === TROLL, "partial-history-scope");
+    const item = store.market(mint), coverage = store.get(`coverage:${mint}`), sync = store.get(`sync:${mint}`);
+    assert(item && coverage?.partialCandidate && sync?.head, "historical-replay-unavailable");
+    const checked = await verify();
+    const rows = store.receiptAudit(mint).excluded.filter(row=>row.reason==="unsupported-swap-arguments").slice(0,12);
+    const results = [];
+    for (const row of rows) {
+      const observation = await receipt(row,4);
+      assert(observation.meta?.err === null && observation.transaction?.signatures?.[0] === row.signature &&
+        observation.blockTime === row.time, "historical-replay-receipt-identity");
+      let decoded;
+      try {
+        decoded = decodeSwaps(observation,row.signature,item,0,checked.revisions[1],{virtualObservation:true,historicalObservation:true});
+        assert(decoded.length && decoded.every(x=>x.historicalObservation&&x.observationOnly&&["spl-cpi","spl-cpi-burn"].includes(x.amountProof)), "historical-amount-proof-required");
+      } catch (error) {
+        if(!/^(unsupported-|unreviewed-|ambiguous-|unmatched-|short-|missing-swap-|swap-|boost-|historical-swap-|historical-amount-proof|zero-swap)/.test(error.message)) throw error;
+        results.push({signature:row.signature,slot:row.slot,state:"excluded",reason:error.message});
+        continue;
+      }
+      const order = await getOrder(observation.slot,row.signature,4);
+      await verify(true);
+      const events = decoded.map(x=>({...x,order}));
+      store.apply(mint,events,coverage,sync,null,null,{rows:[{...row,state:"indexed",reason:null}]});
+      changed(mint);
+      results.push({signature:row.signature,slot:row.slot,state:"indexed",events:events.length});
+    }
+    return {results,audit:store.receiptAudit(mint),executionAuthorized:false};
+  }
+  return { resolve, sync, backfill, auditHistory, replayHistoricalArguments, discover, verify,
     async inspectSwapReceipt(row, market) {
       const checked = await verify();
       const observation = await receipt(row);

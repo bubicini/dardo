@@ -764,3 +764,29 @@ test("historical native multi-hop requires exact pool and user SPL transfers",()
  assert.equal(rows.length,1);assert.equal(rows[0].quote,"2000");assert.equal(rows[0].instruction,"multi_hop_swap");assert.equal(rows[0].observationOnly,true);
  group.splice(0,1);assert.throws(()=>decodeSwaps(tx,second,market,0,null,{historicalObservation:true}),/swap-cpi-amount-mismatch/);
 });
+
+
+test("historical observed double-flag buy requires exact arguments and full CPI proof",()=>{
+ const pin={...observedAmm,slot:477469907,payloadSha:"f805e0e4f4af4113e4b131b845de63d4c3562c0c7dc26a7d92b1717253e2f47e"};
+ for(const amounts of [
+   {base:734923012n,gross:249999588n,lp:500000n,protocol:125000n,creator:125000n,buyback:62500n},
+   {base:1476101803n,gross:500000001n,lp:1000001n,protocol:250001n,creator:250001n,buyback:125000n},
+ ]){
+  const build=(flags=[1,1],mutate)=>{
+   const tx=receipt({swaps:["buy"],extra:89,amounts,argumentLength:26,mutate});
+   tx.slot=pin.slot+1;
+   const parent=tx.transaction.message.instructions[0],keys=tx.transaction.message.accountKeys;
+   parent.accounts[15]=keys.indexOf(String(authority));parent.accounts[16]=keys.indexOf(String(AMM));
+   const args=Buffer.from(utils.bytes.bs58.decode(parent.data));args[24]=flags[0];args[25]=flags[1];parent.data=utils.bytes.bs58.encode(args);
+   const event=tx.meta.innerInstructions[0].instructions.at(-1),raw=Buffer.from(utils.bytes.bs58.decode(event.data));
+   raw[16+352]=1;event.data=utils.bytes.bs58.encode(raw);
+   return tx;
+  };
+  const opts={historicalObservation:true};
+  const rows=decodeSwaps(build(),second,market,0,pin,opts);
+  assert.equal(rows.length,1);assert.equal(rows[0].quote,String(amounts.gross));assert.equal(rows[0].base,String(amounts.base));assert.equal(rows[0].observationOnly,true);
+  assert.throws(()=>decodeSwaps(build(),second,market,0,pin),/unsupported-swap-arguments/);
+  for(const flags of [[0,1],[1,0],[1,2]])assert.throws(()=>decodeSwaps(build(flags),second,market,0,pin,opts),/unsupported-swap-arguments/);
+  assert.throws(()=>decodeSwaps(build([1,1],"quote-cpi"),second,market,0,pin,opts),/swap-cpi-amount-mismatch/);
+ }
+});
