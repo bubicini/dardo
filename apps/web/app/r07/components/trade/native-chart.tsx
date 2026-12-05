@@ -12,6 +12,9 @@ import { compactSol } from "../../live/admission";
 import { tokenPriceText, usdCapText, validUsdCap } from "../../live/commercial-caps";
 
 type Overlay = { label: string; price: string; color: string };
+// Display-only decimal tick size: reciprocal must be an exact safe integer.
+// Do not change the 1e18 fixed-point price inputs or settlement arithmetic.
+const SOL_MIN_MOVE = 1e-12;
 const decimal = (value: string) => Number(value) / 1e18;
 const timeFormat = new Intl.DateTimeFormat("en", { timeZone: "UTC", dateStyle: "short", timeStyle: "short" });
 const validPrice = (value: string) => /^\d+$/.test(value) && Number.isFinite(decimal(value)) && decimal(value) > 0;
@@ -52,7 +55,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
     });
     const trades = chart.addSeries(CandlestickSeries, {
       upColor: "#00ff8d", downColor: "#ff676e", borderVisible: false, wickUpColor: "#00ff8d", wickDownColor: "#ff676e",
-      priceFormat: { type: "custom", minMove: 0.000000000000000001, formatter: (value:number)=>formatRef.current(value) },
+      priceFormat: { type: "custom", minMove: SOL_MIN_MOVE, formatter: (value:number)=>formatRef.current(value) },
     });
     const histogram = chart.addSeries(HistogramSeries, { priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false }, 1);
     chart.panes()[1]?.setHeight(62);
@@ -73,7 +76,10 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
     const rows = snapshot?.candles;
     if(!view||!rows?.length||rows.some(row=>![row.open,row.high,row.low,row.close].every(validPrice)))return;
     const previous=rendered.current;
-    view.trades.applyOptions({priceFormat:{type:"custom",minMove:usd?0.01:0.000000000000000001,formatter:(value:number)=>formatRef.current(value)}});
+    if(!previous||previous.usd!==usd){
+      if(hover.current)hover.current.textContent="";
+      view.trades.applyOptions({priceFormat:{type:"custom",minMove:usd?0.01:SOL_MIN_MOVE,formatter:(value:number)=>formatRef.current(value)}});
+    }
     // Missing historical conversions remain blank. Never substitute today's
     // multiplier or mix SOL and USD points on the same axis.
     const byTime=new Map(historical.map(row=>[row.time,row]));

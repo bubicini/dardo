@@ -4711,3 +4711,15 @@ body:has(> .r07) {
 .r07-live .native-scale-controls { justify-content:flex-end; gap:9px; padding:3px 12px 5px; }
 .r07-live .native-scale-controls button { font-size:11px; padding:2px 5px; color:var(--muted); }
 .r07-live .native-scale-controls button[aria-pressed="true"] { color:var(--green); }
+
+/* First paint: same pixelated mark in server-rendered HTML; replace only
+   when the canvas actually has a frame. No asset fetch or hydration gate. */
+:where(.r07) .hero-matrix-first-frame {
+  position:absolute; z-index:-1; pointer-events:none; width:min(69%, calc(2.45 * 100%));
+  max-height:96%; height:auto; left:70%; top:48%; transform:translate(-50%,-50%) rotate(-19.48deg);
+  opacity:.78;
+  animation:hero-matrix-first-pulse 1.2s ease-in-out infinite alternate;
+}
+:where(.r07) #dots[data-matrix-ready="true"] + .hero-matrix-first-frame { visibility:hidden; animation:none; }
+@keyframes hero-matrix-first-pulse { from {opacity:.68} to {opacity:.88} }
+@media (prefers-reduced-motion:reduce) { :where(.r07) .hero-matrix-first-frame { animation:none; } }

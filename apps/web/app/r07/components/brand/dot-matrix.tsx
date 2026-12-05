@@ -1,4 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
+
+// Same canonical 510x200 isotipo as public/r07/dardo-isotipo.svg.
+const DART_PATH = "M 0 100 L 306 74 L 363 9 Q 369 2 382 2 H 493 Q 505 2 499 14 L 441 79 Q 436 85 425 86 L 306 97 L 306 103 L 425 114 Q 436 115 441 121 L 499 186 Q 505 198 493 198 H 382 Q 369 198 363 191 L 306 126 Z";
 
 type Variant = "hero" | "field" | "cta";
 type Point = {
@@ -94,19 +97,23 @@ function raster(
   return points;
 }
 
-let maskPromise: Promise<Path2D> | undefined;
-function loadMask() {
-  maskPromise ??= fetch("/r07/dardo-isotipo.svg").then(async (response) => {
-    if (!response.ok) throw new Error("R07 isotipo is unavailable");
-    const asset = new DOMParser().parseFromString(
-      await response.text(),
-      "image/svg+xml",
-    );
-    const path = asset.querySelector("path")?.getAttribute("d");
-    if (!path) throw new Error("R07 isotipo is missing its mask path");
-    return new Path2D(path);
-  });
-  return maskPromise;
+// Rasterize the tiny canonical shape once instead of performing thousands of
+// path hit-tests at device-pixel resolution, or fetching a mask after hydration.
+let cachedMask: Uint8ClampedArray | undefined;
+function dartMask() {
+  if (!cachedMask) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 510; canvas.height = 200;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return () => false;
+    ctx.fill(new Path2D(DART_PATH));
+    cachedMask = ctx.getImageData(0,0,510,200).data;
+  }
+  const pixels=cachedMask;
+  return (x:number,y:number) => {
+    const i=Math.floor(x),j=Math.floor(y);
+    return i>=0&&i<510&&j>=0&&j<200&&pixels[(j*510+i)*4+3]>=128;
+  };
 }
 
 export function DotMatrix({
@@ -117,6 +124,7 @@ export function DotMatrix({
   variant?: Variant;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const patternId = useId();
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -124,9 +132,8 @@ export function DotMatrix({
     if (!active || !canvas || !context) return;
 
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
-    const maskContext = document.createElement("canvas").getContext("2d");
-    let mask: Path2D | undefined;
-    let disposed = false;
+    const insideMask = variant === "hero" ? dartMask() : () => false;
+    canvas.removeAttribute("data-matrix-ready");
     let timer: ReturnType<typeof setTimeout> | undefined;
     let key = "";
     let points: Point[] = [];
@@ -144,7 +151,6 @@ export function DotMatrix({
         rect.top > innerHeight
       )
         return;
-      if (variant === "hero" && !mask) return;
 
       const dpr = devicePixelRatio || 1;
       const width = Math.round(rect.width * dpr);
@@ -155,9 +161,7 @@ export function DotMatrix({
         canvas.width = width;
         canvas.height = height;
         dotSize = Math.max(1, Math.round(2 * dpr));
-        points = raster(width, height, dpr, variant, (x, y) =>
-          Boolean(mask && maskContext?.isPointInPath(mask, x, y)),
-        );
+        points = raster(width, height, dpr, variant, insideMask);
       }
 
       const seconds = motion.matches ? 0 : performance.now() / 1000;
@@ -174,6 +178,7 @@ export function DotMatrix({
         for (const point of group)
           context.fillRect(point.x, point.y, dotSize, dotSize);
       }
+      canvas.setAttribute("data-matrix-ready", "true");
       if (!motion.matches) timer = setTimeout(draw, 34);
     }
 
@@ -185,20 +190,10 @@ export function DotMatrix({
     addEventListener("scroll", onScroll, { passive: true });
     document.addEventListener("visibilitychange", draw);
     motion.addEventListener("change", draw);
-    if (variant === "hero") {
-      void loadMask()
-        .then((path) => {
-          if (disposed) return;
-          mask = path;
-          draw();
-        })
-        .catch((error: unknown) => console.error(error));
-    } else {
-      draw();
-    }
+    draw();
 
     return () => {
-      disposed = true;
+      canvas.removeAttribute("data-matrix-ready");
       clearTimeout(timer);
       resize.disconnect();
       removeEventListener("scroll", onScroll);
@@ -208,7 +203,13 @@ export function DotMatrix({
   }, [active, variant]);
 
   return variant === "hero" ? (
-    <canvas id="dots" ref={canvasRef} aria-hidden="true" />
+    <>
+      <canvas id="dots" ref={canvasRef} aria-hidden="true" />
+      <svg className="hero-matrix-first-frame" viewBox="0 0 510 200" aria-hidden="true" focusable="false">
+        <defs><pattern id={patternId} width="3.2" height="3.2" patternUnits="userSpaceOnUse"><rect width="1.1" height="1.1" fill="#00FF8D"/></pattern></defs>
+        <path d={DART_PATH} fill={`url(#${patternId})`}/>
+      </svg>
+    </>
   ) : (
     <div className="matrix-field" aria-hidden="true">
       <canvas ref={canvasRef} />

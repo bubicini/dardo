@@ -17,7 +17,7 @@ export function OracleMarkChart({mint,marks,status,overlays,factor}:{mint:string
     grid:{vertLines:{color:"#151719"},horzLines:{color:"#151719"}},rightPriceScale:{borderColor:"#242426"},
     timeScale:{timeVisible:true,secondsVisible:true,borderColor:"#242426",rightOffset:3},
     localization:{timeFormatter:(time:Time)=>typeof time==="number"?new Date(time*1000).toISOString().slice(11,19)+" UTC":String(time)}});
-   const line=chart.addSeries(LineSeries,{color:"#00FF8D",lineWidth:2,priceFormat:{type:"custom",minMove:0.000000000000000001,formatter:tokenPriceText}});
+   const line=chart.addSeries(LineSeries,{color:"#00FF8D",lineWidth:2,priceFormat:{type:"custom",minMove:1e-12,formatter:tokenPriceText}});
    view.current={chart,line,lines:[]};
    return()=>{chart.remove();view.current=null;history.current=[];};
  },[mint,factor]);
