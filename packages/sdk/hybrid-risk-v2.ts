@@ -2,6 +2,9 @@
 // Caller must validate owner, canonical PDA, prefix and deployment separately.
 export const RISK_V2_IDL_SHA="4ccb95c087508c7a4b3ec8ba15ba248c3ba28e4994f141d2ff2d4af37ff2f176";
 export const RISK_V2_ELF_SHA="af030397765ebdd0947cab508d920742ac53864267abf1f85266842b03a4f5c3";
+// R1 owner-verified artifact pins. Wire layout is unchanged.
+export const RELEASE_SCALING_ELF_SHA="6a31c5c3b6abebfd69e2c29a0dfcbf0c824290dfc1fb56a47d2b3fe0ec00660d";
+export const RELEASE_SCALING_IDL_SHA="ee950c20fad233166242808f48e6c4b172addab64b291d1b33211d433ab45230";
 export function decodeRiskV2Tail(data:Uint8Array,limits:{maxPositionNotional:bigint;maxGrossOi:bigint},slot:bigint){
  if(data.byteLength!==166||typeof slot!=="bigint"||slot<0n)throw Error("Invalid V2 policy length/slot");
  const tail=Buffer.from(data.subarray(102));
