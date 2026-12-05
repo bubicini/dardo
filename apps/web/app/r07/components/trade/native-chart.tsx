@@ -49,7 +49,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
     });
     const trades = chart.addSeries(CandlestickSeries, {
       upColor: "#00ff8d", downColor: "#ff676e", borderVisible: false, wickUpColor: "#00ff8d", wickDownColor: "#ff676e",
-      priceFormat: { type: "custom", minMove: 0.000000000000000001, formatter: value=>formatRef.current(value) },
+      priceFormat: { type: "custom", minMove: 0.000000000000000001, formatter: (value:number)=>formatRef.current(value) },
     });
     const histogram = chart.addSeries(HistogramSeries, { priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false }, 1);
     chart.panes()[1]?.setHeight(62);
@@ -71,7 +71,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
     if (!view) return;
     const previous=rendered.current;
     if(!rows?.length||rows.some(row=>![row.open,row.high,row.low,row.close].every(validPrice)))return;
-    view.trades.applyOptions({priceFormat:{type:"custom",minMove:usd?0.01:0.000000000000000001,formatter:value=>formatRef.current(value)}});
+    view.trades.applyOptions({priceFormat:{type:"custom",minMove:usd?0.01:0.000000000000000001,formatter:(value:number)=>formatRef.current(value)}});
     const old = previous?.rows;
     const incremental = previous?.timeframe === timeframe && previous.factor===factor && old?.length && rows.length >= old.length &&
       rows[old.length - 1]?.time === old.at(-1)?.time &&
