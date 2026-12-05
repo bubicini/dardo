@@ -15,6 +15,9 @@ test -f "$DARDO_HELIUS_BUDGET_DB"
 : "${HELIUS_API_KEY:?Existing Helius configuration required}"
 unset DARDO_UPGRADE_RPC DARDO_HYBRID_EXECUTION DARDO_HYBRID_EXECUTION_APPROVAL DARDO_HYBRID_OWNER_JOURNAL DARDO_WALLET_CLOSE_CANDIDATE DARDO_EXECUTION_MINTS DARDO_DEVNET_TCG_PILOT DARDO_DEVNET_100X_PILOT DARDO_EXPLICIT_PROFIT_REVIEW DARDO_LOCAL_READS
 export DARDO_PRIVATE_RPC=1 DARDO_PRIVATE_HYBRID=1 DARDO_HYBRID_ONLY=1
+export DARDO_MARKET_DATA_PORT=3180
+export DARDO_SOURCE_PINS="$PWD/services/market-data/census-observed-pins.json"
+export DARDO_PARTIAL_RECEIPT_CHART=1
 export DARDO_HYBRID_ORIGIN="https://${CODESPACE_NAME}-3000.app.github.dev"
 RUN="$HOME/.dardo-custody/hybrid-candidate-stage-v1"
 KEEPER="$HOME/.dardo-custody/hybrid-keeper-runtime-v1"
@@ -32,6 +35,12 @@ case "$1" in
   node --experimental-strip-types services/hybrid/oracle-warmup.mjs reconcile
   node --experimental-strip-types services/deploy/hybrid-flat-pilot-readiness.mjs
   ;;
+ --market-data)
+  unset DARDO_MARKET_STREAM DARDO_NATIVE_CATALOG DARDO_CATALOG_MINTS DARDO_ARCHIVAL_LOOKUP
+  test -f "$DARDO_SOURCE_PINS"
+  exec 7< "$RUN"; flock -n 7
+  exec corepack pnpm market:serve
+  ;;
  --review-web)
   test -t 0
   test "$(sha256sum "$DARDO_HYBRID_MANIFEST" | cut -d' ' -f1)" = 38dcfd5d07e8cbfe48a5344e8476e60c9afa8fda90ffaeb4f7c60c081be19f1c
@@ -47,6 +56,7 @@ case "$1" in
   test "$(sha256sum "$REVIEW_IDL" | cut -d' ' -f1)" = 7fd1fbd75a58d0242017b70136778f0a7d4a49e2ef459997dca639172c9f8348
   export DARDO_HYBRID_IDL="$REVIEW_IDL"
   test -z "${VERCEL:-}" || { echo H53G_PRIVATE_CONFIG_BLOCKED:vercel_environment >&2; exit 1; }
+  node --test tests/hybrid/auto-terms.test.mjs
   corepack pnpm --filter @adaptive-perps/web typecheck
   printf 'Verify Codespaces Ports: port 3000 visibility PRIVATE, then type PRIVATE_PORT_3000: '
   read -r consent; test "$consent" = PRIVATE_PORT_3000
