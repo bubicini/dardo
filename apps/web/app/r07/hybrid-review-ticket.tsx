@@ -36,7 +36,8 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
   const [review, setReview] = useState<HybridReview | null>(null);
   const [lifecycleReview, setLifecycleReview] = useState<HybridLifecycleReview | null>(null);
   const [inventory, setInventory] = useState<HybridInventory | null>(null);
-  useEffect(()=>{onMarketRef.current?.(inventory);},[inventory]);
+  const [inventoryAt,setInventoryAt]=useState(0);
+  function acceptInventory(value:HybridInventory){setInventory(value);setInventoryAt(Date.now());}
   useEffect(()=>{setInventoryHost(document.getElementById("hybrid-positions-host"));},[active]);
   const [target, setTarget] = useState<HybridInventoryRow | null>(null);
   const [minimumPayout, setMinimumPayout] = useState("");
@@ -68,7 +69,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
       try{
         const result=await adapter.authenticate();if(current.current!==instance)return;setSessionExpiry(result.expiresAt);
         if(execution){const row=await execution.receipt();if(current.current!==instance)return;setReceipt(row);setReceiptChecked(true);}
-        try{const inv=await client.inventory({owner:session.owner,mint});if(current.current===instance)setInventory(inv);}catch{if(current.current===instance)setStatus("Market data unavailable · Refresh market");}
+        try{const inv=await client.inventory({owner:session.owner,mint});if(current.current===instance)acceptInventory(inv);}catch{if(current.current===instance)setStatus("Market data unavailable · Refresh market");}
       }catch{if(current.current===instance)setStatus("Wallet sign-in was not completed. Reconnect to continue.");}
       finally{if(current.current===instance)setBusy(false);}
     });
@@ -84,11 +85,13 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
     return () => clearInterval(timer);
   }, []);
   const authenticated = sessionExpiry > clock && sessionExpiry > 0;
+  const freshInventory=authenticated&&inventoryAt>0&&clock-inventoryAt<35000?inventory:null;
+  useEffect(()=>{onMarketRef.current?.(freshInventory);},[freshInventory]);
   const activeReview = lifecycleReview ?? review;
   const unresolved = allowExecution && (!receiptChecked || Boolean(receipt && !receipt.state.startsWith("FINALIZED_")));
   const expired = Boolean(activeReview && (activeReview.expiresAt <= clock || !authenticated));
   const requiresCoClose = lifecycleReview?.review.coClose === true || Boolean(review?.review.legs.some(l=>l.coClose));
-  const margin=amount(marginInput,"sol"),market=inventory?.market,terms=market?autoTerms(market,margin,leverage,side):null;
+  const margin=amount(marginInput,"sol"),market=freshInventory?.market,terms=market?autoTerms(market,margin,leverage,side):null;
   const notional=margin*BigInt(leverage),limitPrice=terms?.limit??0n,riskCap=market?.riskCap??0;
   const modalOpen=Boolean(activeReview||target||makerOpen);
   useEffect(()=>{const d=dialog.current;if(modalOpen&&active&&d&&!d.open)d.showModal();else if(d?.open&&(!modalOpen||!active))d.close();},[modalOpen,active]);
@@ -109,7 +112,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
         clearReview(); setInventory(null); setTarget(null); const result = await instance.adapter.authenticate();
         if (live()) setSessionExpiry(result.expiresAt);
         if (instance.execution) { const row = await instance.execution.receipt(); if(live()){setReceipt(row);setReceiptChecked(true);} }
-        const inv=await instance.client.inventory({owner:session.owner,mint});if(live())setInventory(inv);
+        const inv=await instance.client.inventory({owner:session.owner,mint});if(live())acceptInventory(inv);
       } else if (action === "receipt") {
         if (!authenticated || !instance.execution) return;
         const row = await instance.execution.receipt();
@@ -118,7 +121,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
         if (!authenticated || !valid || unresolved) return;
         clearReview();
         const prepare = instance.execution?.prepareExecution ?? instance.client.prepare;
-        const fresh=await instance.client.inventory({owner:session.owner,mint});if(!live())return;setInventory(fresh);
+        const fresh=await instance.client.inventory({owner:session.owner,mint});if(!live())return;acceptInventory(fresh);
         if(!fresh.market||leverage>fresh.market.riskCap||notional>BigInt(fresh.market.maxNotional))throw Error("Market risk changed");
         const quote=autoTerms(fresh.market,margin,leverage,side);if(quote.bps<=0n||quote.cap<=0n||quote.limit<=0n||quote.limit>PRICE_MAX)throw Error("Capacity unavailable");
         const result = await prepare({
@@ -131,7 +134,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
         if (!authenticated) return;
         clearReview(); setTarget(null);
         const result = await instance.client.inventory({ owner:session.owner, mint });
-        if (live()) setInventory(result);
+        if (live()) acceptInventory(result);
       } else if (action === "lifecycle") {
         if (!authenticated || !request || unresolved) return;
         clearReview();
@@ -156,7 +159,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
   }
   const frozen = busy || disabled;
   const tradeFrozen = frozen || unresolved;
-  function choose(row: HybridInventoryRow) { clearReview();setMakerOpen(false);setTarget(row);setMinimumPayout("0");setInitialConsent(false); }
+  function choose(row: HybridInventoryRow) { clearReview();setMakerOpen(false);setTarget(row);setMinimumPayout("");setInitialConsent(false); }
   function reviewTarget() {
     if (!session || !target) return;
     const base={owner:session.owner,mint,address:target.address};
@@ -185,16 +188,17 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
           <div className="hybrid-presets">{[1,10,25,50,100].map(x=><button key={x} type="button" aria-pressed={leverage===x} disabled={frozen||x>riskCap} onClick={()=>{clearReview();setLeverage(x);}}>{x}×</button>)}</div>
           <div className="quote hybrid-summary">
             <div className="row between"><span>Position size</span><b>{margin>0n?sol(notional):"—"}</b></div>
-            <div className="row between"><span>Max loss + opening fee</span><b>{margin>0n?sol(margin+(notional*6n+9999n)/10000n):"—"}</b></div>
+            <div className="row between"><span>Est. max loss + opening fee</span><b>{margin>0n?sol(margin+(notional*6n+9999n)/10000n+3n):"—"}</b></div>
             <div className="row between"><span>Estimated vault profit cap</span><b className="green">{terms&&margin>0n?sol(terms.cap):"—"}</b></div>
             <div className="row between"><span>Price protection</span><b>0.5%</b></div>
           </div>
           <button className="primary hybrid-open" type="button" disabled={tradeFrozen||!valid} onClick={()=>void run("prepare")}>{busy?"Working…":riskCap===0?"Market unavailable":leverage>riskCap?"Reduce leverage":`Review ${side==="long"?"Long":"Short"}`}</button>
           <div className="row between tiny muted"><span>{allowExecution?"Devnet · Test SOL":"Simulation only"}</span><button type="button" disabled={frozen} onClick={()=>void run("inventory")}>Refresh</button></div>
-          {market&&riskCap===0&&<p className="detail-note">New positions unavailable · {inventory?.oracleStatus==="Active"?"risk limits":inventory?.oracleStatus}</p>}
+          {riskCap===0&&<p className="detail-note">{!freshInventory?"Refresh market to check availability":`New positions unavailable · ${inventory?.oracleStatus==="Active"?"risk limits":inventory?.oracleStatus}`}</p>}
           {allowExecution&&unresolved&&<div className="quote"><span>Previous transaction unresolved.</span><button type="button" disabled={frozen} onClick={()=>void run("receipt")}>Check receipt</button>{receipt&&<a href={"https://explorer.solana.com/tx/"+receipt.signature+"?cluster=devnet"} target="_blank" rel="noreferrer">View transaction</a>}</div>}
           {inventoryHost&&createPortal(<div className="hybrid-position-content"><div className="row between"><b>Positions &amp; orders</b><div className="row"><button type="button" disabled={frozen} onClick={()=>{clearReview();setTarget(null);setMakerOpen(true);}}>Maker order</button><button type="button" disabled={frozen} onClick={()=>void run("inventory")}>Refresh</button></div></div><HybridOwnerInventory inventory={inventory} disabled={frozen} refresh={()=>void run("inventory")} choose={choose} compact /></div>,inventoryHost)}
           <dialog className="hybrid-action-dialog" ref={dialog} aria-label="Trade review" onCancel={e=>{if(busy)e.preventDefault();else{clearReview();setTarget(null);setMakerOpen(false);}}}>
+          {status&&<p className="detail-note" role="status">{status}</p>}
           <div className="row between"><b>{makerOpen?"Maker order":target?"Position action":"Confirm trade"}</b><button type="button" disabled={busy} onClick={()=>{clearReview();setTarget(null);setMakerOpen(false);}}>×</button></div>
           {makerOpen&&<div className="quote"><p className="detail-note">Uses the margin, side and leverage in the trade ticket. Orders may be matched and both legs can close together.</p><label className="field">Profit cap per leg · SOL<input inputMode="decimal" value={makerCap} disabled={frozen} onChange={e=>setMakerCap(e.target.value)}/></label><label className="hybrid-consent"><input type="checkbox" checked={makerConsent} onChange={e=>setMakerConsent(e.target.checked)}/>Accept atomic co-close.</label><button type="button" className="primary" disabled={tradeFrozen||!makerValid} onClick={reviewMaker}>Review maker order</button></div>}
           {target&&<div className="quote hybrid-reviewed" aria-label="Selected lifecycle action">
@@ -215,6 +219,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
           {review && <div className="quote hybrid-reviewed" aria-label="Exact reviewed route">
             <div className="row between"><b>Reviewed route</b><span className="muted tiny">{expired ? "Expired" : Math.max(0,Math.ceil((review.expiresAt-clock)/1000))+"s"}</span></div>
             <div className="row between"><span>Indicative mark</span><b>{formatUnits(BigInt(review.quoteMark),18)} SOL</b></div>
+            <div className="row between"><span>{review.review.side==="long"?"Maximum entry":"Minimum entry"}</span><b>{formatUnits(BigInt(review.review.limitPrice),18)} SOL</b></div>
             <div className="row between"><span>Matched / vault size</span><b>{showSol(review.review.matchedNotional)} / {showSol(review.review.vaultNotional)}</b></div>
             {review.review.legs.map((leg,i) => <div className="hybrid-leg" key={leg.address}>
               <b>{i+1}. {leg.kind === "pair" ? "Matched · atomic co-close" : "Master Vault · independent"}</b>
@@ -236,7 +241,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
           </div>}
           </dialog>
         </>}
-      {status && <p className="detail-note" role="status">{status}</p>}
+      {status && !modalOpen && <p className="detail-note" role="status">{status}</p>}
     </aside>
   );
 }
