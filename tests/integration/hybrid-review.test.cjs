@@ -317,10 +317,11 @@ test("H4.4b owner lifecycle and durable keeper execution against three source mo
    assert.equal((await post(wallet,"/api/hybrid/review/submit",payload(mixed))).status,400);
    const prepared=await post(wallet,"/api/hybrid/review/prepare-execution",body);assert.equal(prepared.status,200);
    const reviewed=(await prepared.json()).result;assert.equal(reviewed.submissionRequested,true);
-   const ownerPayload={id:reviewed.id,digest:reviewed.digest,signedWire:await wallet.adapter.signWire(reviewed.unsignedWire),acceptExecution:true};
+   const ownerPayload={id:reviewed.id,digest:reviewed.digest,signedWire:await wallet.adapter.signWire(reviewed.unsignedWire),acceptExecution:true,acceptCoClose:true};
    assert.equal((await post(foreign,"/api/hybrid/review/submit",ownerPayload)).status,404);
    assert.equal((await post(wallet,"/api/hybrid/review/validate",payload(reviewed))).status,404);
    assert.equal((await post(wallet,"/api/hybrid/review/submit",{...ownerPayload,acceptExecution:false})).status,400);
+   assert.equal((await post(wallet,"/api/hybrid/review/submit",{...ownerPayload,acceptCoClose:false})).status,400);
    const response=await post(wallet,"/api/hybrid/review/submit",ownerPayload);assert.equal(response.status,200);
    const receipt=(await response.json()).result.receipt;assert.equal(receipt.state,"PENDING_UNKNOWN");assert.equal(ownerSends,1);
    assert.equal((await post(wallet,"/api/hybrid/review/submit",ownerPayload)).status,404);
