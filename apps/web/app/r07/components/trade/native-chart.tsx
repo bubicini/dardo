@@ -9,7 +9,7 @@ import { intervals, useNativeSeries, type Candle, type Interval } from "../../li
 import { OracleMarkChart } from "./oracle-mark-chart";
 import type { MarkPoint } from "../../live/oracle-mark-series";
 import { compactSol } from "../../live/admission";
-import { tokenPriceText } from "../../live/commercial-caps";
+import { tokenPriceText, usdCapText, validUsdCap } from "../../live/commercial-caps";
 
 type Overlay = { label: string; price: string; color: string };
 const decimal = (value: string) => Number(value) / 1e18;
@@ -29,8 +29,12 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
   const mount = useRef<HTMLDivElement>(null);
   const hover = useRef<HTMLOutputElement>(null);
   const current = useRef<{ chart: IChartApi; trades: ISeriesApi<"Candlestick">; volume: ISeriesApi<"Histogram">; lines: IPriceLine[] } | null>(null);
-  const rendered = useRef<{ timeframe: Interval; rows: Candle[]; count:number } | null>(null);
-  const factor=1;
+  const rendered = useRef<{ timeframe: Interval; rows: Candle[]; count:number; factor:number } | null>(null);
+  const usdCap=snapshot?.market?.usdCap;
+  const usd=validUsdCap(usdCap);
+  const factor=usd?usdCap.usdPerSolPrice:1;
+  const formatter=usd?usdCapText:tokenPriceText;
+  const formatRef=useRef(formatter);formatRef.current=formatter;
   const hasData=Boolean(active&&snapshot?.candles.length);
   const overlayKey = JSON.stringify(overlays);
   const markFallback = active && factor > 0 && !hasData && Boolean(marks?.length);
@@ -45,7 +49,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
     });
     const trades = chart.addSeries(CandlestickSeries, {
       upColor: "#00ff8d", downColor: "#ff676e", borderVisible: false, wickUpColor: "#00ff8d", wickDownColor: "#ff676e",
-      priceFormat: { type: "custom", minMove: 0.000000000000000001, formatter: tokenPriceText },
+      priceFormat: { type: "custom", minMove: 0.000000000000000001, formatter: value=>formatRef.current(value) },
     });
     const histogram = chart.addSeries(HistogramSeries, { priceFormat: { type: "volume" }, lastValueVisible: false, priceLineVisible: false }, 1);
     chart.panes()[1]?.setHeight(62);
@@ -56,7 +60,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
       const bar = event.seriesData.get(histogram);
       if (!hover.current) return;
       hover.current.textContent = row && "open" in row ?
-        `O ${tokenPriceText(row.open)}  H ${tokenPriceText(row.high)}  L ${tokenPriceText(row.low)}  C ${tokenPriceText(row.close)}  V ${bar && "value" in bar && Number.isSafeInteger(Math.round(bar.value*1e9)) ? compactSol(BigInt(Math.round(bar.value*1e9))) : "—"}` : "";
+        `O ${formatRef.current(row.open)}  H ${formatRef.current(row.high)}  L ${formatRef.current(row.low)}  C ${formatRef.current(row.close)}  V ${bar && "value" in bar && Number.isSafeInteger(Math.round(bar.value*1e9)) ? compactSol(BigInt(Math.round(bar.value*1e9))) : "—"}` : "";
     });
     return () => { chart.remove(); current.current = null; rendered.current = null; };
   }, [hasData, mint]);
@@ -67,8 +71,9 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
     if (!view) return;
     const previous=rendered.current;
     if(!rows?.length||rows.some(row=>![row.open,row.high,row.low,row.close].every(validPrice)))return;
+    view.trades.applyOptions({priceFormat:{type:"custom",minMove:usd?0.01:0.000000000000000001,formatter:value=>formatRef.current(value)}});
     const old = previous?.rows;
-    const incremental = previous?.timeframe === timeframe && old?.length && rows.length >= old.length &&
+    const incremental = previous?.timeframe === timeframe && previous.factor===factor && old?.length && rows.length >= old.length &&
       rows[old.length - 1]?.time === old.at(-1)?.time &&
       old.slice(0, -1).every((row, index) => JSON.stringify(row) === JSON.stringify(rows[index]));
     if (incremental && old) {
@@ -83,7 +88,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
       if (range && (old?.length??0)>=40) view.chart.timeScale().setVisibleRange(range);
       else view.chart.timeScale().setVisibleLogicalRange({from:rows.length-65,to:rows.length+4});
     }
-    rendered.current = { timeframe, rows, count:rows.length };
+    rendered.current = { timeframe, rows, count:rows.length, factor };
   }, [snapshot, timeframe, hasData, factor]);
 
   useEffect(() => {
@@ -100,7 +105,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
     connection === "loading" ? "Loading" : snapshot?.state === "partial" ? "Recovering historical coverage" :
       snapshot?.state === "empty" ? "No verified swaps in coverage" : "Finalized";
   return (
-    <section className="native-chart" aria-label="SOL price chart">
+    <section className="native-chart" aria-label={usd?"USD market cap chart":"SOL price chart"}>
       <div className="row between native-chart-header">
         <div className="tabs" role="group" aria-label="Candle interval">
           {intervals.map(value => <button key={value} type="button" aria-pressed={timeframe === value}
@@ -109,11 +114,11 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
         <span className="tiny muted" role="region" aria-label="Market data connection" aria-live="polite">{markFallback ? `Oracle ${markStatus ?? "unverified"} · trade history unavailable` : partial ? `Partial trade sample · ${state === "Stale / disconnected" ? "stale" : "incomplete"}` : state}</span>
       </div>
       <div className="row between native-chart-summary">
-        <b>{snapshot?.spot ? `Price ${tokenPriceText(decimal(snapshot.spot.price))} SOL` : "Price unavailable"}</b>
-        <span className="muted">SOL / token</span>
+        <b>{usd?`Market cap ${usdCapText(usdCap.marketCapUsd)}`:snapshot?.spot?`Price ${tokenPriceText(decimal(snapshot.spot.price))} SOL`:"Price unavailable"}</b>
+        <span className="muted">{usd?"USD · current supply & SOL/USD":"SOL / token"}</span>
       </div>
       {hasData ? <><output className="native-ohlc" ref={hover}/><div ref={mount} className="native-chart-surface" data-interval={timeframe} /><div className="row native-scale-controls"><button type="button" onClick={resetView} title="Reset to latest candles">Reset</button><button type="button" aria-pressed={logScale} onClick={()=>setLogScale(v=>!v)}>Log</button><button type="button" aria-pressed={autoScale} onClick={()=>setAutoScale(v=>!v)}>Auto</button></div></> :
-        markFallback ? <OracleMarkChart mint={mint} marks={marks!} status={markStatus} overlays={overlays} factor={factor} /> :
+        markFallback ? <OracleMarkChart mint={mint} marks={marks!} status={markStatus} overlays={overlays} factor={1} /> :
         <p className="native-chart-empty muted">Historical candles unavailable</p>}
       {snapshot?.coverage?.through && <p className="native-coverage muted">
         {snapshot.coverage.since ? timeFormat.format(snapshot.coverage.since * 1000) + " → " : ""}
@@ -125,8 +130,8 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
       {snapshot?.metrics && <p className="native-coverage muted">24h verified volume {compactSol(BigInt(snapshot.metrics.volume24h))}
         {snapshot.metrics.change24hBps != null ? ` · 24h ${Number(snapshot.metrics.change24hBps) / 100}%` : ""}</p>}
       {overlays.length > 0 && <details className="native-coverage muted">
-        <summary>Position levels · SOL / token</summary>
-        <ul>{overlays.map(level => <li key={level.label}>{level.label} · {tokenPriceText(decimal(level.price))+" SOL"}</li>)}</ul>
+        <summary>Position levels · {usd?"USD market cap":"SOL / token"}</summary>
+        <ul>{overlays.map(level => <li key={level.label}>{level.label} · {formatter(decimal(level.price)*factor)+(usd?"":" SOL")}</li>)}</ul>
       </details>}
       <a className="native-attribution" href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noreferrer">Charts by TradingView ↗</a>
     </section>
