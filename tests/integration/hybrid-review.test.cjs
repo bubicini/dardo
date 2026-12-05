@@ -193,7 +193,7 @@ test("H4.3a owner lifecycle and exact signed simulation against three source mod
    const result=svm.simulateTransaction(Transaction.from(Buffer.from(tx.serialize())));
    const failure=result instanceof FailedTransactionMetadata;
    assert.equal(failure,false,failure?result.meta().logs().join("\n"):"");
-   return {context:{slot:Number(svm.getClock().slot)},value:{err:simReject?{custom:"test"}:null,unitsConsumed:150000}};
+   return {context:{slot:Number(svm.getClock().slot)},value:{err:simReject?{custom:"test"}:null,unitsConsumed:Number(result.meta().computeUnitsConsumed())}};
   };
   const gateway=gatewayModule.createHybridReviewGateway({connection,deploymentPin:pin,now:()=>nowMs,
    readSnapshot:({owner:who,mint:requested,minContextSlot})=>{
@@ -358,9 +358,14 @@ test("H4.3a owner lifecycle and exact signed simulation against three source mod
   assert.ok((await lifecycle.validate(signedAction(cancelReview,lp))).validated);
   assert.ok(svm.getAccount(exp));check();
   console.log("H43A_OWNER_LIFECYCLE_SIGNED_SIMULATION_PASS "+mode);
+  // Third independent short, specifically to exercise a real KO in the
+  // same oracle recovery cycle; existing long and pair reach CAP.
+  const koNonce=nonce+2n,koPosition=sdk.hybridPositionAddress(owner.publicKey,koNonce);
+  await send(owner,[sdk.openHybridPosition(market,registry.mode,owner.publicKey,"short",S/10n,cap,{nonce:koNonce,sequence:after.oracle.sequence,expiresAtSlot:after.slot+64n,limitPrice:P,maxOpenFee:S},1000n)]);
+  assert.equal(value("hybridMasterVault",master,"reserved"),2000n);
   // Discovery scans are mock transport over known SVM accounts; assert
   // filters and bounded context, then reread actual full account bytes.
-  const lists=new Map([[189,[exp]],[170,[position]],[245,[pair]]]);
+  const lists=new Map([[189,[exp]],[170,[position,koPosition]],[245,[pair]]]);
   connection.getProgramAccounts=async(programId,opts)=>{
    assert.ok(programId.equals(program.programId));assert.equal(opts.withContext,true);
    assert.equal(opts.filters[2].memcmp.bytes,bucket.toBase58());
@@ -369,7 +374,7 @@ test("H4.3a owner lifecycle and exact signed simulation against three source mod
   const discovered=await reader.discoverHybridCandidates({connection,coder,registry});
   assert.equal(discovered.complete,false);assert.equal(discovered.orders.length,1);
   now+=16n;svm.warpToSlot(after.slot+1n);clock();
-  const stale=await get(discovered);assert.equal(stale.oracle.status,"Stale");assert.equal(stale.reserved,1000n);
+  const stale=await get(discovered);assert.equal(stale.oracle.status,"Stale");assert.equal(stale.reserved,2000n);
   assert.throws(()=>admission.reviewHybridOpening(stale,request,{networkFeeBudget:1000000n}),/RiskLimit: oracle/);
   await assert.rejects(lifecycle.prepare(cp),/Close oracle unavailable/);
   await assert.rejects(lifecycle.prepare(place),/RiskLimit: oracle or market/);
@@ -377,28 +382,84 @@ test("H4.3a owner lifecycle and exact signed simulation against three source mod
   assert.ok((await lifecycle.validate(signedAction(staleCancel,lp))).validated);
   assert.ok(svm.getAccount(exp));check();
   const expired=admission.keeperCandidates(stale,other.publicKey);
-  assert.deepEqual(expired.map(x=>x.kind),["expire"]);await send(other,[expired[0].instruction]);
+  assert.deepEqual(expired.map(x=>x.kind),["expire"]);
+  const {createHybridKeeperRuntime,createHybridKeeper}=await import("../../services/hybrid/keeper.mjs");
+  connection.getMinimumBalanceForRentExemption=async size=>Number(rents.get(size));
+  let keeperSigns=0,mutateKeeper=false,changedCandidate=false,simulateWires=[];
+  const actualSim=connection.simulateTransaction;
+  connection.simulateTransaction=async(tx,opts)=>{
+   const out=await actualSim(tx,opts);
+   simulateWires.push(Buffer.from(tx.serialize()));
+   return out;
+  };
+  const keeperSign=async bytes=>{
+   keeperSigns++;
+   const tx=Transaction.from(Buffer.from(bytes));tx.sign(other);
+   const wire=Uint8Array.from(tx.serialize());
+   if(mutateKeeper)wire[1]^=1;
+   return wire;
+  };
+  const keeper=createHybridKeeperRuntime({manifest:{deployment:pin,markets:[registry]},idlBytes:idl,actor:other.publicKey,signWire:keeperSign,connectionFor:()=>connection,maxTasks:4});
+  const expiredReport=await keeper.tick();
+  assert.equal(expiredReport.executionAuthorized,false);assert.equal(expiredReport.complete,false);
+  assert.deepEqual(expiredReport.simulated.map(x=>x.kind),["expire"]);
+  assert.equal(expiredReport.quotedFees,"5000");
+  assert.ok(expiredReport.simulated[0].unitsConsumed>0);
+  assert.ok(svm.getAccount(exp));check();
+  // Execute exact signed packet only against the local SVM to verify actual
+  // lamport costs and settlement. No network transport has a send method.
+  const keeperBefore=BigInt(svm.getAccount(other.publicKey).lamports);
+  assert.ok(svm.sendTransaction(Transaction.from(simulateWires.at(-1))) instanceof TransactionMetadata);
+  const expiryFee=keeperBefore-BigInt(svm.getAccount(other.publicKey).lamports);
+  assert.equal(expiryFee,BigInt(expiredReport.simulated[0].fee));
+  console.log("H44A_EXPIRE_CU "+mode+" "+expiredReport.simulated[0].unitsConsumed+" LOCAL_FEE "+expiryFee);
   assert.equal(svm.getAccount(exp),null);assert.ok(svm.getAccount(pair));assert.ok(svm.getAccount(position));
   // Recover the signed oracle with a very small price gain, enough to
   // hit the explicitly tiny profit caps on both test positions.
-  for(let i=0;i<63;i++)await publish(P+10000n);
-  after=await get({positions:[position],pairs:[pair]});
+  for(let i=0;i<63;i++)await publish(P+P/10n);
+  after=await get({positions:[position,koPosition],pairs:[pair]});
   assert.equal(after.oracle.status,"Active");
   assert.equal(admission.keeperCandidates(after,oracle.publicKey).length,0);
   await call(risk,"pauseHybridBucket",[],{config,master,bucket,authority:risk.publicKey});
-  after=await get({positions:[position],pairs:[pair]});
+  after=await get({positions:[position,koPosition],pairs:[pair]});
   assert.equal(after.active,false);
   const pausedOwnerClose=await lifecycle.prepare(cp);
   assert.equal(pausedOwnerClose.review.reason,"CAP");
   assert.ok((await lifecycle.validate(signedAction(pausedOwnerClose,owner))).validated);
   assert.ok(svm.getAccount(position));check();
   const tasks=admission.keeperCandidates(after,other.publicKey);
-  assert.deepEqual(tasks.map(x=>x.kind),["position","pair"]);
-  for(const task of tasks)await send(other,[task.instruction]);
-  const closed=await get({positions:[position],pairs:[pair],orders:[exp]});
+  assert.deepEqual(tasks.map(x=>x.kind),["position","position","pair"]);
+  assert.equal(tasks.find(x=>x.address.equals(koPosition)).reason,"KO");
+  const guarded=createHybridKeeper({connection,deploymentPin:pin,actor:other.publicKey,signWire:keeperSign,maxTasks:1,
+   readSnapshot:({owner:who,minContextSlot,target})=>get({owner:who,minContextSlot,positions:changedCandidate&&target?[]:[position,koPosition],pairs:changedCandidate&&target?[]:[pair]})});
+  changedCandidate=true;const noPrompt=keeperSigns;
+  const changedReport=await guarded.tick(mint);
+  assert.equal(changedReport.simulated.length,0);assert.equal(changedReport.skipped[0].reason,"CANDIDATE_CHANGED");assert.equal(keeperSigns,noPrompt);
+  changedCandidate=false;mutateKeeper=true;
+  await assert.rejects(guarded.tick(mint),/Invalid keeper signature/);
+  mutateKeeper=false;
+  const budgeted=createHybridKeeperRuntime({manifest:{deployment:pin,markets:[registry]},idlBytes:idl,actor:other.publicKey,signWire:keeperSign,connectionFor:()=>connection,maxFeePerCycle:1n});
+  const feeLimited=await budgeted.tick();assert.equal(feeLimited.simulated.length,0);assert.equal(feeLimited.skipped[0].reason,"FEE_BUDGET");
+  deploymentBytes[45]^=1;
+  await assert.rejects(keeper.tick(),/Deployment ELF mismatch/);deploymentBytes[45]^=1;
+  // Fresh blockhash per candidate needed for local settlement; do not
+  // expire a blockhash between signed simulation and fixture execution.
+  simulateWires=[];
+  const report=await keeper.tick();
+  assert.equal(report.simulated.length,3);assert.equal(report.quotedFees,"15000");
+  assert.deepEqual(new Set(report.simulated.map(x=>x.reason)),new Set(["CAP","KO","PAIR_TRIGGER"]));
+  assert.ok(svm.getAccount(position)&&svm.getAccount(koPosition)&&svm.getAccount(pair));check();
+  for(let i=0;i<simulateWires.length;i++){
+   const settled=svm.sendTransaction(Transaction.from(simulateWires[i]));
+   assert.ok(settled instanceof TransactionMetadata,settled.meta?.().logs().join("\\n"));
+   const item=report.simulated[i];
+   console.log("H44A_SETTLE_CU "+mode+" "+item.reason+" "+item.unitsConsumed+" QUOTED_FEE "+item.fee);
+  }
+  console.log("H44A_KEEPER_SIGNED_SIMULATION_AND_LOCAL_SETTLEMENT_PASS "+mode);
+  const closed=await get({positions:[position,koPosition],pairs:[pair],orders:[exp]});
   assert.equal(closed.positions.length,0);assert.equal(closed.pairs.length,0);assert.equal(closed.reserved,0n);assert.equal(closed.locked,0n);check();
-  nonce+=2n;makerNonce+=2n;
+  nonce+=3n;makerNonce+=2n;
  }
  for(const mode of ["single","pilot","dual"])await setup(mode);
- assert.equal(value("hybridTrader",trader,"nextNonce"),6n);
+ assert.equal(value("hybridTrader",trader,"nextNonce"),9n);
 });
