@@ -19,6 +19,7 @@ export function Ticket({
   session,
   maxEnabled = true,
   capacityReserved = false,
+  marketCap = false,
 }: {
   side: Side;
   margin: string;
@@ -37,6 +38,7 @@ export function Ticket({
   session?: string;
   maxEnabled?: boolean;
   capacityReserved?: boolean;
+  marketCap?: boolean;
 }) {
   return (
     <aside className="panel ticket">
@@ -116,7 +118,7 @@ export function Ticket({
           <b id="qNotional">{quote.notional}</b>
         </div>
         <div className="row between">
-          <span>Est. liquidation price</span>
+          <span>{marketCap ? "Est. liquidation cap" : "Est. liquidation price"}</span>
           <b id="qKO">{quote.liquidation}</b>
         </div>
         <div className="risk-pair">
@@ -156,7 +158,7 @@ export function Ticket({
             <b id="qFee">{quote.fee}</b>
           </div>
           <div className="row between">
-            <span>Profit cap price</span>
+            <span>{marketCap ? "Profit target cap" : "Profit cap price"}</span>
             <b id="qCap">{quote.capPrice}</b>
           </div>
           <div className="row between">

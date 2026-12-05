@@ -280,7 +280,7 @@ export function LiveShell() {
             latestReceipt: latestActivity ? <a className="latest-receipt" href={`https://explorer.solana.com/tx/${latestActivity.signature}?cluster=devnet`}
               target="_blank" rel="noopener noreferrer">Latest receipt ↗</a> : undefined } }}
           ticket={{
-            side, margin: input, available: budget ? compactSol(budget.available) : "—",
+            marketCap: true, side, margin: input, available: budget ? compactSol(budget.available) : "—",
             availableLabel: "Available", availableHint: "Wallet SOL and any free trading balance, after estimated account rent and maximum network fee. Opening fees apply.",
             leverage, limit, quote, onSide: setSide, onMargin: setInput, onLeverage: setLeverage,
             capacityReserved: reserveExhausted && !stale && state?.active && state.oracle.status === "Active",

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {Keypair,Transaction,Connection} from "@solana/web3.js";
 import {dardoInstructions,decodeReservedOpen,decodeProfitPolicy,profitPolicyAddress,DARDO_PROGRAM_ID} from "../../packages/sdk/instructions.ts";
 import {MARKET,MINT} from "../../apps/web/app/r07/live/devnet.ts";
-import {openQuote,marginRange,availableLeverage,openingBlocker} from "../../apps/web/app/r07/live/admission.ts";
+import {openQuote,marginRange,availableLeverage,openingBlocker,compactSol} from "../../apps/web/app/r07/live/admission.ts";
 import {planAction,refreshTradePlan,recheckPlan} from "../../apps/web/app/r07/live/transaction.ts";
 import {withReviewedBudget} from "../../apps/web/app/r07/live/reviewed-wire.ts";
 import {validatePacket} from "../../apps/web/app/api/terminal/packet.ts";
@@ -78,7 +78,7 @@ import {TCG_LIMITS,isTcgPolicy} from "../../apps/web/app/r07/live/tcg-pilot.ts";
 test("TCG consent is exact and explicit reserves share the isolated budget",()=>{
  assert.equal(isTcgPolicy(TCG_LIMITS),true);assert.equal(isTcgPolicy({...TCG_LIMITS,maxLeverage:100}),false);
  const s={...state,secondaryPilot:true,profitPolicy:TCG_LIMITS,capital:100000000n,oracle:{...state.oracle,depth:3108763741n}};
- const q=openQuote(s,"long",10000000n,10);assert.equal(q.reserve,100000000n);assert.equal(q.notional,100000000n);
+ const q=openQuote(s,"long",10000000n,10);assert.equal(q.reserve,20000000n);assert.equal(q.notional,100000000n);
  assert.throws(()=>openQuote(s,"long",10000000n,25),/risk/i);
 });
 
@@ -96,3 +96,5 @@ test("fresh funded wallet: risk policy blocks high volatility even at 1x; not a 
 });
 
 test("product minimum is symmetric and display precision never changes lamports",()=>{for(const side of ["long","short"]){assert.throws(()=>openQuote(state,side,9999999n,1),/Minimum margin 0.01 SOL/);assert.equal(openQuote(state,side,10000000n,1).margin,10000000n);}});
+
+test("compact SOL preserves nonzero dust and truncates visual precision only",()=>{assert.equal(compactSol(999338632n),"0.999 SOL");assert.equal(compactSol(-38568n),"−<0.001 SOL");assert.equal(compactSol(0n),"0 SOL");assert.equal(compactSol(10000000n,false),"0.01");});

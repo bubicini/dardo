@@ -54,12 +54,7 @@ for (const [width, height, wallet] of [[1440, 900, "Phantom"], [390, 844, "Solfl
     await choose(page, wallet);
     const amountInput = page.getByLabel("Margin in SOL", { exact: true });
     await expect(amountInput).toHaveValue("");
-    const funding = page.locator("details.account-tools");
-    await expect(funding.locator("summary")).toHaveText("Manage margin");
-    await expect(funding).not.toHaveAttribute("open", "");
-    await funding.locator("summary").click();
-    await expect(funding.getByText("Wallet SOL")).toBeVisible();
-    await funding.locator("summary").click();
+    await expect(page.getByText("Manage margin",{exact:true})).toHaveCount(0);
     await expect(amountInput).toHaveAttribute("placeholder", "0.00");
     await expect(amountInput.locator("..")).toHaveCSS("border-top-width", "1px");
     await expect(amountInput.locator("..")).toHaveCSS("border-top-style", "solid");
@@ -152,7 +147,7 @@ for (const [width, height, wallet] of [[1440, 900, "Phantom"], [390, 844, "Solfl
     await page.getByRole("button", { name: "History", exact: true }).click();
     const closedHistory = page.locator(".closed-history");
     await expect(closedHistory.getByText("LONG · 2×", { exact: true })).toBeVisible();
-    await expect(closedHistory.getByText("−0.0012 SOL", { exact: true })).toBeVisible();
+    await expect(closedHistory.getByText("−0.001 SOL", { exact: true })).toBeVisible();
     await expect(closedHistory.getByText("−0.24%", { exact: true })).toBeVisible();
     await expect(closedHistory.getByRole("link", { name: "Open receipt" })).toHaveCount(1);
     await expect(closedHistory.getByRole("link", { name: "Close receipt" })).toHaveCount(1);
@@ -160,7 +155,7 @@ for (const [width, height, wallet] of [[1440, 900, "Phantom"], [390, 844, "Solfl
     await choose(page, wallet);
     await page.getByRole("button", { name: "History", exact: true }).click();
     await expect(closedHistory.getByText("LONG · 2×", { exact: true })).toBeVisible();
-    await expect(closedHistory.getByText("−0.0012 SOL", { exact: true })).toBeVisible();
+    await expect(closedHistory.getByText("−0.001 SOL", { exact: true })).toBeVisible();
     await expect(closedHistory.getByText("−0.24%", { exact: true })).toBeVisible();
     await expect(closedHistory.getByRole("link", { name: "Open receipt" })).toHaveCount(1);
     await expect(closedHistory.getByRole("link", { name: "Close receipt" })).toHaveCount(1);
@@ -206,14 +201,14 @@ test("a stalled disconnect clears the session and its late result cannot replace
   await attachTerminal(page, fixture);
   await page.goto("/#trade");
   await choose(page, "Phantom");
-  await expect(page.locator("#connect")).toContainText("Phantom");
+  await expect(page.locator("#connect")).toHaveAttribute("aria-label",/Phantom/);
   await page.evaluate(() => { window.terminalTest.holdDisconnect = true; });
   await choose(page, "Disconnect Phantom");
   await expect(toast(page)).toContainText("Disconnect timed out", { timeout: 11_000 });
   await choose(page, "Solflare");
-  await expect(page.locator("#connect")).toContainText("Solflare");
+  await expect(page.locator("#connect")).toHaveAttribute("aria-label",/Solflare/);
   await page.evaluate(() => window.terminalTest.releaseDisconnect());
-  await expect(page.locator("#connect")).toContainText("Solflare");
+  await expect(page.locator("#connect")).toHaveAttribute("aria-label",/Solflare/);
   expect(fixture.signed).toBe(0);
 });
 
@@ -252,13 +247,15 @@ test("connected wallet disclosure shows verified balance, scoped address and dir
   await page.goto("/#trade");
   await choose(page,"Solflare");
   const button = page.locator("#connect"), panel=page.getByRole("region",{name:"Wallet account"});
-  await expect(button.locator(".wallet-account-balance")).not.toHaveText("— SOL");
+  await expect(button.locator(".wallet-account-balance")).not.toHaveText("—");
   const address=await button.getAttribute("title");
   const balance=(await fixture.state()).walletSol;
   await button.click();
   await expect(panel).toBeVisible();
+  await expect(button.locator(".wallet-solana-mark")).toBeVisible();
+  await expect(button).not.toContainText("Solflare");
   await expect(panel.locator(".wallet-account-address")).toHaveText(address.slice(0,4)+"…"+address.slice(-4));
-  const whole=balance/1000000000n, fraction=(balance%1000000000n).toString().padStart(9,"0").replace(/0+$/,"");
+  const whole=balance/1000000000n, fraction=(balance%1000000000n/1000000n).toString().padStart(3,"0").replace(/0+$/,"");
   await expect(panel.locator(".wallet-account-exact")).toHaveText(whole+(fraction?"."+fraction:"")+" SOL");
   await layout(page,"wallet-account");
   await page.keyboard.press("Escape");

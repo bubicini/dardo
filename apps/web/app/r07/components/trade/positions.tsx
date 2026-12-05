@@ -48,7 +48,7 @@ export function Positions({ live }: {
               <th>Market</th>
               <th>Side</th>
               <th>Size</th>
-              <th>Entry</th>
+              <th>{live ? "Entry cap" : "Entry"}</th>
               <th>Unrealized PnL</th>
               <th>Action</th>
             </tr>

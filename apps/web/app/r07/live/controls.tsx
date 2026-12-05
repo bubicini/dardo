@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { amount, formatUnits, poolLocked, compactSol } from "./admission";
+import { amount, poolLocked, compactSol } from "./admission";
 import type { TerminalState } from "./state";
 import type { Action } from "./transaction";
 
@@ -10,7 +10,7 @@ type Controls = {
   receipt?: string | null;
 };
 
-export function MarginControls({ state, disabled, review, receipt }: Controls) {
+export function MarginControls({ state, disabled, review }: Controls) {
   const free = state?.margin?.free ?? 0n;
   const session = state?.session;
   // Wallet-first opens auto-initialize and fund. Keep only recovery actions.

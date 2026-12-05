@@ -27,7 +27,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus, capBasi
   const hover = useRef<HTMLOutputElement>(null);
   const current = useRef<{ chart: IChartApi; trades: ISeriesApi<"Candlestick">; volume: ISeriesApi<"Histogram">; lines: IPriceLine[] } | null>(null);
   const rendered = useRef<{ timeframe: Interval; rows: Candle[] } | null>(null);
-  const factor = capBasis?.usdPerSolPrice ?? 0;
+  const factor = capBasis?.mint === mint ? capBasis.usdPerSolPrice ?? 0 : 0;
   const hasData = Boolean(active && factor > 0 && snapshot?.candles.length);
   const overlayKey = JSON.stringify(overlays);
   const markFallback = active && factor > 0 && !hasData && Boolean(marks?.length);
@@ -53,7 +53,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus, capBasi
       const bar = event.seriesData.get(histogram);
       if (!hover.current) return;
       hover.current.textContent = row && "open" in row && bar && "value" in bar ?
-        `O ${capText(row.open)}  H ${capText(row.high)}  L ${capText(row.low)}  C ${capText(row.close)}  V ${compactSol(BigInt(Math.round(bar.value*1e9)))}` : "";
+        `O ${capText(row.open)}  H ${capText(row.high)}  L ${capText(row.low)}  C ${capText(row.close)}  V ${Number.isSafeInteger(Math.round(bar.value*1e9)) ? compactSol(BigInt(Math.round(bar.value*1e9))) : "—"}` : "";
     });
     return () => { chart.remove(); current.current = null; rendered.current = null; };
   }, [hasData, mint, factor]);
@@ -94,7 +94,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus, capBasi
     connection === "loading" ? "Loading" : snapshot?.state === "partial" ? "Recovering historical coverage" :
       snapshot?.state === "empty" ? "No verified swaps in coverage" : "Finalized";
   return (
-    <section className="native-chart" aria-label="Spot chart">
+    <section className="native-chart" aria-label="Market cap chart">
       <div className="row between native-chart-header">
         <div className="tabs" role="group" aria-label="Candle interval">
           {intervals.map(value => <button key={value} type="button" aria-pressed={timeframe === value}

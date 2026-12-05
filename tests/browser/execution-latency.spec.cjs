@@ -21,7 +21,7 @@ for (const walletName of ["Phantom", "Solflare"]) {
     await page.goto("/?rpc-metrics=1#trade");
     await page.locator("#connect").click();
     await page.getByRole("dialog", { name: "Connect wallet" }).getByRole("button", { name: walletName, exact: true }).click();
-    await expect(page.locator("#connect")).toContainText(walletName);
+    await expect(page.locator("#connect")).toHaveAttribute("aria-label",new RegExp(walletName));
     const side = walletName === "Phantom" ? "Long" : "Short";
     await page.getByRole("button", { name: side, exact: true }).click();
     await page.getByLabel("Margin in SOL", { exact: true }).fill("0.5");
@@ -110,7 +110,7 @@ test("a renewed review never silently widens the approved entry limit", async ({
   await page.goto("/#trade");
   await page.locator("#connect").click();
   await page.getByRole("dialog", { name: "Connect wallet" }).getByRole("button", { name: "Phantom", exact: true }).click();
-  await expect(page.locator("#connect")).toContainText("Phantom");
+  await expect(page.locator("#connect")).toHaveAttribute("aria-label",new RegExp("Phantom"));
   await page.getByLabel("Margin in SOL", { exact: true }).fill("0.5");
   const dialog = await review(page, "Open Long");
   for (let i = 0; i < 4; i++) {

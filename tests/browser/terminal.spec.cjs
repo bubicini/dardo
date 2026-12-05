@@ -16,7 +16,7 @@ async function choose(page, name) {
 
 async function connect(page, name) {
   await choose(page, name);
-  await expect(headerWallet(page)).toContainText(name);
+  await expect(headerWallet(page)).toHaveAttribute("aria-label",new RegExp(name));
   await expect(page.locator("#submit")).toContainText(/Set up margin|Minimum margin/);
 }
 
@@ -181,7 +181,7 @@ test(`${walletName} opens from new, partially funded and fully funded accounts i
   await expect(page.locator("#submit")).toHaveText("Connect wallet");
   await page.locator("#submit").click();
   await picker(page).getByRole("button", { name: walletName, exact: true }).click();
-  await expect(headerWallet(page)).toContainText(walletName);
+  await expect(headerWallet(page)).toHaveAttribute("aria-label",new RegExp(walletName));
   const first = walletName === "Phantom" ? "Long" : "Short";
   const second = first === "Long" ? "Short" : "Long";
   const marginInput = page.getByLabel("Margin in SOL", { exact: true });
@@ -290,7 +290,7 @@ test(`${walletName} records Compute Budget diagnostics and discards exact and mo
   await attachTerminal(page, fixture);
   await page.goto("/?wallet-budget-diagnostic=1#vaults");
   await choose(page, walletName);
-  await expect(headerWallet(page)).toContainText(walletName);
+  await expect(headerWallet(page)).toHaveAttribute("aria-label",new RegExp(walletName));
   await page.getByLabel("Deposit amount in SOL").fill("0.05");
   const original = await fixture.state();
   for (const [mutate, expected] of [
@@ -315,7 +315,7 @@ test(`${walletName} records Compute Budget diagnostics and discards exact and mo
 
   await page.goto("/#vaults");
   await choose(page, walletName);
-  await expect(headerWallet(page)).toContainText(walletName);
+  await expect(headerWallet(page)).toHaveAttribute("aria-label",new RegExp(walletName));
   await page.getByLabel("Deposit amount in SOL").fill("0.05");
   await page.evaluate(() => { window.terminalTest.mutate = "budget-price"; });
   const normal = await review(page, "Deposit liquidity");
@@ -334,7 +334,7 @@ test(`${walletName} enforces the authorized priority fee and reconciles the amou
   await attachTerminal(page, fixture);
   await page.goto("/#vaults");
   await choose(page, walletName);
-  await expect(headerWallet(page)).toContainText(walletName);
+  await expect(headerWallet(page)).toHaveAttribute("aria-label",new RegExp(walletName));
   await page.getByLabel("Deposit amount in SOL").fill("0.05");
   const rent = fixture.local.minimumBalanceForRentExemption(80n);
   const original = await fixture.state();
@@ -409,7 +409,7 @@ test(`${walletName} executes pinned Lighthouse guards and blocks failed assertio
   await attachTerminal(page, fixture);
   await page.goto("/#vaults");
   await choose(page, walletName);
-  await expect(headerWallet(page)).toContainText(walletName);
+  await expect(headerWallet(page)).toHaveAttribute("aria-label",new RegExp(walletName));
   await page.getByLabel("Deposit amount in SOL").fill("1");
   const setGuard = guard => page.evaluate(value => { window.terminalTest.mutate = value; }, guard);
   await setGuard("guard-fail");
@@ -533,7 +533,7 @@ test("switching provider during a scoped owner read keeps the old review from re
   await attachTerminal(page, fixture);
   await page.goto("/#vaults");
   await choose(page, "Phantom");
-  await expect(headerWallet(page)).toContainText("Phantom");
+  await expect(headerWallet(page)).toHaveAttribute("aria-label",new RegExp("Phantom"));
   await page.getByLabel("Deposit amount in SOL").fill("0.05");
   await expect(page.getByRole("button", { name: "Deposit liquidity", exact: true })).toBeEnabled();
 
@@ -545,7 +545,7 @@ test("switching provider during a scoped owner read keeps the old review from re
   await page.getByRole("button", { name: "Deposit liquidity", exact: true }).click();
   await expect.poll(() => typeof releaseRead).toBe("function");
   await choose(page, "Solflare");
-  await expect(headerWallet(page)).toContainText("Solflare");
+  await expect(headerWallet(page)).toHaveAttribute("aria-label",new RegExp("Solflare"));
   releaseRead();
   await page.getByLabel("Deposit amount in SOL").fill("0.05");
   await expect(page.getByRole("button", { name: "Deposit liquidity", exact: true })).toBeEnabled();
@@ -623,7 +623,7 @@ for (const first of ["Phantom", "Solflare"]) {
     await reviewed.getByRole("button", { name: "Switch wallet" }).click();
     await expect(picker(page).getByRole("button", { name: first, exact: true })).toBeDisabled();
     await picker(page).getByRole("button", { name: second, exact: true }).click();
-    await expect(headerWallet(page)).toContainText(second);
+    await expect(headerWallet(page)).toHaveAttribute("aria-label",new RegExp(second));
     await expect(headerWallet(page)).toHaveAttribute("title", fixture.owner.publicKey.toBase58());
     await expect(reviewed).toHaveCount(0);
     expect(fixture.signed).toBe(0);
@@ -634,7 +634,7 @@ for (const first of ["Phantom", "Solflare"]) {
     await signing.getByRole("button", { name: `Sign with ${second}` }).click();
     await expect.poll(() => page.evaluate(() => typeof window.terminalTest.release)).toBe("function");
     await choose(page, first);
-    await expect(headerWallet(page)).toContainText(first);
+    await expect(headerWallet(page)).toHaveAttribute("aria-label",new RegExp(first));
     await page.evaluate(() => {
       window.terminalTest.holdSign = false;
       window.terminalTest.release();
@@ -649,7 +649,7 @@ for (const first of ["Phantom", "Solflare"]) {
     await expect(page.getByRole("status")).toContainText("Submission status is uncertain");
     expect(fixture.sent).toBe(1);
     await choose(page, second);
-    await expect(headerWallet(page)).toContainText(second);
+    await expect(headerWallet(page)).toHaveAttribute("aria-label",new RegExp(second));
     await expect(page.getByRole("status")).toContainText("Checking the previous transaction");
     await page.evaluate(name => window.terminalTest.connected[name].change(), second);
     await expect(headerWallet(page)).toHaveAttribute("title", fixture.other.publicKey.toBase58());

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PublicKey } from "@solana/web3.js";
 import { encodeSignature } from "@adaptive-perps/sdk/instructions";
-import { sol } from "./admission";
+import { sol, compactSol } from "./admission";
 import { readActivity, rememberActivity, mergeActivity, validFact, type Activity } from "./activity";
 import { tradeFact } from "./history-receipt";
 import { reportFailure, type ClientReason, type ClientStage } from "./diagnostic-events";
@@ -296,7 +296,7 @@ export function useTerminal() {
                 outcome.kind === "failed" ? "Devnet rejected the transaction. Account state refreshed." :
                   "Blockhash expired. Account state refreshed. Review a new transaction to retry.";
               const signer = record.signedWith ? ` Signed with ${record.signedWith}.` : "";
-              const paid = paidFee === null ? "" : ` Network fee paid ${sol(paidFee)}.`;
+              const paid = paidFee === null ? "" : ` Network fee paid ${compactSol(paidFee)}.`;
               setFeedback({ text: status + signer + paid,
                 tone: outcome.kind === "confirmed" ? "success" : "error" });
               return;

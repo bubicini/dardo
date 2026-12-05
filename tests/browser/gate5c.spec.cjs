@@ -20,7 +20,7 @@ async function openVaults(page, fixture, name = "Phantom") {
   await expect(deposit(page)).toBeVisible();
   await page.locator("#connect").click();
   await dialog(page).getByRole("button", { name, exact: true }).click();
-  await expect(page.locator("#connect")).toContainText(name);
+  await expect(page.locator("#connect")).toHaveAttribute("aria-label",new RegExp(name));
 }
 
 async function reviewDeposit(page, value = "0.05") {
@@ -266,7 +266,7 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
     await expect.poll(() => dialog(page).locator("img").evaluateAll(icons => icons.every(icon => icon.complete && icon.naturalWidth > 0))).toBe(true);
     await capture(page, "wallet-chooser");
     await dialog(page).getByRole("button", { name: "Phantom", exact: true }).click();
-    await expect(page.locator("#connect")).toContainText("Phantom");
+    await expect(page.locator("#connect")).toHaveAttribute("aria-label",new RegExp("Phantom"));
     await deposit(page).fill("0.05");
     await expect(page.getByRole("button", { name: "Deposit liquidity", exact: true })).toBeEnabled();
     await expect(deposit(page).locator("..")).toHaveCSS("border-top-color", "rgb(84, 115, 101)");
