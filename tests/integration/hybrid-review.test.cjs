@@ -342,6 +342,17 @@ test("H4.3a owner lifecycle and exact signed simulation against three source mod
   await send(lp,[sdk.placeHybridOrder(market,registry.mode,lp.publicKey,{...terms,nonce:makerNonce+1n,expiresAtSlot:after.slot+1n})]);
   const cancel=lifecycleBody("cancel-order",lp,{address:exp.toBase58()});
   await assert.rejects(lifecycle.prepare({...cancel,owner:owner.publicKey.toBase58()}),/Owner order unavailable/);
+  const inventoryOwner=await lifecycle.inventory({owner:owner.publicKey.toBase58(),mint:mint.toBase58()});
+  assert.equal(inventoryOwner.complete,false);assert.equal(inventoryOwner.executionAuthorized,false);
+  assert.deepEqual(inventoryOwner.rows.map(r=>[r.kind,r.address,r.side]),[["position",position.toBase58(),"long"],["pair",pair.toBase58(),"long"]]);
+  const inventoryMaker=await lifecycle.inventory({owner:lp.publicKey.toBase58(),mint:mint.toBase58()});
+  assert.deepEqual(inventoryMaker.rows.map(r=>[r.kind,r.address,r.side]),[["pair",pair.toBase58(),"short"],["order",exp.toBase58(),"short"]]);
+  assert.equal(inventoryMaker.rows[1].escrow,String(terms.makerMargin+withOrder.orders[0].fee));
+  assert.equal((await lifecycle.inventory({owner:other.publicKey.toBase58(),mint:mint.toBase58()})).rows.length,0);
+  await assert.rejects(lifecycle.inventory({owner:owner.publicKey.toBase58(),mint:mint.toBase58(),extra:true}),/Invalid request fields/);
+  const inventoryHost=createHybridPrivateHost({gateway:lifecycle,origin,allowedOwners:[ownerAddress],now:()=>nowMs});
+  assert.equal((await inventoryHost(new Request(origin+"/api/hybrid/review/inventory",{method:"POST",headers:{origin,"content-type":"application/json"},body:JSON.stringify({owner:ownerAddress,mint:mint.toBase58()})}))).status,401);
+  console.log("H43B_OWNER_INVENTORY_PASS "+mode);
   const cancelReview=await lifecycle.prepare(cancel);
   assert.equal(cancelReview.review.minimumReviewedRefund,String(svm.getAccount(exp).lamports));
   assert.ok((await lifecycle.validate(signedAction(cancelReview,lp))).validated);
