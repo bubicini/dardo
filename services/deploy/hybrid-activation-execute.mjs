@@ -44,14 +44,17 @@ function liveOracleLock(){const result=spawnSync("flock",["-n",dir,"true"],{stdi
 function prefix(){return parseOraclePrefix(readPrivate(join(dir,"oracle-warmup-v1.jsonl")));}
 function oracleSession(attempts){
  const x=JSON.parse(readPrivate(join(dir,"oracle-activation-session.json")));
- assert.ok(x.kind==="activation-window"&&x.historyFullyReconciled===true&&safe(x.pid)&&x.pid>1&&safe(x.startAttempts)&&x.startAttempts>=542&&safe(x.maxWrites)&&x.maxWrites<=720&&safe(x.deadline)&&x.deadline>Date.now()+180000,"Activation oracle session is not ready");
- assert.ok(readFileSync("/proc/"+x.pid+"/cmdline","utf8").split("\0").some(a=>a.endsWith("services/hybrid/oracle-warmup.mjs"))&&readFileSync("/proc/"+x.pid+"/cmdline","utf8").split("\0").includes("activation-window"),"Activation oracle process mismatch");
+ assert.ok(x.kind==="activation-window"&&x.historyFullyReconciled===true&&safe(x.pid)&&x.pid>1&&safe(x.startAttempts)&&x.startAttempts>=542&&safe(x.maxWrites)&&x.maxWrites<=960&&safe(x.deadline)&&x.deadline>Date.now()+180000,"Activation oracle session is not ready");
+ assert.ok(readFileSync("/proc/"+x.pid+"/cmdline","utf8").split("\0").some(a=>a.endsWith("services/hybrid/oracle-warmup.mjs"))&&readFileSync("/proc/"+x.pid+"/cmdline","utf8").split("\0").includes("recovery-window"),"Activation oracle process mismatch");
+ assert.equal(x.startAttempts,720);assert.equal(x.maxWrites,960);
  liveOracleLock();if(attempts!==undefined)assert.ok(attempts>=x.startAttempts&&x.maxWrites-attempts>=30,"Oracle authorized attempt headroom");return x;
 }
 function keeperReady(idl){
  privatePath(keeperDir,true);
  const raw=readPrivate(join(keeperDir,"manifest.json")),approval=JSON.parse(readPrivate(join(keeperDir,"approval.json")));
  assert.equal(hash(raw),manifestSha);assert.equal(approval.id,approvalId);assert.equal(approval.manifestSha,manifestSha);
+ const renewal=JSON.parse(readPrivate(join(keeperDir,"recovery-renewal-finalized.json")));
+ assert.ok(renewal.kind==="HYBRID_H53F4_KEEPER_RENEWED"&&renewal.approvalId===approvalId&&renewal.expiresAt===approval.expiresAt&&renewal.manifestSha===manifestSha&&renewal.journalAttempts===0,"Recovery renewal pin");
  assert.ok(approval.expiresAt>=Date.now()+15*60000&&approval.budgetLamports===1000000&&approval.mode==="devnet-keeper-execution","Keeper lease needs reviewed renewal");
  const manifest=parseHybridManifest(JSON.parse(raw));assert.deepEqual(manifest.deployment,deployment);
  assert.equal(manifest.allowedOwners.length,1);assert.equal(manifest.allowedOwners[0],"6b9UdwXPpa8auaSkNJ9PLXirF5u1EVvMHs2e7AQpfdyi");
