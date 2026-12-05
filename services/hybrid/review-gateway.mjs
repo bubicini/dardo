@@ -115,7 +115,7 @@ async function fee(connection,message,context){
 }
 // readSnapshot is a server-owned callback: it must enforce the reviewed
 // registry and discover/reread actual accounts; it is never supplied by a client.
-export function createHybridReviewGateway({connection,readSnapshot,deploymentPin,now=Date.now,submitReviewed}){
+export function createHybridReviewGateway({connection,readSnapshot,deploymentPin,now=Date.now,submitReviewed,pilotOpeningReady}){
  req(connection&&typeof readSnapshot==="function","Missing trusted transport");
  req(submitReviewed===undefined||typeof submitReviewed==="function","Invalid private submission dependency");
  const pin=Object.freeze({...deploymentPin}),reviews=new Map();
@@ -148,11 +148,17 @@ export function createHybridReviewGateway({connection,readSnapshot,deploymentPin
   const maxReserve=[l.maxPositionReserve,free,bucketFree].reduce((a,b)=>a<b?a:b);
   return JSON.parse(json({owner:body.owner,mint:body.mint,context:s.context,slot:s.slot,oracleStatus:oracle.status,active:s.active,complete:false,rows:[...positions,...pairs,...orders],market:{mark:oracle.mark,volatility:oracle.volatility,riskCap,maxReserve,maxNotional:l.maxPositionNotional,openInterest:s.longOi+s.shortOi},executionAuthorized:false}));
  }
+ function checkOpening(s,r,execute){
+  if(!execute||!pilotOpeningReady||r.action&&r.action!=="place-order")return;
+  req(pilotOpeningReady()===true,"Pilot workers not ready for new exposure");
+  req(!s.positions.some(p=>eq(p.owner,r.owner))&&!s.pairs.some(p=>eq(p.maker,r.owner)||eq(p.taker,r.owner))&&!s.orders.some(o=>eq(o.maker,r.owner)),"Close or cancel existing pilot exposure first");
+ }
  async function prepare(body,execute=false){
   req(!execute||submitReviewed,"Submission disabled");
   const r=body&&Object.hasOwn(body,"action")?normalizeLifecycle(body):normalize(body);clean();req(reviews.size<MAX_REVIEWS,"Review capacity");
   const deployment=await verifyHybridDeployment(connection,pin);
   const s=await snapshot(r,deployment.context);
+  checkOpening(s,r,execute);
   const intent=intentFor(s,r);
   const plan=planFor(s,r,intent);
   const block=await connection.getLatestBlockhashAndContext({commitment:"confirmed",minContextSlot:s.context});
@@ -179,6 +185,7 @@ export function createHybridReviewGateway({connection,readSnapshot,deploymentPin
   // the confirmed financial snapshot must be at or beyond both contexts.
   const deployment=await verifyHybridDeployment(connection,pin);
   const s=await snapshot(x.r,Math.max(x.context,deployment.context));
+  checkOpening(s,x.r,execute);
   const height=await connection.getBlockHeight({commitment:"confirmed",minContextSlot:s.context});
   req(safeSlot(height)&&height<=x.lastValidBlockHeight&&now()<x.deadline,"Review expired");
   const plan=planFor(s,x.r,x.intent);
@@ -190,7 +197,8 @@ export function createHybridReviewGateway({connection,readSnapshot,deploymentPin
   req(now()<x.deadline,"Review expired");
   if(execute){
    req(submitReviewed,"Submission disabled");
-   const receipt=await submitReviewed({owner:x.r.owner.toBase58(),mint:x.r.mint.toBase58(),reviewId:body.id,digest:x.digest,wire:Uint8Array.from(tx.serialize()),signature:Uint8Array.from(tx.signatures[0]),context:sim.context.slot,lastValidBlockHeight:x.lastValidBlockHeight,deadline:x.deadline,networkFee:Number(x.networkFee),connection,pin});
+   checkOpening(s,x.r,execute);
+   const receipt=await submitReviewed({opensExposure:!x.r.action||x.r.action==="place-order",owner:x.r.owner.toBase58(),mint:x.r.mint.toBase58(),reviewId:body.id,digest:x.digest,wire:Uint8Array.from(tx.serialize()),signature:Uint8Array.from(tx.signatures[0]),context:sim.context.slot,lastValidBlockHeight:x.lastValidBlockHeight,deadline:x.deadline,networkFee:Number(x.networkFee),connection,pin});
    return {validated:true,reviewId:body.id,context:sim.context.slot,unitsConsumed:sim.value.unitsConsumed,executionAuthorized:false,receipt};
   }
   return {validated:true,reviewId:body.id,context:sim.context.slot,unitsConsumed:sim.value.unitsConsumed,executionAuthorized:false};
