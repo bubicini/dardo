@@ -15,7 +15,7 @@ export function decodeSolUsd(account,context,clock){
  assert(p>0n&&conf*100n<=p*2n&&expo>=-12&&expo<=0&&published>=BigInt(clock-120)&&published<=BigInt(clock+5)&&slot>0n&&slot<=BigInt(context),"usd-price-bound");
  const usd=Number(p)*10**expo;
  assert(Number.isFinite(usd)&&usd>=0.01&&usd<=100000,"usd-price-bound");
- return {usd,publishTime:Number(published),context,source:"pyth-solana-account",executionAuthorized:false};
+ return {usd,publishTime:Number(published),context,observedTime:clock,source:"pyth-solana-account",executionAuthorized:false};
 }
 export async function readSolUsd(rpc){
  const r=await rpc("getAccountInfo",[SOL_USD_ACCOUNT,{commitment:"finalized",encoding:"base64"}],3);
