@@ -7,6 +7,7 @@ import { Ticket } from "./ticket";
 
 export function Trade({
   active,
+  usdMarketCap=false,
   picker,
   chart,
   ticket,
@@ -19,6 +20,7 @@ export function Trade({
   hybridTicket,
 }: {
   active: boolean;
+  usdMarketCap?:boolean;
   picker: ComponentProps<typeof MarketPicker>;
   chart: ComponentProps<typeof Chart>;
   ticket: ComponentProps<typeof Ticket>;
@@ -40,7 +42,7 @@ export function Trade({
               <MarketPicker {...picker} />
               <div className="stats">
                 <div className="stat mark">
-                  <div className="label">Mark price · SOL</div>
+                  <div className="label">{usdMarketCap?"Market cap · USD":"Mark price · SOL"}</div>
                   <b className="mono" id="markPrice">
                     {market.price}
                   </b>
