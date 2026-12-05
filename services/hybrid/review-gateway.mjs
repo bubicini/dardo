@@ -125,6 +125,19 @@ export function createHybridReviewGateway({connection,readSnapshot,deploymentPin
   req(s&&eq(s.market,market)&&eq(s.owner,r.owner)&&safeSlot(s.context)&&s.context>=floor&&s.executionAuthorized===false&&["live","dual"].includes(s.mode),"Snapshot scope");
   return s;
  };
+ async function inventory(body){
+  fields(body,["owner","mint"]);
+  const r={owner:key(body.owner),mint:key(body.mint)};
+  const deployment=await verifyHybridDeployment(connection,pin);
+  const s=await snapshot(r,deployment.context);
+  const positions=s.positions.filter(p=>eq(p.owner,r.owner)).map(p=>({kind:"position",address:p.address.toBase58(),side:p.side,margin:p.margin,leverage:p.leverage,notional:p.notional,profitCap:p.reserve,entry:p.entry}));
+  const pairs=s.pairs.filter(p=>eq(p.maker,r.owner)||eq(p.taker,r.owner)).map(p=>{
+   const maker=eq(p.maker,r.owner),t=p.terms;
+   return {kind:"pair",address:p.address.toBase58(),side:maker?t.makerSide:t.makerSide==="long"?"short":"long",margin:maker?t.makerMargin:t.takerMargin,leverage:maker?t.makerLeverage:t.takerLeverage,notional:p.notional,profitCap:maker?t.makerCap:t.takerCap,entry:p.entry};
+  });
+  const orders=s.orders.filter(o=>eq(o.maker,r.owner)).map(o=>({kind:"order",address:o.address.toBase58(),side:o.terms.makerSide,margin:o.terms.makerMargin,leverage:o.terms.makerLeverage,notional:o.notional,profitCap:o.terms.makerCap,escrow:o.escrow,limitPrice:o.terms.limitPrice,expiresAtSlot:o.terms.expiresAtSlot}));
+  return JSON.parse(json({owner:body.owner,mint:body.mint,context:s.context,slot:s.slot,oracleStatus:s.oracle.status,active:s.active,complete:false,rows:[...positions,...pairs,...orders],executionAuthorized:false}));
+ }
  async function prepare(body){
   const r=body&&Object.hasOwn(body,"action")?normalizeLifecycle(body):normalize(body);clean();req(reviews.size<MAX_REVIEWS,"Review capacity");
   const deployment=await verifyHybridDeployment(connection,pin);
@@ -165,5 +178,5 @@ export function createHybridReviewGateway({connection,readSnapshot,deploymentPin
   req(now()<x.deadline,"Review expired");
   return {validated:true,reviewId:body.id,context:sim.context.slot,unitsConsumed:sim.value.unitsConsumed,executionAuthorized:false};
  }
- return Object.freeze({prepare,validate});
+ return Object.freeze({prepare,validate,inventory});
 }
