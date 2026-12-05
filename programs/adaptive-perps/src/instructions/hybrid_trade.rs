@@ -63,7 +63,7 @@ pub fn activate_hybrid_bucket(ctx: Context<ActivateHybridBucket>, limits: Profit
     enabled()?;
     let a = ctx.accounts;
     verify_master(&a.master)?;
-    require!(!a.book.active && a.book.reserved == 0 && a.book.long_oi == 0 && a.book.short_oi == 0,
+    require!(a.book.terms.cap <= 4 && !a.book.active && a.book.reserved == 0 && a.book.total_locked == 0 && a.book.long_oi == 0 && a.book.short_oi == 0,
         CustodyError::RiskLimit);
     require!(!a.bucket.active && a.bucket.reserved == 0 && a.bucket.long_oi == 0 && a.bucket.short_oi == 0 &&
         policy_fits(&a.bucket, &limits) && limits.max_leverage <= a.config.max_leverage.min(a.book.max_leverage) &&
@@ -76,6 +76,9 @@ pub fn activate_hybrid_bucket(ctx: Context<ActivateHybridBucket>, limits: Profit
     require!(limits.max_leverage <= p.source_cap && p.depth >= limits.min_depth && p.age >= limits.min_age &&
         p.volatility_bps <= limits.max_volatility_bps, CustodyError::RiskLimit);
     a.policy.set_inner(HybridRiskPolicy{bucket:a.bucket.key(),limits,bump:ctx.bumps.policy});
+    // One-way route selection: all legacy admission and oracle-mode mutation
+    // routes reject this marker. Legacy LP and margin withdrawals remain valid.
+    a.book.terms.cap=HYBRID_EXCLUSIVE_CAP;
     a.bucket.active=true;
     Ok(())
 }
@@ -103,7 +106,7 @@ pub fn open_hybrid_position(ctx: Context<OpenHybridPosition>, side:TradeSide, ma
     verify(&a.master,&a.margin_vault,&a.treasury,&a.bucket)?;
     require!(a.bucket.active,CustodyError::MarketPaused);
     // Do not admit new hybrid risk while the legacy route is active or exposed.
-    require!(!a.book.active && a.book.reserved == 0 && a.book.long_oi == 0 && a.book.short_oi == 0,CustodyError::RiskLimit);
+    require!(a.book.terms.cap==HYBRID_EXCLUSIVE_CAP && !a.book.active && a.book.reserved == 0 && a.book.total_locked == 0 && a.book.long_oi == 0 && a.book.short_oi == 0,CustodyError::RiskLimit);
     require!(a.trader.next_nonce==intent.nonce,CustodyError::WrongNonce);
     require!(margin>=MIN_MARGIN,CustodyError::InvalidAmount);
     let p=priced(&a.feed.to_account_info(),&a.book,true,Some((intent.sequence,intent.expires_at_slot)))?;
@@ -163,6 +166,7 @@ pub fn settle_hybrid_position(ctx: Context<FinishHybridPosition>,nonce:u64)->Res
 fn finish(a:&mut FinishHybridPosition<'_>,nonce:u64,intent:Option<CloseIntent>)->Result<()> {
     enabled()?;
     verify(&a.master,&a.margin_vault,&a.treasury,&a.bucket)?;
+    require!(a.book.terms.cap==HYBRID_EXCLUSIVE_CAP,CustodyError::RiskLimit);
     let pos=&a.position;
     require!(pos.nonce==nonce,CustodyError::WrongNonce);
     let p=priced(&a.feed.to_account_info(),&a.book,false,intent.as_ref().map(|i|(i.sequence,i.expires_at_slot)))?;
@@ -214,7 +218,7 @@ pub struct ActivateHybridBucket<'info> {
     pub master:Box<Account<'info,HybridMasterVault>>,
     #[account(mut,seeds=[HYBRID_BUCKET,master.key().as_ref(),bucket.market.as_ref()],bump=bucket.bump,has_one=master)]
     pub bucket:Box<Account<'info,HybridMarketBucket>>,
-    #[account(seeds=[BOOK,bucket.market.as_ref()],bump,has_one=config,constraint=book.market==bucket.market)]
+    #[account(mut,seeds=[BOOK,bucket.market.as_ref()],bump,has_one=config,constraint=book.market==bucket.market)]
     pub book:Box<Account<'info,MarketBook>>,
     /// CHECK: read_mark verifies canonical PDA, owner, discriminator and freshness.
     pub feed:UncheckedAccount<'info>,

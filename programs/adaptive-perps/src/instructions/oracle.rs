@@ -134,7 +134,7 @@ pub fn initialize_dual_source(ctx: Context<InitializeDualSource>, pool:Pubkey, s
     let a=ctx.accounts;
     let book=&mut a.book;
     let primary=&a.primary;
-    require!(!devnet_pilot_market(book.market),CustodyError::RiskLimit);
+    require!(!devnet_pilot_market(book.market) && book.terms.cap != HYBRID_EXCLUSIVE_CAP,CustodyError::RiskLimit);
     require!(book.terms.cap==0 && !book.active && book.reserved==0 && book.long_oi==0 && book.short_oi==0
         && book.max_leverage<=10 && matches!(max_leverage,25|50|100) && max_leverage<=a.config.max_leverage,
         CustodyError::RiskLimit);

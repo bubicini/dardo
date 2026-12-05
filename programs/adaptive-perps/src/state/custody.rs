@@ -3,6 +3,9 @@ use anchor_lang::prelude::*;
 use crate::math::pnl::{Side, Terms};
 
 pub const BOOK: &[u8] = b"market-book";
+// A terminal routing marker, never a valid legacy Position cap. Existing
+// serialized book size is unchanged. Only a paused, flat book may be retired.
+pub const HYBRID_EXCLUSIVE_CAP: u8 = u8::MAX;
 pub const PROFIT_POLICY: &[u8] = b"profit-policy";
 
 // Separate account: no reallocation or migration of existing books/positions.

@@ -48,7 +48,7 @@ pub fn initialize_profit_policy(
     let book = &mut ctx.accounts.book;
     let pilot=devnet_pilot_market(book.market) && book.max_leverage<=10 && limits.max_leverage==100;
     require!(
-        book.terms.cap != 0 && !book.active && book.reserved == 0 && book.long_oi == 0 && book.short_oi == 0
+        (1..=4).contains(&book.terms.cap) && !book.active && book.reserved == 0 && book.long_oi == 0 && book.short_oi == 0
             && valid_profit_limits(&limits)
             && limits.max_total_reserved <= book.lp_capital
             && limits.max_leverage <= ctx.accounts.config.max_leverage
@@ -145,7 +145,7 @@ fn process_open(
         owner,
         ..
     } = accounts;
-    require!(book.active, CustodyError::MarketPaused);
+    require!(book.active && book.terms.cap != HYBRID_EXCLUSIVE_CAP, CustodyError::MarketPaused);
     require!(
         user_margin.next_nonce == intent.nonce,
         CustodyError::WrongNonce
