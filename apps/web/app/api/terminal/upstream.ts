@@ -107,7 +107,8 @@ export function budgetCounter(now = Date.now) {
   };
 }
 
-export function heliusTransport(endpoint: URL, request: typeof fetch = fetch, budget = budgetCounter()) {
+export function heliusTransport(endpoint: URL, request: typeof fetch = fetch, budget = budgetCounter(), maxReplyBytes = 850_000) {
+  if (!Number.isSafeInteger(maxReplyBytes) || maxReplyBytes < 850_000 || maxReplyBytes > 3_200_000) throw new Error("Invalid RPC response bound");
   const measure = (operation: string, started: number, reason: string) =>
     terminalDiagnostics.record(operation, reason, performance.now() - started);
   let sequence = 0, verifiedAt = -Infinity;
@@ -149,7 +150,7 @@ export function heliusTransport(endpoint: URL, request: typeof fetch = fetch, bu
           if (hint && /^\d+$/.test(hint)) retryAfter = Number(hint) * 1000;
           throw new RpcFailure(response.status, transient.get(response.status) ?? "upstream_http");
         }
-        const reply = await boundedJson(response, 850_000, attemptSignal) as {
+        const reply = await boundedJson(response, maxReplyBytes, attemptSignal) as {
           jsonrpc?: unknown; id?: unknown; error?: { code?: number }; result?: unknown;
         };
         if (reply?.jsonrpc !== "2.0" || reply.id !== id || (("result" in reply) === ("error" in reply))) {
