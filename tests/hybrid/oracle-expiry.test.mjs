@@ -1,0 +1,7 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {expiredOracleAttempt} from "../../services/hybrid/oracle-expiry.mjs";
+const evidence=()=>({intent:{signature:"missing",context:100,lastValidBlockHeight:80,sequence:"9438",sourceSlot:"202"},previous:{signature:"last",sequence:"9437",sourceSlot:"201"},previousReceipt:{kind:"finalized",signature:"last",slot:99},statusBefore:{context:{slot:150},value:[null]},epoch:{absoluteSlot:151,blockHeight:81},feed:{context:152,sequence:"9437",sourceSlot:"201"},statusAfter:{context:{slot:153},value:[null]},transaction:null});
+test("only finalized expiry and unchanged predecessor allow fresh observation",()=>{const e=evidence();assert.deepEqual(expiredOracleAttempt(e),{kind:"expired",signature:"missing",slot:152,expiryHeight:81,expirySlot:151,previousSignature:"last",previousSequence:"9437",previousSourceSlot:"201"});});
+test("no expiry at equality, missing history alone is insufficient",()=>{const e=evidence();e.epoch.blockHeight=80;assert.equal(expiredOracleAttempt(e),null);});
+test("reject advanced feed, changed source slot, nonfinal predecessor and any known signature",()=>{for(const patch of [e=>e.feed.sequence="9438",e=>e.feed.sourceSlot="202",e=>e.previousReceipt.kind="confirmed",e=>e.statusAfter.value=[{confirmationStatus:"processed"}],e=>e.transaction={},e=>e.statusAfter.context.slot=151,e=>e.feed.context=150]){const e=evidence();patch(e);assert.equal(expiredOracleAttempt(e),null);}});
