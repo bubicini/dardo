@@ -23,4 +23,5 @@ exec 9< "$RUN"
 flock -n 9
 node --check services/deploy/hybrid-activation-execute.mjs
 node --check services/hybrid/activation-oracle-prefix.mjs
+if [[ "$MODE" == activate ]]; then node --test tests/hybrid/activation-oracle-prefix.test.mjs; fi
 node --experimental-strip-types services/deploy/hybrid-activation-execute.mjs "$MODE"
