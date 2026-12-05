@@ -133,7 +133,10 @@ export async function historicalUsdStep(rpc,store,market){
  }
  // Catch up to a pinned previous head while retaining the historical cursor.
  // Only a contiguous verified signature traversal can extend the USD range.
- if(fx.head&&(fx.headFlight||Date.now()-(fx.headCheckedAt??0)>=60000)){
+ // Do not starve the backward traversal when the head receives continuous
+ // updates. Preserve both independent cursors; coverage advances only after
+ // the existing contiguous head proof succeeds.
+ if(fx.head&&(fx.headFlight||Date.now()-(fx.headCheckedAt??0)>=60000)&&(fx.done||fx.lastDirection!=="head")){
   const through=fx.headFlight?.through??await rpc("getSlot",[{commitment:"finalized"}],4);
   assert(Number.isSafeInteger(through)&&through>=fx.throughSlot,"historical-fx-head-slot");
   const rows=await page(rpc,SOL_USD_ACCOUNT,fx.headFlight?.before,12,through);
@@ -141,7 +144,7 @@ export async function historicalUsdStep(rpc,store,market){
   assert(anchor>=0||rows.length===12,"historical-fx-head-missing");
   const {samples,gaps}=await parse(unseen);
   const head=fx.headFlight?.head??rows[0]?.signature??fx.head;
-  const next={...fx,gaps:(fx.gaps??0)+gaps.length,...(anchor>=0?{head,throughSlot:through,headCheckedAt:Date.now(),headFlight:null}:{headFlight:{head,through,before:rows.at(-1).signature}})};
+  const next={...fx,lastDirection:"head",gaps:(fx.gaps??0)+gaps.length,...(anchor>=0?{head,throughSlot:through,headCheckedAt:Date.now(),headFlight:null}:{headFlight:{head,through,before:rows.at(-1).signature}})};
   store.commitHistoricalUsd(fxKey,next,samples,mint,[],gaps);
   return {stage:"fx-head",caughtUp:anchor>=0,samples:samples.length,gaps:gaps.length,throughSlot:next.throughSlot};
  }
@@ -151,7 +154,7 @@ export async function historicalUsdStep(rpc,store,market){
  const rows=await page(rpc,SOL_USD_ACCOUNT,fx.before,12,through),{samples,gaps}=await parse(rows);
  assert(fx.head||rows.length>0,"historical-fx-empty");
  const oldest=rows.at(-1);
- const next={...fx,head:fx.head??rows[0].signature,throughSlot:through,headCheckedAt:fx.headCheckedAt??Date.now(),before:oldest?.signature??fx.before,pages:fx.pages+1,oldestTime:oldest?.blockTime??fx.oldestTime,oldestSlot:oldest?.slot??fx.oldestSlot,gaps:(fx.gaps??0)+gaps.length,done:rows.length<12||Number.isSafeInteger(oldest?.blockTime)&&oldest.blockTime<market.time-120};
+ const next={...fx,lastDirection:"backward",head:fx.head??rows[0].signature,throughSlot:through,headCheckedAt:fx.headCheckedAt??Date.now(),before:oldest?.signature??fx.before,pages:fx.pages+1,oldestTime:oldest?.blockTime??fx.oldestTime,oldestSlot:oldest?.slot??fx.oldestSlot,gaps:(fx.gaps??0)+gaps.length,done:rows.length<12||Number.isSafeInteger(oldest?.blockTime)&&oldest.blockTime<market.time-120};
  store.commitHistoricalUsd(fxKey,next,samples,mint,[],gaps);
  return {stage:"fx",pages:next.pages,samples:samples.length,gaps:gaps.length,oldestTime:next.oldestTime,done:next.done};
 }

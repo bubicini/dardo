@@ -5,15 +5,18 @@ import { configuredGovernor } from "./governor.mjs";
 import { mainnetRead } from "./source.mjs";
 import { assert, TROLL, walk } from "./wire.mjs";
 
-const receipts = [
+const argumentReceipts = [
   { signature: "2rcEd9HLFR1EDkn86hxAwJbCtjomEiJLJQo5gHKM7tHccMPKtUpvKjnTDriGjFvjyA6uoSCVuHsTY1XSaHhns1JC", slot: 477869588 },
   { signature: "jWwP9AhkMemcQinqevr8vnBykEKv8oxAkQot9jbaYcp7ZU8tpKJBen1ikZ5ivHSJUVqWmFrtQVHwWifC6MnmqBJ", slot: 477863926 },
 ];
+const amountReceipt = { signature:"2PBa54BS5LMr6WpgWd7uRKU14onRfXAN7zrE5ESoofTERJjSR4BF4YiVUu9m1uNxrmWUrtuyi4MXoc5ga1V3QzFU", slot:477611622 };
 const pool = canonicalPool(new PublicKey(TROLL)).pool.toBase58();
 const emit = (kind, fields) => console.log(JSON.stringify({ kind, ...fields, executionAuthorized: false }));
 let governor, reads = 0;
 try {
   assert(process.env.DARDO_PRIVATE_RPC === "1", "private-rpc-required");
+  assert(process.argv.length===2 || (process.argv.length===3 && process.argv[2]==="amount"),"invalid-diagnostic-mode");
+  const receipts=process.argv[2]==="amount"?[amountReceipt]:argumentReceipts;
   governor = configuredGovernor();
   assert(governor?.status().open, "credit_budget");
   // Count actual governor-admitted requests including retries, not just logical calls.

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {utils} from "@coral-xyz/anchor";
-import {decodeHistoricalFx,decodeSupplyDelta,supplyAt,usdTrade} from "../../services/market-data/historical-usd.mjs";
+import {decodeHistoricalFx,decodeSupplyDelta,supplyAt,usdTrade,historicalUsdStep} from "../../services/market-data/historical-usd.mjs";
 import {FEED,RECEIVER,SOL_USD_ACCOUNT} from "../../services/market-data/native-usd.mjs";
 import {storeAt} from "../../services/market-data/store.mjs";
 const PUSH="pythWSnswVUd12oZpeFP8e9CVaEqJg25g1Vtc2biRsT",TOKEN="TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
@@ -40,5 +40,32 @@ test("historical USD OHLC computes each trade separately and omits unresolved co
   assert.equal(x.usdHistory.matched,1);assert.deepEqual(x.usdCandles[0],{time:1800,open:10000,close:16000,high:16000,low:10000,trades:2,quote:"2000000000"});
   store.commitHistoricalUsd("historical-fx-v1",{oldestSlot:8,throughSlot:20,head:"head"},[],mint,[],[{signature:"gap",slot:11,time:1801,reason:"historical-fx-message"}]);
   x=store.snapshot(mint,"5m",1820*1000);assert.equal(x.usdHistory.complete,false);assert.equal(x.usdCandles.length,0);
+ }finally{store.close();}
+});
+
+
+test("historical FX head and backward pages alternate without losing cursors",async()=>{
+ const store=storeAt(":memory:");
+ try{
+  const market={mint,tokenProgram:TOKEN,decimals:0,slot:1,time:100,supply:"80",reference:{slot:300}};
+  const sig=n=>utils.bytes.bs58.encode(Buffer.alloc(64,n));
+  const rows=(n,slot)=>Array.from({length:12},(_,i)=>({signature:sig(n+i),slot:slot-i,blockTime:1800-i,err:{InstructionError:[0,1]}}));
+  const key="historical-fx-v1";
+  store.commitHistoricalUsd("historical-supply-v1:"+mint,{slot:300,supply:"80",floor:1,decimals:0,covered:true},[],mint,[]);
+  store.commitHistoricalUsd(key,{head:sig(1),throughSlot:100,before:sig(2),pages:3,done:false,headCheckedAt:0,headFlight:{head:sig(3),through:300,before:sig(4)}},[],mint,[]);
+  const calls=[];
+  const rpc=async(method,[address,opts])=>{
+    assert.equal(method,"getSignaturesForAddress");assert.equal(address,SOL_USD_ACCOUNT);
+    calls.push(opts.before);
+    return calls.length===1?rows(10,250):calls.length===2?rows(30,80):rows(50,220);
+  };
+  const first=await historicalUsdStep(rpc,store,market);
+  assert.equal(first.stage,"fx-head");assert.equal(first.caughtUp,false);assert.equal(store.get(key).throughSlot,100);
+  const second=await historicalUsdStep(rpc,store,market);
+  assert.equal(second.stage,"fx");assert.equal(second.pages,4);
+  assert.equal(store.get(key).headFlight.before,sig(21));assert.equal(store.get(key).before,sig(41));
+  const third=await historicalUsdStep(rpc,store,market);
+  assert.equal(third.stage,"fx-head");assert.equal(store.get(key).before,sig(41));assert.equal(store.get(key).throughSlot,100);
+  assert.deepEqual(calls,[sig(4),sig(2),sig(21)]);
  }finally{store.close();}
 });
