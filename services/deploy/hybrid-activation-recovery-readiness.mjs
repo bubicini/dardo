@@ -18,17 +18,22 @@ import {createHybridKeeperExecution} from "../hybrid/keeper-execution.mjs";
 import {HYBRID_PROGRAM_ID,hybridMarketAccounts} from "../../packages/sdk/hybrid.ts";
 const root=join(homedir(),".dardo-custody"),dir=join(root,"hybrid-candidate-stage-v1"),keeperDir=join(root,"hybrid-keeper-runtime-v1");
 const pin={slot:529699715,authority:APPROVED.upgrade,elfLength:1133984,capacity:1133984,elfSha:HYBRID_ELF_SHA};
-const market=new PublicKey("6tHufjgeaZdhTvDqSv1aEavZqfY8WgB"),a=hybridMarketAccounts(market,"live");
+// Derive the same market PDA as the accepted activation rehearsal; never transcribe the address.
+const mint=new PublicKey(CANDIDATE.mint),wsol=new PublicKey("So11111111111111111111111111111111111111112");
+const market=PublicKey.findProgramAddressSync([Buffer.from("market"),mint.toBuffer(),wsol.toBuffer(),Buffer.from([1,0])],HYBRID_PROGRAM_ID)[0],a=hybridMarketAccounts(market,"live");
 const safe=n=>Number.isSafeInteger(n)&&n>=0,hash=x=>createHash("sha256").update(x).digest("hex");
 function privatePath(p,d=false){const s=lstatSync(p);assert.ok((d?s.isDirectory():s.isFile())&&s.uid===process.getuid()&&(s.mode&511)===(d?448:384),"Private custody permissions");}
 function read(p){privatePath(p);return readFileSync(p,"utf8");}
 function system(x){assert.ok(x&&x.owner.equals(SystemProgram.programId)&&!x.executable&&x.data.length===0&&safe(x.lamports),"Role account");return x.lamports;}
 async function main(){
  assert.equal(process.argv.length,2);for(const d of [root,dir,keeperDir])privatePath(d,true);
+ const boot=JSON.parse(read(join(dir,"bootstrap-finalized.json")));
+ assert.equal(boot.finalizedSlot,529705115);assert.equal(boot.master,a.master.toBase58());assert.equal(boot.bucket,a.bucket.toBase58());assert.equal(boot.hybridActivated,false);
  assert.ok(!existsSync(join(dir,"activation-intent.json"))&&!existsSync(join(dir,"activation-finalized.json")),"Activation intent exists; reconcile activation instead");
  const journal=parseOraclePrefix(read(join(dir,"oracle-warmup-v1.jsonl")));
  assert.ok(journal.ordered.every(r=>["finalized","expired"].includes(journal.receipts.get(r.signature)?.kind)),"Oracle journal not fully reconciled");
- const count=journal.ordered.length,session=JSON.parse(read(join(dir,"oracle-activation-session.json")));
+ const count=journal.ordered.length;assert.equal(count,720,"Unexpected reconciled attempt count");
+ const session=JSON.parse(read(join(dir,"oracle-activation-session.json")));
  assert.ok(session.kind==="activation-window"&&session.historyFullyReconciled===true&&safe(session.startAttempts)&&safe(session.maxWrites)&&session.startAttempts<=count&&count<=session.maxWrites&&session.maxWrites<=720,"Prior oracle session mismatch");
  const manifestText=read(join(keeperDir,"manifest.json")),raw=JSON.parse(read(join(keeperDir,"approval.json")));
  assert.equal(hash(manifestText),"38dcfd5d07e8cbfe48a5344e8476e60c9afa8fda90ffaeb4f7c60c081be19f1c");assert.equal(raw.manifestSha,hash(manifestText));assert.equal(raw.id,"17b5b2d026fa8d0701c6cc9d8f14a5f4544a14bd4579808a5fbafdda14fa9257");
