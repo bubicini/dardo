@@ -249,7 +249,7 @@ test("H4.4b owner lifecycle and durable keeper execution against three source mo
   const origin="https://private.dardo.test",ownerAddress=owner.publicKey.toBase58();
   const handle=createHybridPrivateHost({gateway,origin,allowedOwners:[ownerAddress],now:()=>nowMs});
   const key=createPrivateKey({key:Buffer.concat([Buffer.from("302e020100300506032b657004220420","hex"),Buffer.from(owner.secretKey.subarray(0,32))]),format:"der",type:"pkcs8"});
-  function browser(host=handle){
+  function browser(host=handle,allowExecution=false){
    const jar=new Map();
    const fetcher=async(path,opts)=>{
     const response=await host(new Request(origin+path,{...opts,headers:{...opts.headers,origin,cookie:[...jar].map(([k,v])=>k+"="+v).join("; ")}}));
@@ -267,7 +267,7 @@ test("H4.4b owner lifecycle and durable keeper execution against three source mo
     }},
     "solana:signAndSendTransaction":{signAndSendTransaction:()=>{throw Error("No broadcast allowed");}}
    }};
-   const adapter=createHybridWalletAdapter({session:{account,wallet,owner:ownerAddress},assertCurrent:()=>{},origin,fetcher,now:()=>nowMs});
+   const adapter=createHybridWalletAdapter({session:{account,wallet,owner:ownerAddress},assertCurrent:()=>{},origin,fetcher,now:()=>nowMs,allowExecution});
    return {fetcher,adapter,counts:()=>({prompts,loginPrompts})};
   }
   const first=browser(),secondBrowser=browser();
@@ -308,12 +308,16 @@ test("H4.4b owner lifecycle and durable keeper execution against three source mo
    }};
   try{
    submission=openOwnerSubmission({...ownerOptions,create:true});
-   const executable=gatewayModule.createHybridReviewGateway({connection,deploymentPin:pin,now:()=>nowMs,submitReviewed:e=>submission.submitReviewed(e),readSnapshot:({owner:who,mint:requested,minContextSlot})=>{
-    assert.ok(requested.equals(mint));return get({owner:who,orders:[order],minContextSlot});
-   }});
+   const {createHybridRuntime}=await import("../../services/hybrid/runtime.mjs");
+   connection.getMinimumBalanceForRentExemption=async size=>Number(rents.get(size));
+   connection.getProgramAccounts=async(programId,opts)=>{
+    assert.ok(programId.equals(program.programId));assert.equal(opts.withContext,true);assert.equal(opts.filters[2].memcmp.bytes,bucket.toBase58());
+    return {context:{slot:Number(svm.getClock().slot)},value:opts.filters[0].dataSize===189&&svm.getAccount(order)?[{pubkey:order}]:[]};
+   };
+   const manifest={deployment:pin,markets:[registry],allowedOwners:[ownerAddress]};
    connection.getSignatureStatuses=async signatures=>({context:{slot:Number(svm.getClock().slot)},value:[ownerFinalized?{slot:Number(svm.getClock().slot),confirmationStatus:"finalized",confirmations:null,err:null}:null]});
-   const execHost=createHybridPrivateHost({gateway:{...executable,prepareExecution:b=>{submission.assertReady(b.owner);return executable.prepareExecution(b);},receipt:(who,id)=>id===null?submission.pending(who):submission.receipt(who,id,connection)},origin,allowedOwners:[ownerAddress],now:()=>nowMs});
-   const wallet=browser(execHost),foreign=browser(execHost);
+   const execHost=createHybridRuntime({manifest,origin,idlBytes:idl,connectionFor:()=>connection,now:()=>nowMs,ownerSubmission:{assertReady:who=>submission.assertReady(who),submitReviewed:e=>submission.submitReviewed(e),pending:who=>submission.pending(who),receipt:(who,id,c)=>submission.receipt(who,id,c)}});
+   const wallet=browser(execHost,true),foreign=browser(execHost,true);
    await wallet.adapter.authenticate();await foreign.adapter.authenticate();
    assert.equal((await post(wallet,"/api/hybrid/review/submit",payload(mixed))).status,400);
    const prepared=await post(wallet,"/api/hybrid/review/prepare-execution",body);assert.equal(prepared.status,200);
@@ -342,7 +346,7 @@ test("H4.4b owner lifecycle and durable keeper execution against three source mo
    const confirmed=await post(wallet,"/api/hybrid/review/receipt",{owner:ownerAddress,reviewId:reviewed.id});
    assert.equal(confirmed.status,200);assert.equal((await confirmed.json()).result.receipt.state,"FINALIZED_OK");
    assert.equal(submission.pending(ownerAddress),null);assert.equal(ownerSends,1);
-   console.log("H52A_OWNER_SUBMISSION_RECONCILED "+mode);
+   console.log("H52C_SCOPED_RUNTIME_OWNER_RECONCILED "+mode);
   }finally{submission?.close();fs.rmSync(ownerDir,{recursive:true,force:true});}
 
   const pair=plan.fills[0].address,position=plan.fills[1].address;
