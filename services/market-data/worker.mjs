@@ -3,6 +3,7 @@ import { readFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { randomUUID } from "node:crypto";
 import { configuredGovernor } from "./governor.mjs";
+import { readSolUsd } from "./native-usd.mjs";
 import { compatibility, mainnetRead, sourceEngine } from "./source.mjs";
 import { marketServer } from "./server.mjs";
 import { seriesMillis, storeAt } from "./store.mjs";
@@ -129,6 +130,7 @@ async function main() {
   let meteredAt = -Infinity, allowance;
   let streamStop, streamMint, nextSync = 0, nextWatch = 0, nextDiscovery = 0, nextHistory = 0, initialized = false;
   const historyRuns = new Map();
+  let nextUsd=0;
   let nextInventory = 0, nextInventoryScan = 0, nextHints = 0, hintsCursor = 0;
   let nextBrowse=0,browseCursor=0;
   if(browseSeeds.length)store.setInventoryPriority(browseSeeds);
@@ -165,6 +167,11 @@ async function main() {
       try {
         if (!initialized) { await rpc("getGenesisHash", [], 1); initialized = true; }
         const now = Date.now();
+        if(now>=nextUsd&&governor.status().open){
+          nextUsd=now+60000;
+          try{const fx=await readSolUsd(rpc);store.set("sol-usd",fx);server.change();console.log(JSON.stringify({kind:"NATIVE_SOL_USD_READY",...fx}));}
+          catch(error){console.log(JSON.stringify({kind:"NATIVE_SOL_USD_UNAVAILABLE",reason:["usd-context","usd-account-identity","usd-feed-verification","usd-price-bound"].includes(error.message)?error.message:"rpc-unavailable",executionAuthorized:false}));}
+        }
         if(partialCandidate)for(const mint of configured)touch(mint);
         if(browseSeeds.length&&now>=nextBrowse&&governor.status().open){
           nextBrowse=now+60_000;
