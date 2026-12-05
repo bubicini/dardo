@@ -1,6 +1,7 @@
 import "server-only";
 import { constants, openSync, fstatSync, readFileSync, closeSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { lstatSync } from "node:fs";
 import { createHash } from "node:crypto";
 import type { PublicKey } from "@solana/web3.js";
 import { privateRpcConfig } from "../terminal/upstream";
@@ -25,10 +26,28 @@ function load() {
   const origin = process.env.DARDO_HYBRID_ORIGIN;
   if (!origin || !(origin === rpc.codespace || origin === "http://localhost:3000" || origin === "http://127.0.0.1:3000")) return null;
   try {
-    const manifest = parseHybridManifest(JSON.parse(localFile(process.env.DARDO_HYBRID_MANIFEST, 32768).toString("utf8")));
+    const manifestBytes = localFile(process.env.DARDO_HYBRID_MANIFEST, 32768);
+    const manifest = parseHybridManifest(JSON.parse(manifestBytes.toString("utf8")));
     const idlBytes = localFile(process.env.DARDO_HYBRID_IDL, 1_048_576);
     if (createHash("sha256").update(idlBytes).digest("hex") !== "7fd1fbd75a58d0242017b70136778f0a7d4a49e2ef459997dca639172c9f8348") return null;
-    return { rpc, origin, manifest, idlBytes };
+    let execution: { approval: {id:string;expiresAt:number;maxAttempts:number}; journalPath:string; assertArmed:()=>boolean } | undefined;
+    if(process.env.DARDO_HYBRID_EXECUTION === "1"){
+      const path=process.env.DARDO_HYBRID_EXECUTION_APPROVAL,journalPath=process.env.DARDO_HYBRID_OWNER_JOURNAL;
+      const approvalBytes=localFile(path,4096),raw=JSON.parse(approvalBytes.toString("utf8"));
+      const sha=(bytes:Buffer)=>createHash("sha256").update(bytes).digest("hex");
+      if(!raw||Object.keys(raw).sort().join(",")!=="expiresAt,id,journalPath,manifestSha,maxAttempts,mode,origin"||
+         raw.mode!=="devnet-owner-execution"||raw.origin!==origin||raw.manifestSha!==sha(manifestBytes)||
+         !/^[0-9a-f]{64}$/.test(raw.id)||!Number.isSafeInteger(raw.expiresAt)||raw.expiresAt>Date.now()+3600000||
+         !Number.isInteger(raw.maxAttempts)||raw.maxAttempts<1||raw.maxAttempts>64||!journalPath||!isAbsolute(journalPath)||raw.journalPath!==journalPath)throw Error("Invalid execution approval");
+      const journal=lstatSync(journalPath);
+      if(!journal.isFile()||(journal.mode&0o077)!==0||(typeof process.getuid==="function"&&journal.uid!==process.getuid()))throw Error("Existing private journal required");
+      const approval={id:raw.id as string,expiresAt:raw.expiresAt as number,maxAttempts:raw.maxAttempts as number};
+      const digest=sha(approvalBytes);
+      execution={approval,journalPath,assertArmed:()=>{
+        try{return Date.now()<approval.expiresAt&&sha(localFile(path,4096))===digest;}catch{return false;}
+      }};
+    }
+    return { rpc, origin, manifest, idlBytes, execution };
   } catch { return null; }
 }
 let config: ReturnType<typeof load> | undefined;
@@ -36,3 +55,5 @@ export function hybridConfig() { return config === undefined ? (config = load())
 export function hybridMarketMints(): string[] {
   return hybridConfig()?.manifest.markets.map((m: { readonly mint: PublicKey }) => m.mint.toBase58()) ?? [];
 }
+
+export function hybridExecutionEnabled():boolean { return Boolean(hybridConfig()?.execution); }
