@@ -27,5 +27,5 @@ done
 exec 9< "$RUN"
 flock -n 9
 node --check services/hybrid/oracle-warmup.mjs
-node --test tests/hybrid/oracle-clock.test.mjs tests/hybrid/oracle-receipt.test.mjs tests/hybrid/oracle-expiry.test.mjs
+node --test tests/hybrid/oracle-clock.test.mjs tests/hybrid/oracle-receipt.test.mjs tests/hybrid/oracle-expiry.test.mjs tests/hybrid/oracle-transient.test.mjs
 node --experimental-strip-types services/hybrid/oracle-warmup.mjs "$MODE"
