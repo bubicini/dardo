@@ -24,9 +24,10 @@ function verifySigned(wire,message,actor){
 }
 // One market per cycle. Each candidate is reread independently. A failed
 // simulation or uncertain read halts the cycle, not an automatic retry.
-export function createHybridKeeper({connection,readSnapshot,deploymentPin,actor,signWire,maxTasks=MAX_TASKS,maxFeePerCycle=MAX_FEE*BigInt(MAX_TASKS),now=Date.now}){
+export function createHybridKeeper({connection,readSnapshot,deploymentPin,actor,signWire,maxTasks=MAX_TASKS,maxFeePerCycle=MAX_FEE*BigInt(MAX_TASKS),now=Date.now,onSimulated}){
  req(connection&&typeof readSnapshot==="function"&&actor instanceof PublicKey&&!actor.equals(PublicKey.default)&&typeof signWire==="function","Keeper dependencies required");
  req(Number.isInteger(maxTasks)&&maxTasks>=1&&maxTasks<=MAX_TASKS&&typeof maxFeePerCycle==="bigint"&&maxFeePerCycle>0n&&maxFeePerCycle<=MAX_FEE*BigInt(MAX_TASKS),"Keeper budget invalid");
+ req(onSimulated===undefined||typeof onSimulated==="function","Invalid keeper execution hook");
  const pin=Object.freeze({...deploymentPin});
  let running=false,rotation=0;
  async function tick(mint,{signal=AbortSignal.timeout(18000)}={}){
@@ -88,6 +89,12 @@ export function createHybridKeeper({connection,readSnapshot,deploymentPin,actor,
     req(safe(sim.context.slot)&&sim.context.slot>=final.context&&sim.value.err===null&&safe(sim.value.unitsConsumed)&&sim.value.unitsConsumed>0&&sim.value.unitsConsumed<=CU,"Keeper signed simulation rejected");
     contextFloor=sim.context.slot;
     report.simulated.push({kind:task.kind,address,reason:task.reason??(task.kind==="expire"?"EXPIRED":"PAIR_TRIGGER"),context:sim.context.slot,fee:String(fee.value),unitsConsumed:sim.value.unitsConsumed,messageDigest:digest(bytes)});
+    // Trusted in-process hook only; the normal review runtime never passes it.
+    // The exact signed packet is not included in any public report.
+    if(onSimulated){
+     report.executionReceipt=await onSimulated({connection,wire:Uint8Array.from(signed.serialize()),signature:Uint8Array.from(signed.signatures[0]),mint:mint.toBase58(),target:address,kind:task.kind,digest:digest(bytes),context:sim.context.slot,height:block.value.lastValidBlockHeight,quote:fee.value,signal});
+     break;
+    }
    }
    return report;
   }finally{running=false;}
@@ -96,7 +103,7 @@ export function createHybridKeeper({connection,readSnapshot,deploymentPin,actor,
 }
 // Runtime factory accepts already reviewed registry/deployment and a bounded
 // transport factory; no environment loading, no default registry or signer.
-export function createHybridKeeperRuntime({manifest,idlBytes,actor,signWire,connectionFor,maxTasks,maxFeePerCycle}){
+export function createHybridKeeperRuntime({manifest,idlBytes,actor,signWire,connectionFor,maxTasks,maxFeePerCycle,onSimulated}){
  req(manifest&&Array.isArray(manifest.markets)&&manifest.markets.length>=1&&manifest.markets.length<=4&&typeof connectionFor==="function","Explicit keeper configuration required");
  const coder=candidateCoder(idlBytes),registry=new Map(manifest.markets.map(m=>[m.mint.toBase58(),m]));
  req(registry.size===manifest.markets.length,"Duplicate keeper market");
@@ -105,7 +112,7 @@ export function createHybridKeeperRuntime({manifest,idlBytes,actor,signWire,conn
  const connection=Object.freeze(Object.fromEntries(methods.map(name=>[name,(...args)=>{
   req(scope,"Keeper outside cycle");scope.signal.throwIfAborted();return scope.connection[name](...args);
  }])));
- const keeper=createHybridKeeper({connection,deploymentPin:manifest.deployment,actor,signWire,maxTasks,maxFeePerCycle,readSnapshot:async({mint,owner,minContextSlot,target})=>{
+ const keeper=createHybridKeeper({connection,deploymentPin:manifest.deployment,actor,signWire,maxTasks,maxFeePerCycle,onSimulated,readSnapshot:async({mint,owner,minContextSlot,target})=>{
   const market=registry.get(mint.toBase58());req(market&&scope,"Unreviewed keeper market");
   scope.rents??=Promise.all(hybridRentSizes.map(async size=>{
    const rent=await connection.getMinimumBalanceForRentExemption(size,"confirmed");
