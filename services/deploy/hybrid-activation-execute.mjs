@@ -42,6 +42,12 @@ function persist(path,row){const fd=openSync(path,"wx",0o600);try{writeFileSync(
 function loadSigner(role){const k=Keypair.fromSecretKey(Uint8Array.from(JSON.parse(readPrivate(join(root,"dardo-"+role+"-keypair.json")))));assert.equal(k.publicKey.toBase58(),APPROVED[role],"Activation signer mismatch");return k;}
 function liveOracleLock(){const result=spawnSync("flock",["-n",dir,"true"],{stdio:"ignore",timeout:2000});assert.equal(result.status,1,"Exclusive oracle publisher must be running");}
 function prefix(){return parseOraclePrefix(readPrivate(join(dir,"oracle-warmup-v1.jsonl")));}
+function oracleSession(attempts){
+ const x=JSON.parse(readPrivate(join(dir,"oracle-activation-session.json")));
+ assert.ok(x.kind==="activation-window"&&x.historyFullyReconciled===true&&safe(x.pid)&&x.pid>1&&safe(x.startAttempts)&&x.startAttempts>=542&&safe(x.maxWrites)&&x.maxWrites<=720&&safe(x.deadline)&&x.deadline>Date.now()+180000,"Activation oracle session is not ready");
+ assert.ok(readFileSync("/proc/"+x.pid+"/cmdline","utf8").split("\0").some(a=>a.endsWith("services/hybrid/oracle-warmup.mjs"))&&readFileSync("/proc/"+x.pid+"/cmdline","utf8").split("\0").includes("activation-window"),"Activation oracle process mismatch");
+ liveOracleLock();if(attempts!==undefined)assert.ok(attempts>=x.startAttempts&&x.maxWrites-attempts>=30,"Oracle authorized attempt headroom");return x;
+}
 function keeperReady(idl){
  privatePath(keeperDir,true);
  const raw=readPrivate(join(keeperDir,"manifest.json")),approval=JSON.parse(readPrivate(join(keeperDir,"approval.json")));
@@ -96,7 +102,7 @@ async function main(){
  }
  if(mode==="reconcile"){await reconcile();return;}
  assert.ok(!existsSync(intentPath)&&!existsSync(receiptPath),"Existing activation intent; reconcile only");
- liveOracleLock();keeperReady(idl);
+ oracleSession();keeperReady(idl);
  assert.ok(process.stdin.isTTY,"Explicit owner approval required");
  log("H53F3_ACTIVATION_QUOTE",{network:"devnet",mint:CANDIDATE.mint,maximumFee:20000,maximumPolicyRent:592250,masterCapital:1000000000,protectedFloor:100000000,policy,legacyRouteRetiredPermanently:true,legacyWithdrawalsRemain:true,oracleHistoryMustFinalize:true,maximumConfirmedLiveTail:8,ownerExecutionAuthorized:false});
  const rl=createInterface({input:process.stdin,output:process.stdout});
@@ -135,6 +141,8 @@ async function main(){
  const final=await state("finalized",pin.context);
  const history=prefix(),candidates=history.ordered.filter(x=>x.sequence===String(final.feed.latest.sequence)&&x.sourceSlot===String(final.feed.sourceSlot));
  assert.equal(candidates.length,1,"Finalized feed has no exact journal anchor");
+ const session=oracleSession(history.ordered.length);
+ assert.ok(history.ordered.slice(0,session.startAttempts).every(r=>["finalized","expired"].includes(history.receipts.get(r.signature)?.kind)),"Session historical journal not reconciled");
  const anchor=candidates[0],proof=await verifyOraclePrefix({prefix:history,anchor,connection:c,finalContext:final.context});
  log("H53F3_ORACLE_HISTORY_VERIFIED",{...proof,anchorSequence:anchor.sequence,finalContext:final.context,fullLiveJournalFinalized:false});
  phase="confirmed-activation-state";
@@ -150,7 +158,7 @@ async function main(){
  }
  assert.ok(eligible(s.assessment),"Fresh 100x oracle window not eligible");
  const live=checkOracleLiveTail(prefix(),anchor,s.feed);
- assert.ok(live.attempts<=680,"Too little oracle attempt headroom for activation");
+ oracleSession(live.attempts);
  const rentSizes=[66,49,147,102],rents=Object.fromEntries(await Promise.all(rentSizes.map(async n=>[n,await c.getMinimumBalanceForRentExemption(n,"finalized")])));
  assert.ok(Object.values(rents).every(n=>safe(n)&&n>0)&&rents[102]===592250,"Rent quote changed");
  assert.equal(s.value[5].lamports,rents[66]+1000000000);assert.equal(s.value[6].lamports,rents[49]);assert.equal(s.value[7].lamports,rents[49]);assert.equal(s.value[8].lamports,rents[147]);
@@ -181,12 +189,12 @@ async function main(){
  assert.ok(bi(master.capital)===1000000000n&&post[2].lamports===rents[102]&&post[0].lamports===s.value[2].lamports&&post[1].lamports===s.value[8].lamports,"Activation balance change");
  const retired=createOracleTransitionGuard({allowTransition:true});assert.equal(retired({book,master,bucket,policy:p}).hybridActivated,true);
  phase="pre-send-fence";
- const latest=await verifyHybridDeployment(c,deployment,sim.context.slot);
- const fresh=await state("confirmed",latest.context);assert.ok(eligible(fresh.assessment),"Oracle no longer eligible");
- const tail=checkOracleLiveTail(prefix(),anchor,fresh.feed);assert.ok(tail.attempts<=680,"Oracle attempt headroom");
+ const latest=await verifyHybridDeployment(c,deployment,final.context);
+ const fresh=await state("confirmed",Math.max(latest.context,sim.context.slot));assert.ok(eligible(fresh.assessment),"Oracle no longer eligible");
+ const tail=checkOracleLiveTail(prefix(),anchor,fresh.feed);oracleSession(tail.attempts);
  for(const i of [2,5,6,7,8])assert.ok(fresh.value[i].lamports===s.value[i].lamports&&fresh.value[i].data.equals(s.value[i].data),"Activation accounts changed after simulation");
  assert.equal(fresh.balances.payer,s.balances.payer);assert.equal(fresh.balances.admin,s.balances.admin);assert.ok(fresh.balances.oracle>=20300000,"Oracle reserve headroom");
- keeperReady(idl);liveOracleLock();
+ keeperReady(idl);oracleSession(tail.attempts);
  const height=await c.getBlockHeight({commitment:"confirmed",minContextSlot:fresh.context});assert.ok(safe(height)&&height<=block.value.lastValidBlockHeight,"Activation packet expired");
  const signature=utils.bytes.bs58.encode(tx.signature),adminIndex=msg.accountKeys.findIndex(k=>k.equals(admin));
  assert.ok(adminIndex>0,"Admin account missing");
