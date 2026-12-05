@@ -1,19 +1,26 @@
 // Single-process, request-scoped RPC context. Optional separately armed owner submission.
 import {AsyncLocalStorage} from "node:async_hooks";
 import {createHybridPrivateHost} from "./private-host.mjs";
-import {createHybridReviewGateway} from "./review-gateway.mjs";
-import {candidateCoder,hybridRentSizes,discoverHybridCandidates,readHybridSnapshot} from "./snapshot.mjs";
+import {createHybridReviewGateway,createHybridReleaseReviewGateway} from "./review-gateway.mjs";
+import {isHybridReleaseManifest} from "./manifest.mjs";
+import {candidateCoder,candidateReleaseCoder,hybridRentSizes,discoverHybridCandidates,readHybridSnapshot} from "./snapshot.mjs";
 const methods=["getGenesisHash","getMultipleAccountsInfoAndContext","getProgramAccounts","getMinimumBalanceForRentExemption","getLatestBlockhashAndContext","getFeeForMessage","getBlockHeight","simulateTransaction"];
-export function createHybridRuntime({manifest,origin,idlBytes,connectionFor,ownerSubmission,pilotOpeningReady,now=Date.now}){
+export function createHybridRuntime(options){return runtime(options,false);}
+export function createHybridReleaseReviewRuntime(options){
+ if(!options||!isHybridReleaseManifest(options.manifest)||options.ownerSubmission!==undefined||options.pilotOpeningReady!==undefined)throw Error("Release review only");
+ return runtime(options,true);
+}
+function runtime({manifest,origin,idlBytes,connectionFor,ownerSubmission,pilotOpeningReady,now=Date.now},release){
+ if(!release&&isHybridReleaseManifest(manifest))throw Error("Release manifest requires release runtime");
  if(typeof connectionFor!=="function")throw Error("Private transport required");
  if(ownerSubmission&&!["assertReady","submitReviewed","pending","receipt"].every(k=>typeof ownerSubmission[k]==="function"))throw Error("Invalid private submission dependency");
- const coder=candidateCoder(idlBytes),scope=new AsyncLocalStorage();
+ const coder=(release?candidateReleaseCoder:candidateCoder)(idlBytes),scope=new AsyncLocalStorage();
  const connection=Object.freeze(Object.fromEntries((ownerSubmission?[...methods,"getSignatureStatuses"]:methods).map(name=>[name,(...args)=>{
   const s=scope.getStore();if(!s)throw Error("RPC outside request");s.signal.throwIfAborted();
   return s.connection[name](...args);
  }])));
  const registry=new Map(manifest.markets.map(m=>[m.mint.toBase58(),m]));
- const gateway=createHybridReviewGateway({connection,deploymentPin:manifest.deployment,now,pilotOpeningReady,...(ownerSubmission?{submitReviewed:e=>{scope.getStore().signal.throwIfAborted();return ownerSubmission.submitReviewed({...e,signal:scope.getStore().signal});}}:{}),readSnapshot:async({mint,owner,minContextSlot})=>{
+ const gateway=(release?createHybridReleaseReviewGateway:createHybridReviewGateway)({connection,deploymentPin:manifest.deployment,now,pilotOpeningReady,...(ownerSubmission?{submitReviewed:e=>{scope.getStore().signal.throwIfAborted();return ownerSubmission.submitReviewed({...e,signal:scope.getStore().signal});}}:{}),readSnapshot:async({mint,owner,minContextSlot})=>{
   const market=registry.get(mint.toBase58());if(!market)throw Error("Unreviewed market");
   const s=scope.getStore();if(!s)throw Error("RPC outside request");
   s.rents??=Promise.all(hybridRentSizes.map(async size=>{
