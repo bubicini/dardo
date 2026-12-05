@@ -265,13 +265,17 @@ mod tests {
 // budgets. No independent LP reserve is reduced or credited.
 pub fn paired_allowed(m: MarketRisk, n:u64, maker_cap:u64, taker_cap:u64,
     maker_leverage:u8, taker_leverage:u8, l:&ProfitLimits) -> bool {
+    paired_allowed_inner(m,n,maker_cap,taker_cap,maker_leverage,taker_leverage,l,true)
+}
+fn paired_allowed_inner(m: MarketRisk, n:u64, maker_cap:u64, taker_cap:u64,
+    maker_leverage:u8, taker_leverage:u8, l:&ProfitLimits, enforce_v1_volatility:bool) -> bool {
     if !valid_profit_limits(l) || !m.healthy || n==0 || n>l.max_position_notional ||
         maker_cap==0 || taker_cap==0 || maker_cap>l.max_position_reserve || taker_cap>l.max_position_reserve ||
-        m.depth<l.min_depth || m.age<l.min_age || m.volatility_bps>l.max_volatility_bps {return false;}
+        m.depth<l.min_depth || m.age<l.min_age || (enforce_v1_volatility && m.volatility_bps>l.max_volatility_bps) {return false;}
     for leverage in [maker_leverage,taker_leverage] {
         if leverage==0 || leverage>l.max_leverage.min(m.global_cap).min(m.market_cap).min(m.source_cap) {return false;}
         let Some((_,_,age,vol,_))=TIERS.iter().copied().find(|t| leverage<=t.0) else {return false;};
-        if m.age<age || m.volatility_bps>vol {return false;}
+        if m.age<age || (enforce_v1_volatility && m.volatility_bps>vol) {return false;}
     }
     let long=u128::from(m.long_oi)+u128::from(n);
     let short=u128::from(m.short_oi)+u128::from(n);
@@ -300,6 +304,19 @@ pub fn adaptive_allowed_v2_candidate(m: MarketRisk, side: Side, n:u64, r:u64, le
     // utilization and skew checks, except V1's ordinary-volatility veto.
     adaptive_allowed_inner(m,side,n,r,leverage,l,false)
 }
+// Paired collateral is independent from the LP reserve, but two fills
+// consume twice the notional in the aggregate stress/OI budget.
+// Research candidate: not wired to deployed instructions.
+pub fn paired_allowed_v2_candidate(m: MarketRisk,n:u64,maker_cap:u64,taker_cap:u64,
+    maker_leverage:u8,taker_leverage:u8,l:&ProfitLimits,e:V2Evidence)->bool{
+    if !e.mark_integrity || e.stress_position_notional==0 || e.stress_gross_oi==0 || n>e.stress_position_notional {
+        return false;
+    }
+    let gross=u128::from(m.long_oi)+u128::from(m.short_oi)+2*u128::from(n);
+    if gross>u128::from(e.stress_gross_oi){return false;}
+    paired_allowed_inner(m,n,maker_cap,taker_cap,maker_leverage,taker_leverage,l,false)
+}
+
 #[cfg(test)]
 mod v2_candidate_tests {
     use super::*;
@@ -324,5 +341,28 @@ mod v2_candidate_tests {
             assert!(!adaptive_allowed_v2_candidate(MarketRisk{long_oi:2*s,..m},side,s,s,1,&l,e));
             assert!(!adaptive_allowed_v2_candidate(MarketRisk{reserved:300*s,..m},side,s,s,1,&l,e));
         }
+    }
+}
+
+#[cfg(test)]
+mod v2_pair_tests {
+    use super::*;
+    #[test]
+    fn paired_v2_preserves_both_legs_and_double_gross_budget() {
+        let s=LAMPORTS_PER_SOL;
+        let l=ProfitLimits{max_position_reserve:s,max_total_reserved:3*s,max_position_notional:s,
+            max_gross_oi:4*s,max_skew:2*s,min_depth:10*s,min_age:3600,max_volatility_bps:25,
+            max_leverage:100,utilization_bps:4000};
+        let m=MarketRisk{capital:10*s,reserved:0,long_oi:0,short_oi:0,depth:66*s,age:2_592_000,
+            volatility_bps:47,global_cap:100,market_cap:100,source_cap:100,healthy:true};
+        let e=V2Evidence{mark_integrity:true,stress_position_notional:s,stress_gross_oi:2*s};
+        assert!(!paired_allowed(m,s,s,s,100,100,&l));
+        assert!(paired_allowed_v2_candidate(m,s,s,s,100,100,&l,e));
+        assert!(!paired_allowed_v2_candidate(m,s,s,s,100,100,&l,V2Evidence{stress_gross_oi:2*s-1,..e}));
+        assert!(!paired_allowed_v2_candidate(MarketRisk{source_cap:10,..m},s,s,s,100,10,&l,e));
+        assert!(!paired_allowed_v2_candidate(m,s,s+1,s,10,10,&l,e));
+        assert!(!paired_allowed_v2_candidate(m,s,s,s,10,10,&l,V2Evidence{mark_integrity:false,..e}));
+        assert!(!paired_allowed_v2_candidate(MarketRisk{healthy:false,..m},s,s,s,1,1,&l,e));
+        assert!(!paired_allowed_v2_candidate(MarketRisk{long_oi:1,..m},s,s,s,1,1,&l,e));
     }
 }

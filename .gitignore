@@ -18,3 +18,7 @@ __pycache__/
 .dardo-data/
 
 next-env.d.ts
+
+# Runtime-only verified token presentation cache
+/apps/web/public/r07/troll-token-cached.svg
+/apps/web/public/r07/troll-token-cached.svg.tmp-*
