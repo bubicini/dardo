@@ -1,7 +1,7 @@
 // H5.3e1: manually armed, bounded TROLL oracle warmup on Devnet.
 // No activation, trade, keeper send, funds transfer, or Mainnet write.
 import assert from "node:assert/strict";
-import {readFileSync,lstatSync,mkdirSync,existsSync,openSync,writeFileSync,fsyncSync,closeSync} from "node:fs";
+import {readFileSync,lstatSync,mkdirSync,existsSync,openSync,writeFileSync,fsyncSync,closeSync,renameSync} from "node:fs";
 import {homedir} from "node:os";
 import {join} from "node:path";
 import {createInterface} from "node:readline/promises";
@@ -180,6 +180,15 @@ async function main(){
  if(mode==="warmup"){const fd=openSync(journal,"wx",0o600);fsyncSync(fd);closeSync(fd);const d=openSync(dir,"r");fsyncSync(d);closeSync(d);}
  const deadline=Date.now()+MAX_MS;let count=intents.size,ready=false,latestAttempt=lastAttempt,lastConfirmed=prior?{sequence:BigInt(prior.sequence),sourceSlot:BigInt(prior.sourceSlot)}:null;
  let consecutive=0,totalRecoveries=0,lastRoute=before.hybridActivated;
+ if(mode==="activation-window"){
+  // Private metadata is replaceable; the cumulative transaction journal is not.
+  const sessionPath=join(dir,"oracle-activation-session.json"),temp=join(dir,"oracle-activation-session-"+process.pid+".tmp");
+  const session={kind:"activation-window",pid:process.pid,startAttempts:count,maxWrites,deadline,historyFullyReconciled:true};
+  const fd=openSync(temp,"wx",0o600);try{writeFileSync(fd,JSON.stringify(session));fsyncSync(fd);}finally{closeSync(fd);}
+  if(existsSync(sessionPath))privatePath(sessionPath);renameSync(temp,sessionPath);
+  const d=openSync(dir,"r");try{fsyncSync(d);}finally{closeSync(d);}
+  log("H53F3_ORACLE_SESSION_ARMED",session);
+ }
  while(!halt.signal.aborted&&Date.now()<deadline&&count<maxWrites){
   const start=Date.now();
   try{
