@@ -2,12 +2,14 @@
 // no wallet loader, no timer, no service startup, no execution authorization.
 // Transport must be operator-owned and budgeted; never accept browser RPC.
 import {PublicKey,Transaction,VersionedTransaction,ComputeBudgetProgram,PACKET_DATA_SIZE} from "@solana/web3.js";
+import {HYBRID_PROGRAM_ID} from "../../packages/sdk/hybrid.ts";
 import {keeperCandidates} from "./admission.mjs";
 import {verifyHybridDeployment} from "./review-gateway.mjs";
 import {candidateCoder,hybridRentSizes,discoverHybridCandidates,readHybridSnapshot} from "./snapshot.mjs";
 import {createHash,createPublicKey,verify} from "node:crypto";
 const req=(v,m)=>{if(!v)throw Error(m)};
 const safe=n=>Number.isSafeInteger(n)&&n>=0;
+const WSOL=new PublicKey("So11111111111111111111111111111111111111112");
 const same=(a,b)=>a instanceof PublicKey&&a.equals(b);
 const CU=400000,MAX_FEE=20000n,MAX_TASKS=4;
 const canonical=ix=>JSON.stringify([ix.programId.toBase58(),ix.keys.map(k=>[k.pubkey.toBase58(),k.isSigner,k.isWritable]),Buffer.from(ix.data).toString("hex")]);
@@ -32,10 +34,11 @@ export function createHybridKeeper({connection,readSnapshot,deploymentPin,actor,
   req(mint instanceof PublicKey&&!mint.equals(PublicKey.default),"Keeper mint invalid");
   running=true;
   const deadline=now()+18000;
+  const market=PublicKey.findProgramAddressSync([Buffer.from("market"),mint.toBytes(),WSOL.toBytes(),Buffer.from([1,0])],HYBRID_PROGRAM_ID)[0];
   const check=()=>{signal.throwIfAborted();req(now()<deadline,"Keeper deadline");};
   const read=async(floor,target)=>{
    check();const s=await readSnapshot({mint,owner:actor,minContextSlot:floor,target,signal});check();
-   req(s&&same(s.owner,actor)&&safe(s.context)&&s.context>=floor&&s.executionAuthorized===false&&typeof s.walletSol==="bigint"&&["live","dual"].includes(s.mode),"Keeper snapshot scope");
+   req(s&&same(s.market,market)&&same(s.owner,actor)&&safe(s.context)&&s.context>=floor&&s.executionAuthorized===false&&typeof s.walletSol==="bigint"&&["live","dual"].includes(s.mode),"Keeper snapshot scope");
    return s;
   };
   const report={mint:mint.toBase58(),complete:false,executionAuthorized:false,simulated:[],skipped:[],candidateCount:0,quotedFees:"0"};
@@ -45,8 +48,9 @@ export function createHybridKeeper({connection,readSnapshot,deploymentPin,actor,
    const first=await read(deployment.context);
    // Rotate the bounded candidate list across cycles, preserving all three
    // kinds; do not treat a partial scan as a complete market index.
-   const tasks=keeperCandidates(first,actor);
+   const tasks=keeperCandidates(first,actor,72);
    report.candidateCount=tasks.length;
+   tasks.sort((a,b)=>a.kind.localeCompare(b.kind)||a.address.toBase58().localeCompare(b.address.toBase58()));
    const ordered=tasks.length?[...tasks.slice(rotation%tasks.length),...tasks.slice(0,rotation%tasks.length)]:[];
    rotation+=maxTasks;
    for(const task of ordered.slice(0,maxTasks)){
@@ -54,7 +58,7 @@ export function createHybridKeeper({connection,readSnapshot,deploymentPin,actor,
     const target={kind:task.kind,address:task.address};
     const fresh=await read(first.context,target);
     req(same(fresh.market,first.market)&&fresh.mode===first.mode,"Keeper market changed");
-    const next=keeperCandidates(fresh,actor).find(x=>x.kind===task.kind&&same(x.address,task.address));
+    const next=keeperCandidates(fresh,actor,72).find(x=>x.kind===task.kind&&same(x.address,task.address));
     const address=task.address.toBase58();
     if(!next||canonical(next.instruction)!==canonical(task.instruction)||next.reason!==task.reason){report.skipped.push({address,reason:"CANDIDATE_CHANGED"});continue;}
     if(fees+MAX_FEE>maxFeePerCycle||fresh.walletSol<fees+MAX_FEE){report.skipped.push({address,reason:"FEE_BUDGET"});break;}
@@ -74,7 +78,7 @@ export function createHybridKeeper({connection,readSnapshot,deploymentPin,actor,
     const reverified=await verifyHybridDeployment(connection,pin);check();
     const final=await read(Math.max(block.context.slot,reverified.context),target);
     req(same(final.market,first.market)&&final.mode===first.mode&&final.walletSol>=fees,"Keeper funding or market changed");
-    const last=keeperCandidates(final,actor).find(x=>x.kind===task.kind&&same(x.address,task.address));
+    const last=keeperCandidates(final,actor,72).find(x=>x.kind===task.kind&&same(x.address,task.address));
     if(!last||last.reason!==next.reason||canonical(last.instruction)!==canonical(next.instruction)){report.skipped.push({address,reason:"CANDIDATE_CHANGED_AFTER_SIGN"});continue;}
     const height=await connection.getBlockHeight({commitment:"confirmed",minContextSlot:final.context});check();
     req(safe(height)&&height<=block.value.lastValidBlockHeight,"Keeper blockhash expired");
