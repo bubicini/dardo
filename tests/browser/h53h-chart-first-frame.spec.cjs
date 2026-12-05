@@ -65,7 +65,8 @@ test("basic live chart preserves manual zoom and exposes controls without overla
  await expect(chart.getByRole("group",{name:"Chart tools"})).toHaveCount(0);
  await expect(chart.locator(".native-data-details")).toHaveCount(0);
  await page.setViewportSize({width:1440,height:758});
- for(const name of ["Reset","Log","Auto"]){
+ await expect(chart.getByRole("button",{name:"Reset",exact:true})).toHaveCount(0);
+ for(const name of ["USD","SOL","Log","Auto"]){
   const button=chart.getByRole("button",{name,exact:true});
   await expect(button).toBeVisible();
   await button.click({trial:true});

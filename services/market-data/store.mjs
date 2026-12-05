@@ -144,7 +144,8 @@ export function storeAt(path) {
     indexedVolume24h(mint,now=Date.now()){
       const end=Math.floor(now/60000)*60,start=end-86400,c=get("coverage:"+mint);
       const complete=!!c&&!c.gap&&c.since<=start&&c.through>=end&&now-c.verifiedAt<=seriesMillis;
-      return {lamports:String(daily.all(mint,start,end).reduce((sum,row)=>sum+BigInt(row.quote),0n)),complete};
+      const rows=daily.all(mint,start,end);
+      return {lamports:rows.length||complete?String(rows.reduce((sum,row)=>sum+BigInt(row.quote),0n)):null,complete};
     },
     search(query, offset = 0) { return find.all(query.toLowerCase(), query.toLowerCase(), query, query, offset).map(row => JSON.parse(row.data)); },
     trades(mint, throughSlot) { return receipts.all(mint, throughSlot); },

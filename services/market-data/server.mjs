@@ -103,7 +103,7 @@ export function marketServer(store, { source, status = () => ({ open: false }), 
           }
           await pending;
         }
-        const markets = store.search(q, offset).map(m=>({...m,usdCap:displayCap(m,store.get("sol-usd")),indexedVolume24h:store.indexedVolume24h(m.mint)}));
+        const markets = store.search(q, offset).map(m=>({...m,usdCap:displayCap(m,store.get("sol-usd")),indexedVolume24h:store.indexedVolume24h?.(m.mint)??null}));
         const proof = asAddress(q) && store.proof?.(q);
         return json(res, 200, { markets, nextOffset: markets.length === 128 ? offset + 128 : null,
           ...(proof && { discovery: { ...proof, reservesRecorded: Boolean(store.market(q)) } }),
