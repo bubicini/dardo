@@ -56,7 +56,7 @@ export function decodeSupplyDelta(tx,row,mint,decimals){
  return {signature:row.signature,slot:row.slot,delta:String(delta),changed};
 }
 export function supplyAt(anchor,slot,changes){
- if(!anchor||!Number.isSafeInteger(slot)||slot>anchor.slot||slot<anchor.floor||!anchor.covered)return null;
+ if(!anchor||!Number.isSafeInteger(slot)||slot>anchor.slot||slot<anchor.floor||slot<(anchor.covered?anchor.floor:anchor.coveredFromSlot??Infinity))return null;
  let supply=BigInt(anchor.supply);
  for(const c of changes){
   if(c.slot===slot&&c.changed)return null; // same-slot order is not inferred
@@ -83,18 +83,18 @@ export async function historicalUsdStep(rpc,store,market){
  const supplyKey="historical-supply-v1:"+mint;
  const old=store.get(supplyKey)??{slot:market.reference.slot,supply:market.supply,decimals:market.decimals,floor,covered:false,before:null,pages:0};
  assert(old.floor===floor&&old.decimals===market.decimals&&old.slot<=market.reference.slot,"historical-supply-anchor");
- if(!old.covered){
+ if(!old.covered&&(!old.pages||store.get("historical-fx-v1")?.done||old.pages<=((store.get("historical-fx-v1")?.pages??0)+1))){
   const rows=await page(rpc,mint,old.before),eligible=rows.filter(r=>r.slot<=old.slot&&r.slot>=floor),changes=[];
   for(const row of eligible)if(!row.err){const delta=decodeSupplyDelta(await getTx(rpc,row),row,mint,old.decimals);if(delta.changed)changes.push(delta);}
   // Exhaustion alone does not prove we reached the known migration.
   const covered=rows.some(r=>r.slot<floor)||rows.some(r=>r.signature===market.signature&&r.slot===floor);
   assert(covered||rows.length===12,"historical-supply-history-exhausted");
-  const next={...old,before:rows.at(-1)?.signature??old.before,covered,pages:old.pages+1};
+  const next={...old,before:rows.at(-1)?.signature??old.before,covered,coveredFromSlot:covered?floor:Math.max(floor,(rows.at(-1)?.slot??old.slot)+1),pages:old.pages+1};
   store.commitHistoricalUsd(supplyKey,next,[],mint,changes);
   return {stage:"supply",covered,pages:next.pages,anchorSlot:next.slot};
  }
  const fxKey="historical-fx-v1",fx=store.get(fxKey)??{before:null,pages:0,oldestTime:null,done:false};
- if(fx.done)return {stage:"complete",supply:old,fx};
+ if(fx.done){if(!old.covered)throw Error("historical-supply-sweep-pending");return {stage:"complete",supply:old,fx};}
  const rows=await page(rpc,SOL_USD_ACCOUNT,fx.before),samples=[];
  for(const row of rows)if(!row.err)samples.push(...decodeHistoricalFx(await getTx(rpc,row),row));
  const oldest=rows.at(-1);
