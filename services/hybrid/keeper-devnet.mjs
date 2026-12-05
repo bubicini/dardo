@@ -27,15 +27,16 @@ const log=(kind,data={})=>console.log(JSON.stringify({...data,kind},(_,x)=>typeo
 function privatePath(p,d=false){const s=lstatSync(p);assert.ok((d?s.isDirectory():s.isFile())&&s.uid===process.getuid()&&(s.mode&511)===(d?448:384),"Keeper custody permissions");}
 function privateFile(p,limit){privatePath(p);const b=readFileSync(p);assert.ok(b.length>0&&b.length<=limit,"Keeper private file size");return b;}
 const abort=new AbortController();for(const sig of ["SIGINT","SIGTERM"])process.once(sig,()=>abort.abort());
+let phase="startup";
 async function main(){
  const mode=process.argv[2];assert.ok(["preflight","run","reconcile"].includes(mode)&&process.argv.length===3,"Explicit keeper mode");
  privatePath(root,true);privatePath(bootDir,true);
  const boot=JSON.parse(privateFile(join(bootDir,"bootstrap-finalized.json"),32768));
  assert.equal(boot.finalizedSlot,529705115);assert.equal(boot.master,a.master.toBase58());assert.equal(boot.bucket,a.bucket.toBase58());assert.equal(boot.hybridActivated,false);
- assert.ok(configuredGovernor(),"Shared governor required");
- const target=helius("devnet");await requireCluster(target);const c=target.connection;
+ phase="shared-governor";assert.ok(configuredGovernor(),"Shared governor required");
+ phase="devnet-genesis";const target=helius("devnet");await requireCluster(target);const c=target.connection;
  const idl=readFileSync(".dardo-data/hybrid-h31-nonfixture/adaptive_perps.json"),coder=candidateCoder(idl);
- const deployment=mode==="reconcile"?null:await verifyHybridDeployment(c,pin,529705120);
+ phase="deployment-pin";const deployment=mode==="reconcile"?null:await verifyHybridDeployment(c,pin,529705120);
  const guard=createOracleTransitionGuard({allowTransition:true});
  async function state(commitment="confirmed"){
   const {context,value}=await c.getMultipleAccountsInfoAndContext([a.book,a.master,a.bucket,a.policy,source,a.feed,SYSVAR_CLOCK_PUBKEY,actor],{commitment,minContextSlot:deployment.context});
@@ -54,9 +55,9 @@ async function main(){
  // public identity without signing; no approval or journal creation.
  let key=null,first=null,counts=null;
  if(mode!=="reconcile"){
-  privatePath(join(root,"dardo-keeper-keypair.json"));key=await signer("keeper");assert.ok(key.publicKey.equals(actor));
-  first=await state(mode==="run"?"finalized":"confirmed");
-  const scans=await discoverHybridCandidates({connection:c,coder,registry,minContextSlot:first.context});
+  phase="keeper-signer";privatePath(join(root,"dardo-keeper-keypair.json"));key=await signer("keeper");assert.ok(key.publicKey.equals(actor));
+  phase="route-state";first=await state(mode==="run"?"finalized":"confirmed");
+  phase="candidate-scan";const scans=await discoverHybridCandidates({connection:c,coder,registry,minContextSlot:first.context});
   counts={orders:scans.orders.length,positions:scans.positions.length,pairs:scans.pairs.length};
   if(!first.hybridActivated)assert.ok(Object.values(counts).every(n=>n===0),"Unexpected inactive candidates");
  }
@@ -67,7 +68,7 @@ async function main(){
  }
  // Actual worker mode needs an independently reviewed private manifest and
  // immutable approval. These files are deliberately not auto-provisioned.
- privatePath(dir,true);
+ phase="private-manifest";privatePath(dir,true);
  const manifestPath=join(dir,"manifest.json"),approvalPath=join(dir,"approval.json"),journalPath=join(dir,"keeper.sqlite");
  const manifestBytes=privateFile(manifestPath,32768),approvalBytes=privateFile(approvalPath,4096),manifest=parseHybridManifest(JSON.parse(manifestBytes)),raw=JSON.parse(approvalBytes);
  assert.deepEqual(manifest.deployment,pin);assert.equal(manifest.markets.length,1);
@@ -78,13 +79,13 @@ async function main(){
  if(mode==="run"){
   assert.ok(first.hybridActivated&&armed()&&first.balance>=ROLE_FLOORS.keeper+approval.budgetLamports,"Keeper not armed, activated or funded");
  }
- const t=await createKeeperDevnetTransport(c,{assertArmed:armed});
+ phase="transport";const t=await createKeeperDevnetTransport(c,{assertArmed:armed});
  const signWire=async wire=>{
   assert.ok(key&&armed(),"Keeper disarmed");
   const tx=VersionedTransaction.deserialize(wire);tx.sign([key]);return tx.serialize();
  };
  // Journal must have been explicitly provisioned, never recreate a missing journal.
- privatePath(journalPath);
+ phase="journal";privatePath(journalPath);
  const execution=createHybridKeeperExecution({manifest,idlBytes:idl,actor,signWire,connectionFor:t.connectionFor,sendExact:t.sendExact,assertArmed:armed,approval,journalPath,createJournal:false});
  try{
   if(mode==="reconcile"){
@@ -92,7 +93,7 @@ async function main(){
    else log("H53F1_KEEPER_RECONCILIATION",{pending:false});
    return;
   }
-  log("H53F1_KEEPER_RUNNING",{context:first.context,approvalId:approval.id,budgetLamports:approval.budgetLamports,expiresAt:approval.expiresAt,hybridActivated:true});
+  phase="worker";log("H53F1_KEEPER_RUNNING",{context:first.context,approvalId:approval.id,budgetLamports:approval.budgetLamports,expiresAt:approval.expiresAt,hybridActivated:true});
   const deadline=Math.min(Date.now()+15*60000,approval.expiresAt);
   while(!abort.signal.aborted&&Date.now()<deadline){
    const report=await execution.tick();log("H53F1_KEEPER_TICK",{report,journal:execution.status()});
@@ -101,4 +102,4 @@ async function main(){
   }
  }finally{execution.close();}
 }
-main().catch(()=>{log("H53F1_KEEPER_BLOCKED",{next:"REVIEW_OR_RECONCILE_ONLY",executionAuthorized:false});process.exitCode=1;});
+main().catch(()=>{log("H53F1_KEEPER_BLOCKED",{phase,next:"REVIEW_OR_RECONCILE_ONLY",executionAuthorized:false});process.exitCode=1;});
