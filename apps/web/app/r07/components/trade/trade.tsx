@@ -15,6 +15,8 @@ export function Trade({
   positions,
   nativeChart,
   watchOnly,
+  hybridMode,
+  hybridTicket,
 }: {
   active: boolean;
   picker: ComponentProps<typeof MarketPicker>;
@@ -25,6 +27,8 @@ export function Trade({
   positions?: ComponentProps<typeof Positions>;
   nativeChart?: ReactNode;
   watchOnly?: boolean;
+  hybridMode?: boolean;
+  hybridTicket?: ReactNode;
 }) {
   const { market } = picker;
   return (
@@ -62,9 +66,9 @@ export function Trade({
             </div>
             {nativeChart ?? <Chart {...chart} />}
           </section>
-          {!watchOnly && <Positions {...positions} />}
+          {hybridMode ? <section className="panel hybrid-position-note"><b>Positions</b><p className="muted tiny">Hybrid positions are not exposed in this simulation-only review.</p></section> : !watchOnly && <Positions {...positions} />}
         </div>
-        {!watchOnly && <Ticket {...ticket} />}
+        {hybridMode ? hybridTicket : !watchOnly && <Ticket {...ticket} />}
       </div>
     </section>
   );
