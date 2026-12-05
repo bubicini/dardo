@@ -240,6 +240,17 @@ async function main() {
           const result=await catalogInventoryStep(rpc,store,source,guard,{scan});
           console.log(JSON.stringify({mode,state:"inventory-catalog",...result}));
         }
+        if(partialCandidate&&env.DARDO_PARTIAL_HISTORY==="1"&&now>=nextHistory&&governor.status().open){
+          nextHistory=now+45_000;
+          const coverage=store.get(`coverage:${TROLL}`),progress=store.get(`backfill:${TROLL}`);
+          // Up to 24 additional pages per foreground worker session.
+          // Historical data never upgrades the partial chart into execution proof.
+          if((historyRuns.get(TROLL)??0)<24&&coverage?.partialCandidate&&coverage.verifiedAt&&coverage.since&&coverage.through-coverage.since<86460&&progress?.before&&!progress.done&&!store.get(`sync:${TROLL}`)?.flight){
+            historyRuns.set(TROLL,(historyRuns.get(TROLL)??0)+1);
+            const result=await source.backfill(TROLL);
+            if(result)console.log(JSON.stringify({kind:"PARTIAL_HISTORY_PAGE",mint:TROLL,...result,coverage:store.get(`coverage:${TROLL}`),executionAuthorized:false}));
+          }
+        }
         if (!partialCandidate && now >= nextHistory && governor.status().open) {
           nextHistory = Date.now() + 45_000;
           const candidates = [TROLL, ...watched.keys(), "catalog"];
