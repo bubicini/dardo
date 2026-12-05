@@ -26,3 +26,14 @@ test("historical non-finalized status or wrong exact receipt blocks",async()=>{
  const c={getSignatureStatuses:async()=>({context:{slot:1000},value:[{confirmationStatus:"confirmed",confirmations:1,err:null,slot:642}]}),getTransaction:async()=>assert.fail("should not fetch")};
  await assert.rejects(verifyOraclePrefix({prefix:p,anchor,connection:c,finalContext:642}),/not finalized/);
 });
+
+test("finalized anchor before local receipt append requires exact chain proof",async()=>{
+ const rows=history(543).slice(0,-1),p=parseOraclePrefix(raw(rows)),anchor=p.ordered.at(-1);
+ assert.equal(p.receipts.has(anchor.signature),false);
+ const status={context:{slot:1000},value:[{confirmationStatus:"finalized",confirmations:null,err:null,slot:642}]};
+ const c={getSignatureStatuses:async()=>status,getTransaction:async()=>({meta:{err:null,fee:5000},slot:642,transaction:{signatures:[anchor.signature],message:{serialize:()=>msg}}})};
+ const proof=await verifyOraclePrefix({prefix:p,anchor,connection:c,finalContext:642});
+ assert.equal(proof.anchorReceiptLocal,false);assert.equal(proof.finalized,543);
+ await assert.rejects(verifyOraclePrefix({prefix:p,anchor,connection:{...c,getTransaction:async()=>null},finalContext:642}),/receipt mismatch/);
+ await assert.rejects(verifyOraclePrefix({prefix:p,anchor,connection:{...c,getSignatureStatuses:async()=>({context:{slot:1000},value:[null]})},finalContext:642}),/not finalized/);
+});
