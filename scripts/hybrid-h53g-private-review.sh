@@ -48,7 +48,9 @@ case "$1" in
   test -t 0
   exec 9< "$RUN"; flock -n 9
   exec 8< "$KEEPER"; flock -n 8
+  test ! -e "$HOME/.dardo-custody/hybrid-owner-runtime-v1" && test ! -L "$HOME/.dardo-custody/hybrid-owner-runtime-v1"
   node --test tests/hybrid/pilot-health.test.mjs
+  corepack pnpm --filter @adaptive-perps/web typecheck
   node --check services/deploy/hybrid-pilot-prepare.mjs
   node --check services/deploy/hybrid-pilot-owner-prepare.mjs
   node --experimental-strip-types services/deploy/hybrid-pilot-prepare.mjs prepare
@@ -81,6 +83,8 @@ case "$1" in
     export DARDO_HYBRID_EXECUTION=1 DARDO_HYBRID_PILOT_EXECUTION=1
     export DARDO_HYBRID_EXECUTION_APPROVAL="$OWNER/approval.json" DARDO_HYBRID_OWNER_JOURNAL="$OWNER/owner.sqlite"
     test -f "$DARDO_HYBRID_EXECUTION_APPROVAL" && test -f "$DARDO_HYBRID_OWNER_JOURNAL"
+    printf 'Enable bounded private Devnet submission (no transaction now). Type ENABLE_DEVNET_OWNER_PILOT_12: '
+    read -r consent; test "$consent" = ENABLE_DEVNET_OWNER_PILOT_12
     printf 'H53H_PRIVATE_PILOT_WEB origin=%s execution=bounded\n' "$DARDO_HYBRID_ORIGIN"
   else
     printf 'H53G_PRIVATE_REVIEW_WEB origin=%s execution=disabled\n' "$DARDO_HYBRID_ORIGIN"
