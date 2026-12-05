@@ -51,6 +51,13 @@ case "$1" in
   node --check services/market-data/replay-h53h-arguments.mjs
   node --experimental-strip-types services/market-data/replay-h53h-arguments.mjs
   ;;
+ --repair-amount)
+  test ! -L "$KEEPER/review-market-worker.lock"
+  exec 7>"$KEEPER/review-market-worker.lock"; flock -n 7
+  node --experimental-strip-types --test --test-name-pattern="historical two-hop buy reconciles pool-paid buyback" tests/market-data/engine.test.mjs
+  node --check services/market-data/replay-h53h-arguments.mjs
+  node --experimental-strip-types services/market-data/replay-h53h-arguments.mjs amount
+  ;;
  --diagnose-amount-resume)
   test ! -L "$KEEPER/review-market-worker.lock"
   exec 7>"$KEEPER/review-market-worker.lock"; flock -n 7

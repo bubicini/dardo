@@ -17,8 +17,9 @@ try {
   const pins=JSON.parse(readFileSync(process.env.DARDO_SOURCE_PINS,"utf8"));
   store=storeAt(path);
   const source=sourceEngine(rpc,store,compatibility(rpc,pins),()=>{},{partialCandidate:true});
-  const result=await source.replayHistoricalArguments(TROLL);
-  console.log(JSON.stringify({kind:"H53H_HISTORY_ARGUMENT_REPLAY",...result,rpcRequests:reads}));
+  const mode=process.argv[2]??"arguments";
+  const result=await source.replayHistoricalArguments(TROLL,mode);
+  console.log(JSON.stringify({kind:mode==="amount"?"H53H_HISTORY_AMOUNT_REPLAY":"H53H_HISTORY_ARGUMENT_REPLAY",...result,rpcRequests:reads}));
 } catch(error) {
   const reason=/^[a-z0-9_-]{1,100}$/.test(error?.message??"")?error.message:"historical-replay-failed";
   console.log(JSON.stringify({kind:"H53H_HISTORY_ARGUMENT_REPLAY_BLOCKED",reason,rpcRequests:reads,executionAuthorized:false}));

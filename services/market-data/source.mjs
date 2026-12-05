@@ -636,12 +636,14 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
   }
   // Reconcile only explicitly excluded argument layouts, preserving the
   // live and migration cursors. A failed proof leaves its original exclusion.
-  async function replayHistoricalArguments(mint) {
+  async function replayHistoricalArguments(mint, mode="arguments") {
+    assert(mode==="arguments"||mode==="amount","historical-replay-mode");
     assert(partialCandidate && mint === TROLL, "partial-history-scope");
     const item = store.market(mint), coverage = store.get(`coverage:${mint}`), sync = store.get(`sync:${mint}`);
     assert(item && coverage?.partialCandidate && sync?.head, "historical-replay-unavailable");
     const checked = await verify();
-    const rows = store.receiptAudit(mint).excluded.filter(row=>row.reason==="unsupported-swap-arguments").slice(0,12);
+    const rows = store.receiptAudit(mint).excluded.filter(row=>mode==="arguments"?row.reason==="unsupported-swap-arguments":
+      row.reason==="swap-cpi-amount-mismatch"&&row.slot===477611622&&row.signature==="2PBa54BS5LMr6WpgWd7uRKU14onRfXAN7zrE5ESoofTERJjSR4BF4YiVUu9m1uNxrmWUrtuyi4MXoc5ga1V3QzFU").slice(0,12);
     const results = [];
     for (const row of rows) {
       const observation = await receipt(row,4);

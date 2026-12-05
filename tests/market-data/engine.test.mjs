@@ -790,3 +790,32 @@ test("historical observed double-flag buy requires exact arguments and full CPI 
   assert.throws(()=>decodeSwaps(build([1,1],"quote-cpi"),second,market,0,pin,opts),/swap-cpi-amount-mismatch/);
  }
 });
+
+
+test("historical two-hop buy reconciles pool-paid buyback from finalized receipt 477611622",()=>{
+ const pin={...observedAmm,slot:477469907,payloadSha:"f805e0e4f4af4113e4b131b845de63d4c3562c0c7dc26a7d92b1717253e2f47e"};
+ const sig="2PBa54BS5LMr6WpgWd7uRKU14onRfXAN7zrE5ESoofTERJjSR4BF4YiVUu9m1uNxrmWUrtuyi4MXoc5ga1V3QzFU";
+ const accounts=["FY5bLN5cozN2cfD3urrSFgP6U85xsCBnbNSEj8kywFaB","AU6JuvanZJ4EskYh9tvspoBQpMKTo1Q7iyGgNmYX4ZQ1","FWAS36sEtbY3F5Yee65MsxxgS1dGp8rTQ3Ng7CUnnMUE","ADyA8hdefvWN2dbGGWFotbzWxrAvLW83WG6QCVXvJKqw","5PHirr8joyTMp9JMm6nW7hNDVyEYdkzDqazxPD7RaTjx","CYdX8vH1A7o88FakvKym5oWkgGAeECEN8e2zVaPdoqMB","HjQjngTDqoHE6aaGhUqfz9aQ7WZcBRjy5xB8PScLSr8i",String(TOKEN),String(TOKEN_2022),"11111111111111111111111111111111",String(authority),String(AMM),"6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P","4wTV1YmiEkRvAtNtsSGPtUrqRYQMe5SKy2uB4Jjaxnjf","8Wf5TiAheLUqBrKXeYg2JtAFFMWtKdG2BSFgqUcPVwTt","Ce6TQqeHC9p8KetsN6JsjHK7UTZk7nasjjnr7XxXp9F1",TROLL,String(WSOL),String(expected.pool),String(expected.baseVault),String(expected.quoteVault),"H1L5hW33MEbfNu13991ZREJSZrPzor2KXPFQwtMZpump",TROLL,"9FN3RTt7zfhd4yKhet4iixq24P3XFNx948fGkNfzjMnY","4ni5dpPqAM2wn6aQBHrUZD24AV87fu8UKTEdBYC1oqdk","D5icqDQgCbrsSHt3oxrLiHXBTMEVSR5qaBtGrccn4gv9"];
+ const eventHex="e445a52e51cb9a1d67f4521f2cf577773879136b00000000cfbe55010000000085ff700000000000000000000000000085ff700000000000fd638b951f2500009ab3c3c9440c000085ff700000000000000000000000000000000000000000000500000000000000750e00000000000010f170000000000010f17000000000003a6a41b14153f8720e8b8ef112fe2be81c3fbfe8e04e30a1cdf02289d5ed0efdd7f9d06f5e4bd3e645df923b5a949d0a8de633828d25b18337f067dfabed110c00000000000000000000000000000000000000000000000000000000000000008ca9dded4ad15042fdaf5e27629d7ecddb898edb40f54534c2fae27ae0f6a2ee000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000a5a1c6256b28bb1b8a5fd1ca64671fe62a63f2c7682b3d11ce7f1b58814e1c90000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000e0000006d756c74695f686f705f737761700000000000000000000000000000000088130000000000003a07000000000000000000000000000000000000000000000051a870e1598c03000000000000000000000000000000000000000000000000000000000000000000";
+ const build=(mutate="")=>{
+  const keys=[],index=x=>{x=String(x);if(!keys.includes(x))keys.push(x);return keys.indexOf(x);};
+  const ix=(program,accounts,bytes,depth)=>({programIdIndex:index(program),accounts:accounts.map(index),data:utils.bytes.bs58.encode(Buffer.from(bytes,"hex")),stackHeight:depth});
+  const parent=ix(AMM,accounts,"2b644913e9f66f9485ff7000000000000100000000000000",2);
+  const raw=Buffer.from(eventHex,"hex");
+  assert.equal(raw.length,516);
+  if(mutate==="fee")raw.writeBigUInt64LE(3702n,16+88);
+  const calls=[parent,
+   ix(TOKEN,[accounts[1],WSOL,accounts[20],accounts[0]],mutate==="input"?"0c84ff70000000000009":"0c85ff70000000000009",3),
+   ix(TOKEN,[accounts[20],WSOL,mutate==="destination"?accounts[5]:accounts[6],mutate==="signer"?accounts[0]:accounts[18]],"0c3a0700000000000009",3),
+   ix(AMM,[authority],raw,3),
+   ix(TOKEN,[accounts[19],TROLL,mutate==="peer"?accounts[2]:accounts[25],accounts[18]],"0ccfbe55010000000006",3),
+   ix(TOKEN_2022,[accounts[24],accounts[21],accounts[2],accounts[23]],"0c71dbb5d11b00000006",3)];
+  if(mutate==="missing")calls.splice(2,1);
+  return {slot:477611622,blockTime:1796438328,meta:{err:null,innerInstructions:[{index:0,instructions:calls}]},transaction:{signatures:[sig],message:{accountKeys:keys,instructions:[ix(key(99),[],Buffer.of(0),1)]}}};
+ };
+ const opts={historicalObservation:true};
+ const [row]=decodeSwaps(build(),sig,market,0,pin,opts);
+ assert.deepEqual([row.base,row.quote,row.userQuote,row.vaultQuote,row.buyback,row.amountProof,row.observationOnly],["22396623","7401744","7405445","7403595","1850","spl-cpi",true]);
+ for(const mutate of ["fee","input","destination","signer","peer","missing"])assert.throws(()=>decodeSwaps(build(mutate),sig,market,0,pin,opts),/swap-cpi-amount-mismatch/);
+ assert.throws(()=>decodeSwaps(build(),sig,market,0,pin),/unsupported-event-layout/);
+});

@@ -241,9 +241,21 @@ function reconciledMultiAmounts(payload,tail,market,target,side){
    const k=key(from,to,signer,program);assert(!expected.has(k),"ambiguous-swap-cpi");
    expected.set(k,{amount,mint,decimals});
   };
+  // Finalized slot 477611622: two-hop SOL buy deposits the entire
+  // input into the pool; buyback is subsequently paid by the pool PDA.
+  // Restrict this alternative to the exact economic shape observed.
+  const poolPaidBuyback=buy&&hops.length===2&&neighbor&&lp===0n&&creator===0n&&
+   a===userAmount&&b===gross&&userAmount===data.readBigUInt64LE(8)&&
+   eventVault===gross&&protocol>0n&&buyback>0n&&
+   payload.readBigUInt64LE(64)===0n&&payload.readBigUInt64LE(336)===0n&&
+   payload.readBigUInt64LE(80)>0n&&payload.readBigUInt64LE(80)<10000n&&
+   protocol===ceilFee(gross,payload.readBigUInt64LE(80))&&
+   payload.readBigUInt64LE(tail+16)===5000n&&buyback===protocol*5000n/10000n&&
+   keyAt(payload,176)===zeroKey&&keyAt(payload,208)===quoteAccount&&
+   keyAt(payload,240)===zeroKey&&keyAt(payload,272)===zeroKey;
   leg(buy?baseVault:peer,buy?peer:baseVault,buy?pool:peerSigner,baseProgram,base,market.mint,market.decimals);
-  leg(buy?quoteAccount:quoteVault,buy?quoteVault:quoteAccount,buy?user:pool,tokenProgram,buy?userAmount-buyback:userAmount,wsol,9);
-  leg(buy?quoteAccount:quoteVault,accounts[6],buy?user:pool,tokenProgram,buyback,wsol,9);
+  leg(buy?quoteAccount:quoteVault,buy?quoteVault:quoteAccount,buy?user:pool,tokenProgram,buy?(poolPaidBuyback?userAmount:userAmount-buyback):userAmount,wsol,9);
+  leg(poolPaidBuyback?quoteVault:buy?quoteAccount:quoteVault,accounts[6],poolPaidBuyback?pool:buy?user:pool,tokenProgram,buyback,wsol,9);
   const touches=ix=>[baseVault,quoteVault,quoteAccount].some(x=>ix.accounts.includes(x));
   if(target.nestedTokenCalls.some(touches))continue;
   let ok=true;
