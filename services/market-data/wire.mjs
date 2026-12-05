@@ -96,10 +96,11 @@ function reconciledAmounts(payload, tail, target) {
   const { buy, exactIn, retained } = trade;
   const [pool, user, userBase, userQuote, poolBase, poolQuote] = [0, 1, 5, 6, 7, 8].map(i => accounts[i]);
   const tokenIndex = retained ? 9 : 11;
-  assert(retained ? accounts.length === 17 : accounts.length >= (buy ? 23 : 21), "unsupported-swap-accounts");
+  assert(retained ? accounts.length === 17 : accounts.length >= (target.historicalObservation ? 17 : buy ? 23 : 21), "unsupported-swap-accounts");
+  if(target.historicalObservation&&!retained)assert(accounts[15]===eventAuthority&&accounts[16]===amm,"historical-swap-account-layout");
   // The reviewed AMM revision also accepted a 24-byte legacy exact-input
   // invocation (finalized slot 477338976). Other lengths remain unsupported.
-  const exactLegacyWithoutFlag = exactIn && !retained && data.length === 24;
+  const exactLegacyWithoutFlag = (exactIn||target.historicalObservation) && !retained && data.length === 24;
   assert(exactLegacyWithoutFlag || (data.length === (buy && !retained ? 25 : 24) &&
     (!buy || retained || data[24] <= 1)), "unsupported-swap-arguments");
   const base = payload.readBigUInt64LE(8);
@@ -196,12 +197,19 @@ function reconciledAmounts(payload, tail, target) {
 }
 
 function swapEvent(payload, side, market, user, target, receiptSlot, revision) {
+  // Pump public IDLs df5013e (2025-04) and 224aad7 (2025-07):
+  // original 304-byte event, then 352 bytes with creator fee fields.
+  const early=target.historicalObservation&&(payload.length===304||payload.length===352)&&!target.multi;
+  if(early){
+    assert(target.trade&&!target.trade.retained&&!target.trade.exactIn&&target.parent.data.length===24,"unsupported-historical-event-layout");
+    if(payload.length===304)payload=Buffer.concat([payload,Buffer.alloc(48)]);
+  }
   assert(payload.length >= 352, "short-swap-event");
   const key = i => new PublicKey(payload.subarray(i, i + 32)).toBase58();
   assert(key(112) === market.pool && key(144) === user, "swap-event-identity");
   let tail = 352;
   let name;
-  if (side === "buy") {
+  if (side === "buy"&&!early) {
     assert(payload.length >= 397 && payload[352] <= 1, "unsupported-buy-layout");
     const size = payload.readUInt32LE(393);
     assert(size > 0 && size <= 32 && 397 + size <= payload.length, "unsupported-buy-layout");
