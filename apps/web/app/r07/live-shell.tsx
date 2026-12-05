@@ -9,6 +9,7 @@ import { Landing } from "./components/landing/landing";
 import { Markets } from "./components/markets/markets";
 import { Protocol } from "./components/protocol/protocol";
 import { Trade } from "./components/trade/trade";
+import { HybridReviewTicket } from "./hybrid-review-ticket";
 import { NativeChart } from "./components/trade/native-chart";
 import { Vaults } from "./components/vaults/vaults";
 import { amount, availableLeverage, compactSol, formatUnits, liquidationLevel, marginRange, openQuote, poolLocked, positionQuote } from "./live/admission";
@@ -26,17 +27,18 @@ import "./r07.css";
 
 const executionMint = DEFAULT_MINT;
 
-export function LiveShell() {
+export function LiveShell({ hybridMints = [] }: { hybridMints?: string[] } = {}) {
   const { view, navigate } = useNavigation();
   const terminal = useTerminal();
   const catalog = useCatalog(terminal.mint);
   const commercial = useCommercialCaps();
   const capBasis = commercial.find(row => row.mint === terminal.mint);
   const [selected, setSelected] = useState<PreviewMarket | null>(null);
-  const watchOnly = selected !== null && !catalog.configured.includes(selected.mint ?? "");
+  const hybridMode = hybridMints.includes(terminal.mint);
+  const watchOnly = !hybridMode && selected !== null && !catalog.configured.includes(selected.mint ?? "");
   const [picking, setPicking] = useState(false);
   const { owner, stale } = terminal;
-  const state = terminal.state?.owner === owner && terminal.state?.mint === terminal.mint && !watchOnly ? terminal.state : null;
+  const state = terminal.state?.owner === owner && terminal.state?.mint === terminal.mint && !watchOnly && !hybridMode ? terminal.state : null;
   const { wallet } = terminal;
   const [side, setSide] = useState<Side>("long");
   const [input, setInput] = useState("");
@@ -69,11 +71,12 @@ export function LiveShell() {
     mint: token.mint, symbol: token.symbol, name: token.name, watchOnly: !catalog.configured.includes(token.mint), watch: false,
     price: capText(commercial.find(c => c.mint === token.mint)?.marketCapUsd), change: "—", max: 0, color: "",
   }))];
-  for (const mint of catalog.configured) {
+  for (const mint of [...new Set([...catalog.configured, ...hybridMints])]) {
     if (!marketRows.some(row => row.mint === mint)) marketRows.push({
       mint, symbol: mint===TCG_MINT ? "TCG" : mint.slice(0, 6), name: mint===TCG_MINT ? "TCG" : mint, price: "—", change: "—", max: 0, color: "", watch: false,
     });
   }
+  for (const row of marketRows) if (row.mint && hybridMints.includes(row.mint)) row.watchOnly = false;
   const market = { ...(marketRows.find(row => row.mint === terminal.mint) ?? selected ?? registered),
     price: capBasis ? capText(capBasis.marketCapUsd) : "—",
     max: state && !stale && state.active && state.oracle.status === "Active" && reserveExhausted && state.profitPolicy
@@ -84,7 +87,7 @@ export function LiveShell() {
   const marketLabel = `${market.symbol} / SOL`;
   function selectMarket(mint: string) {
     const next = markets.find(row => row.mint === mint);
-    if (!next || !terminal.selectMarket(mint, !next.watchOnly)) return;
+    if (!next || !terminal.selectMarket(mint, !next.watchOnly && !hybridMints.includes(mint))) return;
     setSelected(mint === executionMint ? null : next);
     setInput("");
     setLeverage(1);
@@ -162,7 +165,7 @@ export function LiveShell() {
     <a onClick={() => { setNoticeHovered(false); setNoticeFocused(false); noticeAnimation.current?.play(); }} href={`https://explorer.solana.com/tx/${terminal.receipt}?cluster=devnet`}
       target="_blank" rel="noopener">View confirmed transaction ↗</a>
   );
-  const controls = { state, disabled, review: terminal.startReview, receipt: terminal.receipt };
+  const controls = { state, disabled: disabled || hybridMode, review: terminal.startReview, receipt: terminal.receipt };
   const status = wallet.error || terminal.feedback?.text || (terminal.pending ? "Checking the previous transaction…" : "");
   const canDismiss = !wallet.error && !terminal.pending && !terminal.busy && terminal.feedback?.tone === "success";
   const [dismissed, setDismissed] = useState<string | null>(null);
@@ -242,14 +245,15 @@ export function LiveShell() {
         </div>
       )}
       <main>
-        {stale && <div className="connection-notice" role="region" aria-label="Devnet connection" aria-live="polite">
+        {stale && !hybridMode && <div className="connection-notice" role="region" aria-label="Devnet connection" aria-live="polite">
           <b>{state ? "Stale data · Reconnecting" : "Devnet unavailable · Reconnecting"}</b>
           {state && terminal.verifiedAt !== null && <time dateTime={new Date(terminal.verifiedAt).toISOString()}>
             Last verified {new Date(terminal.verifiedAt).toLocaleTimeString()}
           </time>}
         </div>}
         <Trade active={view === "trade"} openInterest={state ? compactSol(state.longOi + state.shortOi) : "—"}
-          health={watchOnly ? "Watch only" : health} watchOnly={watchOnly}
+          health={hybridMode ? "Private review" : watchOnly ? "Watch only" : health} watchOnly={watchOnly}
+          hybridMode={hybridMode} hybridTicket={hybridMode && view === "trade" ? <HybridReviewTicket key={terminal.mint} mint={terminal.mint} session={wallet.session} assertCurrent={wallet.assertCurrent} connect={() => setPicking(true)} disabled={terminal.busy || terminal.pending || wallet.switching} /> : undefined}
           picker={{ active: view === "trade", market, markets, onSelect: selectMarket, onResolve: catalog.resolve, lookup: catalog.lookup }}
           nativeChart={<NativeChart key={market.mint} mint={market.mint ?? executionMint} active={view === "trade"} overlays={overlays} marks={state?.oracleMarks} markStatus={stale ? "Stale" : state?.oracle.status} capBasis={capBasis} />}
           chart={{ active: view === "trade", market, candles: [], depthRows: [],
@@ -286,7 +290,7 @@ export function LiveShell() {
             capacityReserved: reserveExhausted && !stale && state?.active && state.oracle.status === "Active",
             maxEnabled: !disabled && Boolean(maxRange) && sourceOpen,
             onMax: () => { if (maxRange) setInput(formatUnits(maxRange.upper / 1_000_000n, 3)); },
-            onReview: () => { if (!owner) { setPicking(true); return; } if (!watchOnly && sourceOpen) void terminal.startReview({ kind: "open", side, margin, leverage }); },
+            onReview: () => { if (!owner) { setPicking(true); return; } if (!hybridMode && !watchOnly && sourceOpen) void terminal.startReview({ kind: "open", side, margin, leverage }); },
             session: state?.pilot ? "Devnet 100× pilot · test SOL only" : state?.secondaryPilot ? "Devnet pilot · test SOL only" : state?.session?.active && state.session.expires > state.slot ? "Active grant · wallet signing" : "Wallet signing",
             walletActions: owner ? <MarginControls key={`${terminal.mint}:${owner}`} {...controls} /> : undefined,
           }} />
