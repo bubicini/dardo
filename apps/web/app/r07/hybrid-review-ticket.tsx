@@ -1,0 +1,157 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { PRICE_MAX, U64_MAX } from "@adaptive-perps/sdk/quote";
+import { amount, formatUnits, sol } from "./live/admission";
+import type { WalletSession } from "./live/wallet-provider";
+import { createHybridReviewClient, type HybridReview } from "./hybrid-review-client.mjs";
+import { createHybridWalletAdapter } from "./hybrid-wallet-adapter.mjs";
+
+type Adapter = ReturnType<typeof createHybridWalletAdapter>;
+type Client = ReturnType<typeof createHybridReviewClient>;
+type Route = "mixed" | "pair" | "vault";
+function priceUnits(raw: string) {
+  if (!/^\d{1,6}(\.\d{0,18})?$/.test(raw)) return 0n;
+  const [whole, fraction = ""] = raw.split(".");
+  const value = BigInt(whole) * 10n ** 18n + BigInt(fraction.padEnd(18, "0"));
+  return value <= PRICE_MAX ? value : 0n;
+}
+const showSol = (value: string) => sol(BigInt(value));
+export function HybridReviewTicket({ mint, session, assertCurrent, connect, disabled }: {
+  mint: string; session: WalletSession | null; assertCurrent: (s: WalletSession) => void;
+  connect: () => void; disabled: boolean;
+}) {
+  const current = useRef<{ adapter: Adapter; client: Client } | null>(null);
+  const assert = useRef(assertCurrent); assert.current = assertCurrent;
+  const [side, setSide] = useState<"long" | "short">("long");
+  const [marginInput, setMargin] = useState("");
+  const [leverage, setLeverage] = useState(1);
+  const [limitInput, setLimit] = useState("");
+  const [route, setRoute] = useState<Route>("mixed");
+  const [vaultBps, setVaultBps] = useState("2000");
+  const [minimumCap, setMinimumCap] = useState("0");
+  const [minimumMatched, setMinimumMatched] = useState("0");
+  const [sessionExpiry, setSessionExpiry] = useState(0);
+  const [review, setReview] = useState<HybridReview | null>(null);
+  const [accepted, setAccepted] = useState(false);
+  const [coClose, setCoClose] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const [clock, setClock] = useState(0);
+
+  useEffect(() => {
+    setReview(null); setAccepted(false); setCoClose(false); setSessionExpiry(0); setBusy(false); setStatus("");
+    if (!session) return;
+    const adapter = createHybridWalletAdapter({ session, assertCurrent: s => assert.current(s), origin: window.location.origin });
+    const client = createHybridReviewClient({ connectedOwner: () => {
+      try { assert.current(session); return session.owner; } catch { return null; }
+    } });
+    const instance = { adapter, client };
+    current.current = instance;
+    return () => {
+      current.current = null; client.clear(); adapter.invalidate();
+      // Best-effort server revocation; the five-minute server TTL still applies.
+      void fetch("/api/hybrid/auth/logout", { method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error",
+        headers: { "content-type": "application/json" }, body: "{}" }).catch(() => {});
+    };
+  }, [session, mint]);
+  useEffect(() => {
+    setClock(Date.now());
+    const timer = setInterval(() => setClock(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, []);
+  const authenticated = sessionExpiry > clock && sessionExpiry > 0;
+  const expired = Boolean(review && (review.expiresAt <= clock || !authenticated));
+  const margin = amount(marginInput, "sol"), limitPrice = priceUnits(limitInput);
+  const notional = margin * BigInt(leverage);
+  const bps = /^\d{1,5}$/.test(vaultBps) ? BigInt(vaultBps) : 0n;
+  const minCap = amount(minimumCap, "sol"), minMatched = amount(minimumMatched, "sol");
+  const validDecimal = (v: string, parsed: bigint) => /^\d{1,20}(\.\d{0,9})?$/.test(v) && (parsed > 0n || /^0+(\.0*)?$/.test(v));
+  const valid = margin >= 10_000_000n && notional <= U64_MAX && limitPrice > 0n &&
+    (route === "pair" || (bps >= 1n && bps <= 10_000n)) && validDecimal(minimumCap, minCap) &&
+    validDecimal(minimumMatched, minMatched) && minMatched <= notional && (route !== "vault" || minMatched === 0n);
+  function clearReview() {
+    current.current?.client.clear(); setReview(null); setAccepted(false); setCoClose(false); setStatus("");
+  }
+  async function run(action: "auth" | "prepare" | "sign" | "logout") {
+    const instance = current.current;
+    if (!instance || busy || disabled || !session) return;
+    setBusy(true); setStatus("");
+    const live = () => current.current === instance;
+    try {
+      if (action === "auth") {
+        clearReview(); const result = await instance.adapter.authenticate();
+        if (live()) setSessionExpiry(result.expiresAt);
+      } else if (action === "prepare") {
+        if (!authenticated || !valid) return;
+        clearReview();
+        const result = await instance.client.prepare({
+          owner: session.owner, mint, side, margin: String(margin), leverage, limitPrice: String(limitPrice),
+          allowPair: route !== "vault", allowVault: route !== "pair", vaultProfitBps: String(route === "pair" ? 0n : bps),
+          minProfitCap: String(minCap), minMatchedNotional: String(minMatched),
+          maxTotalOpenFee: String((notional * 6n + 9999n) / 10000n + 3n),
+        });
+        if (live()) setReview(result);
+      } else if (action === "sign") {
+        if (!review || expired || !accepted || (review.review.legs.some(l => l.coClose) && !coClose)) return;
+        const result = await instance.client.signAndValidate({ review, acceptedDigest: review.digest, acceptCoClose: coClose, signWire: instance.adapter.signWire });
+        if (live()) { clearReview(); setStatus("Signed simulation passed · " + result.unitsConsumed + " compute units. No transaction submitted."); }
+      } else {
+        clearReview(); setSessionExpiry(0); await instance.adapter.logout();
+      }
+    } catch {
+      if (live()) { clearReview(); setStatus("Private review unavailable. Check the wallet, deployment and market eligibility, then review again."); }
+    } finally { if (live()) setBusy(false); }
+  }
+  const frozen = busy || disabled;
+  return (
+    <aside className="panel ticket hybrid-ticket" aria-label="Private hybrid review">
+      <div className="ticket-head"><h2>Trade</h2><span className="muted tiny">Hybrid · private Devnet</span></div>
+      <p className="detail-note">Simulation only. No positions are opened here. Use test SOL only.</p>
+      {!session ? <button className="primary" type="button" disabled={disabled} onClick={connect}>Connect wallet</button> : <>
+        <div className="row between tiny"><span className="muted">{authenticated ? "Private session verified" : "Wallet verification required"}</span>
+          {authenticated && <button type="button" disabled={frozen} onClick={() => void run("logout")}>Sign out</button>}</div>
+        {!authenticated ? <button className="primary" type="button" disabled={frozen} onClick={() => void run("auth")}>Verify wallet</button> : <>
+          <div className="seg">
+            <button type="button" aria-pressed={side === "long"} disabled={frozen} onClick={() => {clearReview();setSide("long");}}>Long</button>
+            <button type="button" className="short" aria-pressed={side === "short"} disabled={frozen} onClick={() => {clearReview();setSide("short");}}>Short</button>
+          </div>
+          <label className="field">Amount · SOL<input aria-label="Hybrid margin in SOL" inputMode="decimal" placeholder="0.00" value={marginInput} disabled={frozen} onChange={e => {clearReview();setMargin(e.target.value);}} /></label>
+          <div className="row between lev-head"><label htmlFor="hybrid-leverage">Requested leverage</label><b className="green">{leverage}×</b></div>
+          <input className="slider" id="hybrid-leverage" type="range" min={1} max={100} value={leverage} disabled={frozen} onChange={e => {clearReview();setLeverage(e.target.valueAsNumber);}} />
+          <p className="detail-note">Eligibility and liquidity verified by the gateway; 100× is not guaranteed.</p>
+          <label className="field">{side === "long" ? "Maximum entry" : "Minimum entry"} · SOL/token<input inputMode="decimal" value={limitInput} placeholder="0.000…" disabled={frozen} onChange={e => {clearReview();setLimit(e.target.value);}} /></label>
+          <label className="field">Liquidity route<select value={route} disabled={frozen} onChange={e => {clearReview();setRoute(e.target.value as Route);}}>
+            <option value="mixed">Matched + Master Vault</option><option value="pair">Matched only</option><option value="vault">Master Vault only</option>
+          </select></label>
+          {route !== "pair" && <label className="field">Vault gross cap · basis points of notional<input inputMode="numeric" value={vaultBps} disabled={frozen} onChange={e => {clearReview();setVaultBps(e.target.value);}} /></label>}
+          <details><summary>Route limits</summary><label className="field">Minimum gross profit cap · SOL<input value={minimumCap} inputMode="decimal" disabled={frozen} onChange={e => {clearReview();setMinimumCap(e.target.value);}} /></label>
+            {route !== "vault" && <label className="field">Minimum matched notional · SOL<input value={minimumMatched} inputMode="decimal" disabled={frozen} onChange={e => {clearReview();setMinimumMatched(e.target.value);}} /></label>}</details>
+          <button className={review ? "" : "primary"} type="button" disabled={frozen || !valid} onClick={() => void run("prepare")}>{busy ? "Working…" : "Review route"}</button>
+          {review && <div className="quote hybrid-reviewed" aria-label="Exact reviewed route">
+            <div className="row between"><b>Reviewed route</b><span className="muted tiny">{expired ? "Expired" : Math.max(0,Math.ceil((review.expiresAt-clock)/1000))+"s"}</span></div>
+            <div className="row between"><span>Indicative mark</span><b>{formatUnits(BigInt(review.quoteMark),18)} SOL</b></div>
+            <div className="row between"><span>Matched / vault size</span><b>{showSol(review.review.matchedNotional)} / {showSol(review.review.vaultNotional)}</b></div>
+            {review.review.legs.map((leg,i) => <div className="hybrid-leg" key={leg.address}>
+              <b>{i+1}. {leg.kind === "pair" ? "Matched · atomic co-close" : "Master Vault · independent"}</b>
+              <div className="row between"><span>Margin / size</span><b>{showSol(leg.margin)} / {showSol(leg.notional)}</b></div>
+              <div className="row between"><span>Gross profit cap</span><b className="green">{showSol(leg.profitCap)}</b></div>
+              <div className="row between"><span>Open fee</span><b>{showSol(leg.openingFee)}</b></div>
+              {leg.kind === "pair" && <details><summary>Counterparty terms</summary><p className="mono">{leg.maker}</p><p>Margin {showSol(leg.makerMargin!)} · {leg.makerLeverage}× · cap {showSol(leg.makerCap!)}</p></details>}
+            </div>)}
+            <div className="row between"><span>Maximum loss + open fees¹</span><b className="red">{sol(BigInt(review.review.margin)+BigInt(review.review.openingFees))}</b></div>
+            <div className="row between"><span>Gross profit cap</span><b className="green">{showSol(review.review.profitCap)}</b></div>
+            <div className="row between"><span>Account rent</span><b>{showSol(review.review.rent)}</b></div>
+            <div className="row between"><span>Network fee / max</span><b>{showSol(review.networkFee)} / {showSol(review.review.networkFeeBudget)}</b></div>
+            <div className="row between"><span>Maximum wallet debit</span><b>{showSol(review.review.maxWalletDebit)}</b></div>
+            <p className="detail-note">¹ Excludes network fees and rent. Gross cap is not guaranteed; close fees apply. Signed packets may be broadcastable; Dardo will only simulate this one.</p>
+            <label className="hybrid-consent"><input type="checkbox" checked={accepted} disabled={frozen || expired} onChange={e=>setAccepted(e.target.checked)} />I accept these exact reviewed terms.</label>
+            {review.review.legs.some(l=>l.coClose)&&<label className="hybrid-consent"><input type="checkbox" checked={coClose} disabled={frozen || expired} onChange={e=>setCoClose(e.target.checked)} />Either matched trader may close both legs together; KO/CAP also closes both.</label>}
+            <button className="primary" type="button" disabled={frozen||expired||!accepted||(review.review.legs.some(l=>l.coClose)&&!coClose)} onClick={()=>void run("sign")}>Sign &amp; simulate</button>
+          </div>}
+        </>}
+      </>}
+      {status && <p className="detail-note" role="status">{status}</p>}
+    </aside>
+  );
+}
