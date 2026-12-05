@@ -13,7 +13,7 @@ export function createHybridRuntime({manifest,origin,idlBytes,connectionFor,owne
   return s.connection[name](...args);
  }])));
  const registry=new Map(manifest.markets.map(m=>[m.mint.toBase58(),m]));
- const gateway=createHybridReviewGateway({connection,deploymentPin:manifest.deployment,now,...(ownerSubmission?{submitReviewed:e=>{scope.getStore().signal.throwIfAborted();return ownerSubmission.submitReviewed(e);}}:{}),readSnapshot:async({mint,owner,minContextSlot})=>{
+ const gateway=createHybridReviewGateway({connection,deploymentPin:manifest.deployment,now,...(ownerSubmission?{submitReviewed:e=>{scope.getStore().signal.throwIfAborted();return ownerSubmission.submitReviewed({...e,signal:scope.getStore().signal});}}:{}),readSnapshot:async({mint,owner,minContextSlot})=>{
   const market=registry.get(mint.toBase58());if(!market)throw Error("Unreviewed market");
   const s=scope.getStore();if(!s)throw Error("RPC outside request");
   s.rents??=Promise.all(hybridRentSizes.map(async size=>{
