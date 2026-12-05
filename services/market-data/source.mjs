@@ -498,28 +498,34 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
   }
 
   async function backfill(mint) {
-    if(partialCandidate)return; // Never imply complete historical coverage for this database.
+    // Partial backfill is opt-in, TROLL-only and still permanently incomplete.
+    if(partialCandidate&&(process.env.DARDO_PARTIAL_HISTORY!=="1"||mint!==TROLL))return;
     const item = store.market(mint);
     const progress = store.get(`backfill:${mint}`);
     const coverage = store.get(`coverage:${mint}`);
-    if (!item || !progress?.before || progress.done || !coverage || coverage.gap) return;
+    if (!item || !progress?.before || progress.done || !coverage || (partialCandidate ? !coverage.partialCandidate||!coverage.verifiedAt||store.get(`sync:${mint}`)?.flight : coverage.gap)) return;
     const checked = await verify();
     const rows = await history(item.pool, progress.before, checked.context, 4);
     validateRows(rows, progress.before);
     const eligible = rows.filter(row => row.slot >= checked.revisions[1].slot && row.slot >= item.slot);
-    const events = [];
+    const events = [];let skipped=0;
     for (const row of eligible) {
       if (row.err) continue;
-      events.push(...(await verifiedSwaps(await receipt(row, 4), row.signature, item, checked, 4)).events);
+      const observation=await receipt(row,4);
+      try{events.push(...(await verifiedSwaps(observation,row.signature,item,checked,4)).events);}
+      catch(error){
+        if(!partialCandidate||!["unsupported-swap-fee-mode","unsupported-event-layout","unsupported-boost-revision","unreviewed-pool-instruction","unsupported-hop-layout"].includes(error.message))throw error;
+        skipped++;console.log(JSON.stringify({kind:"PARTIAL_HISTORY_EXCLUDED",mint,signature:row.signature,slot:row.slot,reason:error.message}));
+      }
     }
     await verify(true);
     const oldest = eligible.at(-1);
     const finished = rows.length < historyPage || eligible.length !== rows.length;
     const since = Number.isSafeInteger(oldest?.blockTime) ? Math.min(coverage.since, oldest.blockTime + 1) : coverage.since;
     const next = rows.at(-1)?.signature ?? progress.before;
-    store.apply(mint, events, { ...coverage, since }, store.get(`sync:${mint}`), null, { before: next, done: finished });
+    store.apply(mint, events, { ...coverage, since, ...(partialCandidate&&{gap:true,partialCandidate:true,excluded:(coverage.excluded??0)+skipped}) }, store.get(`sync:${mint}`), null, { before: next, done: finished });
     changed(mint);
-    return { before: progress.before, next, rows: rows.length, eligible: eligible.length, events: events.length, finished };
+    return { before: progress.before, next, rows: rows.length, eligible: eligible.length, events: events.length, finished, ...(partialCandidate&&{partialCandidate:true,skipped}) };
   }
 
   async function migrationAddress(checked) {
