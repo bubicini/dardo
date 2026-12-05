@@ -42,10 +42,10 @@ export function createHybridKeeper({connection,readSnapshot,deploymentPin,actor,
    return s;
   };
   const report={mint:mint.toBase58(),complete:false,executionAuthorized:false,simulated:[],skipped:[],candidateCount:0,quotedFees:"0"};
-  let fees=0n;
+  let fees=0n,contextFloor=0;
   try{
    check();const deployment=await verifyHybridDeployment(connection,pin);check();
-   const first=await read(deployment.context);
+   const first=await read(deployment.context);contextFloor=first.context;
    // Rotate the bounded candidate list across cycles, preserving all three
    // kinds; do not treat a partial scan as a complete market index.
    const tasks=keeperCandidates(first,actor,72);
@@ -56,7 +56,7 @@ export function createHybridKeeper({connection,readSnapshot,deploymentPin,actor,
    for(const task of ordered.slice(0,maxTasks)){
     check();
     const target={kind:task.kind,address:task.address};
-    const fresh=await read(first.context,target);
+    const fresh=await read(contextFloor,target);contextFloor=fresh.context;
     req(same(fresh.market,first.market)&&fresh.mode===first.mode,"Keeper market changed");
     const next=keeperCandidates(fresh,actor,72).find(x=>x.kind===task.kind&&same(x.address,task.address));
     const address=task.address.toBase58();
@@ -76,7 +76,7 @@ export function createHybridKeeper({connection,readSnapshot,deploymentPin,actor,
     fees+=BigInt(fee.value);report.quotedFees=String(fees);
     const signed=verifySigned(await signWire(Uint8Array.from(unsigned)),bytes,actor);check();
     const reverified=await verifyHybridDeployment(connection,pin);check();
-    const final=await read(Math.max(block.context.slot,reverified.context),target);
+    const final=await read(Math.max(block.context.slot,reverified.context),target);contextFloor=final.context;
     req(same(final.market,first.market)&&final.mode===first.mode&&final.walletSol>=fees,"Keeper funding or market changed");
     const last=keeperCandidates(final,actor,72).find(x=>x.kind===task.kind&&same(x.address,task.address));
     if(!last||last.reason!==next.reason||canonical(last.instruction)!==canonical(next.instruction)){report.skipped.push({address,reason:"CANDIDATE_CHANGED_AFTER_SIGN"});continue;}
@@ -86,6 +86,7 @@ export function createHybridKeeper({connection,readSnapshot,deploymentPin,actor,
     req(safe(feeAgain.context.slot)&&feeAgain.context.slot>=final.context&&feeAgain.value===fee.value,"Keeper fee changed");
     const sim=await connection.simulateTransaction(signed,{sigVerify:true,replaceRecentBlockhash:false,commitment:"confirmed",minContextSlot:final.context});check();
     req(safe(sim.context.slot)&&sim.context.slot>=final.context&&sim.value.err===null&&safe(sim.value.unitsConsumed)&&sim.value.unitsConsumed>0&&sim.value.unitsConsumed<=CU,"Keeper signed simulation rejected");
+    contextFloor=sim.context.slot;
     report.simulated.push({kind:task.kind,address,reason:task.reason??(task.kind==="expire"?"EXPIRED":"PAIR_TRIGGER"),context:sim.context.slot,fee:String(fee.value),unitsConsumed:sim.value.unitsConsumed,messageDigest:digest(bytes)});
    }
    return report;
