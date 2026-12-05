@@ -253,6 +253,12 @@ pub mod adaptive_perps {
             stress_position_notional,stress_gross_oi,expires_at_slot)
     }
 
+    pub fn authorize_hybrid_single_source(ctx:Context<AuthorizeHybridSingleSource>,expected_digest:[u8;32],expected_expiry:u64,
+        new_digest:[u8;32],limits:ProfitLimits,stress_position_notional:u64,stress_gross_oi:u64,expires_at_slot:u64)->Result<()> {
+        instructions::hybrid_trade::authorize_hybrid_single_source(ctx,expected_digest,expected_expiry,new_digest,limits,
+            stress_position_notional,stress_gross_oi,expires_at_slot)
+    }
+
     pub fn activate_hybrid_bucket(ctx: Context<ActivateHybridBucket>, limits: ProfitLimits) -> Result<()> {
         instructions::hybrid_trade::activate_hybrid_bucket(ctx, limits)
     }
