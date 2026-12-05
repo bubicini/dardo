@@ -111,12 +111,19 @@ function reconciledAmounts(payload, tail, target) {
   const gross = exactIn ? eventUser : eventQuote;
   const userAmount = exactIn ? eventQuote : eventUser;
   const [lpBps, protocolBps, creatorBps] = [64, 80, 336].map(offset => payload.readBigUInt64LE(offset));
-  const [lp, protocol, creator] = [72, 88, 344].map(offset => payload.readBigUInt64LE(offset));
+  const [lp, protocol, eventCreator] = [72, 88, 344].map(offset => payload.readBigUInt64LE(offset));
   const extra = payload.length - tail;
   const buyback = extra >= 32 ? payload.readBigUInt64LE(tail + 24) : 0n;
   const cashback = extra >= 16 ? payload.readBigUInt64LE(tail + 8) : 0n;
   const holder = extra >= 73 ? payload.readBigUInt64LE(tail + 65) : 0n;
-  assert(cashback === 0n && holder === 0n, "unsupported-swap-fee-mode");
+  const cashbackBps=extra>=16?payload.readBigUInt64LE(tail):0n,holderBps=extra>=73?payload.readBigUInt64LE(tail+57):0n;
+  // Official cashback routes the creator fee to the user's accumulator.
+  // Holder rewards report the same creator fee, not an additional fee.
+  assert((cashback===0n&&holder===0n)||target.historicalObservation,"unsupported-swap-fee-mode");
+  assert(!holder||(holder===eventCreator&&holderBps===creatorBps&&cashback===0n),"unsupported-swap-fee-mode");
+  assert(!cashback||(!retained&&holder===0n&&cashbackBps>0n&&
+    (eventCreator===0n||eventCreator===cashback&&creatorBps===cashbackBps)),"unsupported-swap-fee-mode");
+  const creator=cashback||eventCreator;
   assert(new Set([userBase, userQuote, poolBase, poolQuote]).size === 4 &&
     keyAt(payload, 176) === userBase && keyAt(payload, 208) === userQuote, "swap-cpi-account-mismatch");
 
@@ -144,7 +151,11 @@ function reconciledAmounts(payload, tail, target) {
       assert(String(associatedToken(new PublicKey(accounts[9]), WSOL)) === accounts[10], "swap-fee-account-mismatch");
       feeLeg(accounts[10], protocol - buyback);
     }
-    if (creator > 0n) {
+    if(cashback>0n){
+      const accumulator=PublicKey.findProgramAddressSync([Buffer.from("user_volume_accumulator"),new PublicKey(user).toBuffer()],AMM)[0];
+      const ata=String(associatedToken(accumulator,WSOL));
+      assert(accounts.includes(ata),"swap-cashback-account-mismatch");feeLeg(ata,cashback);
+    }else if (creator > 0n) {
       const creatorAuthority = PublicKey.findProgramAddressSync(
         [Buffer.from("creator_vault"), new PublicKey(keyAt(payload, 304)).toBuffer()], AMM)[0];
       assert(String(creatorAuthority) === accounts[18] &&
@@ -178,7 +189,7 @@ function reconciledAmounts(payload, tail, target) {
   // SDK 2.1.0 exactQuoteInFees rounds fees against the floor-divided budget
   // before shaving any rounding excess from the net used for the swap.
   // The SDK applies a zero creator rate for the default coin creator.
-  const creatorRate = keyAt(payload, 304) === zeroKey ? 0n : creatorBps;
+  const creatorRate = cashback>0n?cashbackBps:keyAt(payload, 304) === zeroKey ? 0n : creatorBps;
   const totalBps = lpBps + protocolBps + creatorRate;
   const feeBasis = exactIn ? arg1 * 10000n / (10000n + totalBps) : gross;
   const feeTotal = lp + protocol + creator;
@@ -228,7 +239,7 @@ function swapEvent(payload, side, market, user, target, receiptSlot, revision) {
       cashbackBps:String(payload.readBigUInt64LE(tail)),cashback:String(payload.readBigUInt64LE(tail+8)),
       holderBps:String(payload.readBigUInt64LE(tail+57)),holder:String(payload.readBigUInt64LE(tail+65)),
       creatorUnclaimed:String(payload.readBigUInt64LE(tail+81)),boost:payload[tail+48]};
-    if((feeMode.virtual!=="0"&&!(target.virtualObservation&&BigInt(feeMode.virtual)>0n))||feeMode.cashbackBps!=="0"||feeMode.cashback!=="0"||feeMode.holderBps!=="0"||feeMode.holder!=="0"||feeMode.boost>1){
+    if((feeMode.virtual!=="0"&&!(target.historicalObservation||target.virtualObservation&&BigInt(feeMode.virtual)>0n))||(!target.historicalObservation&&(feeMode.cashbackBps!=="0"||feeMode.cashback!=="0"||feeMode.holderBps!=="0"||feeMode.holder!=="0"))||feeMode.boost>1){
       const error=new Error("unsupported-swap-fee-mode");error.feeMode=feeMode;throw error;
     }
     if(feeMode.virtual!=="0") virtualEvidence={virtualQuote:feeMode.virtual,eventBaseReserve:String(payload.readBigUInt64LE(40)),eventQuoteReserve:String(payload.readBigUInt64LE(48)),canBoost:feeMode.boost};
