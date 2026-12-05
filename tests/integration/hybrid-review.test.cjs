@@ -13,7 +13,7 @@ const AMM=new PublicKey("pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA");
 const CLMM=new PublicKey("CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK");
 const TROLL=new PublicKey("5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2");
 const TROLL_POOL=new PublicKey("4w2cysotX6czaUGmmWg13hDpY4QEMG2CzeKYEQyK9Ama");
-test("H4.2b2 private terminal review and actual signed simulation against three source modes",async()=>{
+test("H4.2c2 authenticated wallet proof and actual signed simulation against three source modes",async()=>{
  assert.ok(process.env.DARDO_HYBRID_IDL&&process.env.DARDO_HYBRID_ELF);
  const gatewayModule=await import("../../services/hybrid/review-gateway.mjs");
  const reader=await import("../../services/hybrid/snapshot.mjs"),admission=await import("../../services/hybrid/admission.mjs"),sdk=await import("../../packages/sdk/hybrid.ts");
@@ -238,35 +238,57 @@ test("H4.2b2 private terminal review and actual signed simulation against three 
   await assert.rejects(gateway.validate({...payload(r8),digest:"0".repeat(64)}),/Review digest mismatch/);
   const r9=await gateway.prepare(pairOnly);omitOrder=true;
   await assert.rejects(gateway.validate(payload(r9)),/Unfilled route|Route limits/);omitOrder=false;
-  // H4.2b2: exercise the private HTTP boundary and terminal controller
-  // against the actual H4.2a gateway, not a replacement for signed simulation.
-  // The session resolver below is a local fixture; no auth route is mounted.
-  const {createPrivateHybridHttp}=await import("../../services/hybrid/private-http.mjs");
+  // H4.2c2: use cryptographic wallet authentication and cookie-bound
+  // sessions through the actual private host, not a fixture session resolver.
+  // The two local Wallet Standard fixtures sign with the SVM owner key.
+  const {createHybridPrivateHost}=await import("../../services/hybrid/private-host.mjs");
+  const {createHybridWalletAdapter}=await import("../../apps/web/app/r07/hybrid-wallet-adapter.mjs");
   const {createHybridReviewClient}=await import("../../apps/web/app/r07/hybrid-review-client.mjs");
-  const origin="http://127.0.0.1:3000",ownerAddress=owner.publicKey.toBase58();
-  let session="owner-session-00001";
-  const handle=createPrivateHybridHttp({gateway,origin,now:()=>nowMs,authenticate:async()=>({id:session,owner:ownerAddress})});
-  const fetcher=(path,opts)=>handle(new Request(origin+path,{...opts,headers:{...opts.headers,origin}}));
-  const client=createHybridReviewClient({fetcher,now:()=>nowMs,connectedOwner:()=>ownerAddress});
+  const {createPrivateKey,sign:signMessage}=require("node:crypto");
+  const origin="https://private.dardo.test",ownerAddress=owner.publicKey.toBase58();
+  const handle=createHybridPrivateHost({gateway,origin,allowedOwners:[ownerAddress],now:()=>nowMs});
+  const key=createPrivateKey({key:Buffer.concat([Buffer.from("302e020100300506032b657004220420","hex"),Buffer.from(owner.secretKey.subarray(0,32))]),format:"der",type:"pkcs8"});
+  function browser(){
+   const jar=new Map();
+   const fetcher=async(path,opts)=>{
+    const response=await handle(new Request(origin+path,{...opts,headers:{...opts.headers,origin,cookie:[...jar].map(([k,v])=>k+"="+v).join("; ")}}));
+    for(const cookie of response.headers.getSetCookie()){
+     const [name,value]=cookie.split(";")[0].split("=");if(value)jar.set(name,value);else jar.delete(name);
+    }
+    return response;
+   };
+   let prompts=0,loginPrompts=0;
+   const account={address:ownerAddress,publicKey:owner.publicKey.toBytes(),chains:["solana:devnet"],features:["solana:signMessage","solana:signTransaction"]};
+   const wallet={features:{
+    "solana:signMessage":{signMessage:async({message})=>{loginPrompts++;return [{signedMessage:message,signature:new Uint8Array(signMessage(null,message,key))}];}},
+    "solana:signTransaction":{supportedTransactionVersions:["legacy"],signTransaction:async({transaction,chain})=>{
+     assert.equal(chain,"solana:devnet");prompts++;const tx=Transaction.from(Buffer.from(transaction));tx.sign(owner);return [{signedTransaction:new Uint8Array(tx.serialize())}];
+    }},
+    "solana:signAndSendTransaction":{signAndSendTransaction:()=>{throw Error("No broadcast allowed");}}
+   }};
+   const adapter=createHybridWalletAdapter({session:{account,wallet,owner:ownerAddress},assertCurrent:()=>{},origin,fetcher,now:()=>nowMs});
+   return {fetcher,adapter,counts:()=>({prompts,loginPrompts})};
+  }
+  const first=browser(),secondBrowser=browser();
+  const post=(browser,path,body)=>browser.fetcher(path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
+  assert.equal((await post(first,"/api/hybrid/review/prepare",body)).status,401);
+  await first.adapter.authenticate();await secondBrowser.adapter.authenticate();
+  const client=createHybridReviewClient({fetcher:first.fetcher,now:()=>nowMs,connectedOwner:()=>ownerAddress});
   const mixed=await client.prepare(body);
   assert.deepEqual(mixed.review.legs.map(x=>x.kind),["pair","vault"]);
   assert.equal(mixed.review.legs[0].coClose,true);assert.equal(mixed.review.legs[1].coClose,false);
   assert.equal(mixed.review.legs[1].profitCap,String(S*BigInt(cap)/10n/10000n));
   assert.equal(mixed.review.matchedNotional,String(S*BigInt(cap)/10n));
-  const denied=await (async()=>{
-   session="other-session-00001";
-   try{return await fetcher("/api/hybrid/review/validate",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload(mixed))});}
-   finally{session="owner-session-00001";}
-  })();
-  assert.equal(denied.status,404);
-  let prompts=0;
-  const signWire=async wire=>{assert.equal(wire,mixed.unsignedWire);prompts++;return sign(mixed).serialize().toString("base64");};
+  assert.equal((await post(secondBrowser,"/api/hybrid/review/validate",payload(mixed))).status,404);
+  const signWire=first.adapter.signWire;
   await assert.rejects(client.signAndValidate({review:mixed,acceptedDigest:mixed.digest,acceptCoClose:false,signWire}),/explicit consent/);
-  assert.equal(prompts,0);
+  assert.deepEqual(first.counts(),{prompts:0,loginPrompts:1});
   const priorSim=simCount;
   const integrated=await client.signAndValidate({review:mixed,acceptedDigest:mixed.digest,acceptCoClose:true,signWire});
-  assert.equal(integrated.validated,true);assert.equal(integrated.executionAuthorized,false);assert.equal(prompts,1);assert.equal(simCount,priorSim+1);
-  assert.equal((await fetcher("/api/hybrid/review/validate",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload(mixed))})).status,404);
+  assert.equal(integrated.validated,true);assert.equal(integrated.executionAuthorized,false);assert.deepEqual(first.counts(),{prompts:1,loginPrompts:1});assert.equal(simCount,priorSim+1);
+  assert.equal((await post(first,"/api/hybrid/review/validate",payload(mixed))).status,404);
+  await first.adapter.logout();await secondBrowser.adapter.logout();
+  assert.equal((await post(first,"/api/hybrid/review/prepare",body)).status,401);
   // Both signed simulations must leave the actual balances and accounts unchanged.
   assert.ok(svm.getAccount(order));
   assert.equal(value("hybridTrader",trader,"nextNonce"),nonce);assert.equal(value("hybridMasterVault",master,"reserved"),0n);check();
