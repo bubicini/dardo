@@ -4,7 +4,7 @@ use anchor_lang::{prelude::*, system_program};
 use crate::{
     math::{self, pnl::{Position, Reason}},
     risk::{adaptive_allowed, adaptive_allowed_v2_candidate, valid_profit_limits, valid_v2_stage, MarketRisk, V2Evidence},
-    state::{GlobalConfig, CONFIG_SEED, custody::*, hybrid::*},
+    state::{GlobalConfig,Market,MARKET_SEED,MARKET_VERSION,SOL_QUOTE,CONFIG_SEED,custody::*,hybrid::*,oracle::{SourceConfig,SourceNetwork,SOURCE_CONFIG}},
 };
 use super::{
     custody::{add, sub, map_math, CustodyError},
@@ -105,14 +105,21 @@ pub fn stage_hybrid_risk_v2(ctx: Context<StageHybridRiskV2>, evidence_hash:[u8;3
 const POLICY_V1_SIZE:usize=8+HybridRiskPolicy::INIT_SPACE;
 const POLICY_V2_TAIL_SIZE:usize=64;
 const POLICY_V2_MAGIC:&[u8;8]=b"DARDOV2!";
-pub(super) fn entry_v2(policy:&Account<HybridRiskPolicy>,book:&MarketBook,p:&UsableMark)->Result<Option<V2Evidence>>{
+const POLICY_SINGLE_MAGIC:&[u8;8]=b"DARDOS1!";
+pub(super) fn entry_v2(policy:&Account<HybridRiskPolicy>,book:&MarketBook,p:&UsableMark)->Result<Option<(V2Evidence,bool)>>{
     let info=policy.to_account_info();
     let data=info.try_borrow_data()?;
     if data.len()==POLICY_V1_SIZE{return Ok(None);}
-    require!(cfg!(feature="hybrid-risk-v2-execution-candidate") && v2_market_allowed(book) && v2_source_allowed(book,p)
-        && data.len()==POLICY_V1_SIZE+POLICY_V2_TAIL_SIZE,HybridError::InvalidLimits);
+    require!(cfg!(feature="hybrid-risk-v2-execution-candidate") &&
+        data.len()==POLICY_V1_SIZE+POLICY_V2_TAIL_SIZE,HybridError::InvalidLimits);
     let tail=&data[POLICY_V1_SIZE..];
-    require!(&tail[..8]==POLICY_V2_MAGIC,HybridError::InvalidLimits);
+    let single=&tail[..8]==POLICY_SINGLE_MAGIC;
+    if single {
+        require!(cfg!(feature="hybrid-single-source-candidate") && !devnet_pilot_market(book.market) &&
+            book.max_leverage<=10 && p.is_live() && !p.is_dual(),HybridError::InvalidLimits);
+    } else {
+        require!(&tail[..8]==POLICY_V2_MAGIC && v2_market_allowed(book) && v2_source_allowed(book,p),HybridError::InvalidLimits);
+    }
     let digest:[u8;32]=tail[8..40].try_into().map_err(|_|error!(HybridError::InvalidLimits))?;
     let n=u64::from_le_bytes(tail[40..48].try_into().map_err(|_|error!(HybridError::InvalidLimits))?);
     let g=u64::from_le_bytes(tail[48..56].try_into().map_err(|_|error!(HybridError::InvalidLimits))?);
@@ -120,7 +127,11 @@ pub(super) fn entry_v2(policy:&Account<HybridRiskPolicy>,book:&MarketBook,p:&Usa
     require!(valid_v2_stage(&policy.limits,n,g,digest,Clock::get()?.slot,expiry),HybridError::InvalidLimits);
     // Caller has already obtained an authenticated, usable Active mark.
     // This is NOT proof of economically independent sources; retain source cap.
-    Ok(Some(V2Evidence{mark_integrity:true,stress_position_notional:n,stress_gross_oi:g}))
+    // A live depth haircut is additional to the reviewed stress budget.
+    // This is a candidate heuristic, not a verified manipulation-cost bound.
+    Ok(Some((V2Evidence{mark_integrity:true,
+        stress_position_notional:if single {n.min(p.depth)} else {n},
+        stress_gross_oi:if single {g.min(p.depth.saturating_mul(2))} else {g}},single)))
 }
 
 /// Explicit one-way candidate activation, only after dual governance review.
@@ -261,6 +272,89 @@ pub fn expand_hybrid_risk_v2(ctx:Context<ExpandHybridRiskV2>, expected_digest:[u
     Ok(())
 }
 
+/// One-way migration from ordinary live <=10x Hybrid to a separately
+/// tagged, expiring single-source candidate. Book cap and settlement feed
+/// are unchanged. Both governance signers commit to an external risk review.
+/// The commitment and coherence checks do not establish independent pricing.
+pub fn authorize_hybrid_single_source(ctx:Context<AuthorizeHybridSingleSource>,expected_digest:[u8;32],
+    expected_expiry:u64,new_digest:[u8;32],limits:ProfitLimits,
+    stress_position_notional:u64,stress_gross_oi:u64,expires_at_slot:u64)->Result<()> {
+    enabled()?;
+    require!(cfg!(feature="hybrid-single-source-candidate"),HybridError::CandidateDisabled);
+    let a=ctx.accounts;
+    verify_master(&a.master)?;
+    require_keys_neq!(a.admin.key(),a.risk_authority.key(),HybridError::InvalidLimits);
+    require!(!devnet_pilot_market(a.book.market) && a.book.max_leverage<=10 &&
+        a.book.terms.cap==HYBRID_EXCLUSIVE_CAP && !a.book.active &&
+        a.book.reserved==0 && a.book.total_locked==0 && a.book.long_oi==0 && a.book.short_oi==0 &&
+        a.bucket.active && a.master.free_capacity().is_some() && a.bucket.reserved<=a.master.reserved &&
+        a.bucket.paired_notional<=a.bucket.long_oi && a.bucket.paired_notional<=a.bucket.short_oi,
+        HybridError::InvalidLimits);
+    // Verify the immutable canonical source pin, not just a publisher claim.
+    let pump=pubkey!("6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P");
+    let amm=pubkey!("pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA");
+    let creator=Pubkey::find_program_address(&[b"pool-authority",a.market.base_mint.as_ref()],&pump).0;
+    let pool=Pubkey::find_program_address(&[b"pool",&0u16.to_le_bytes(),creator.as_ref(),a.market.base_mint.as_ref(),SOL_QUOTE.as_ref()],&amm).0;
+    require!(a.source.version==1 && a.source.network==SourceNetwork::Mainnet &&
+        a.source.source_program==amm && a.source.pool==pool,CustodyError::RiskLimit);
+    let p=priced(&a.feed.to_account_info(),&a.book,true,None)?;
+    require!(p.matches_single_publisher(a.source.publisher) && p.depth>=limits.min_depth &&
+        p.age>=limits.min_age,CustodyError::RiskLimit);
+    let old=a.policy.limits;
+    let b=a.bucket.limits;
+    require!(policy_fits(&a.bucket,&old) && valid_profit_limits(&limits) &&
+        matches!(limits.max_leverage,25|50|100) && limits.max_leverage>=old.max_leverage &&
+        limits.max_leverage<=a.config.max_leverage &&
+        limits.min_depth>=old.min_depth && limits.min_age>=old.min_age &&
+        limits.max_volatility_bps<=old.max_volatility_bps && limits.utilization_bps<=old.utilization_bps &&
+        limits.max_position_notional>=old.max_position_notional && limits.max_position_reserve>=old.max_position_reserve &&
+        limits.max_total_reserved>=old.max_total_reserved && limits.max_gross_oi>=old.max_gross_oi && limits.max_skew>=old.max_skew,
+        HybridError::InvalidLimits);
+    let next=HybridLimits{
+        max_position_notional:b.max_position_notional.max(limits.max_position_notional),
+        max_position_reserve:b.max_position_reserve.max(limits.max_position_reserve),
+        max_total_reserved:b.max_total_reserved.max(limits.max_total_reserved),
+        max_gross_oi:b.max_gross_oi.max(limits.max_gross_oi),
+        max_skew:b.max_skew.max(limits.max_skew),max_leverage:b.max_leverage.max(limits.max_leverage)};
+    let capital=a.master.capital.checked_sub(a.master.protected_floor).ok_or(HybridError::ProtectedCapacity)?;
+    let slot=Clock::get()?.slot;
+    require!(next.valid(a.config.max_leverage,capital) &&
+        valid_v2_stage(&limits,stress_position_notional,stress_gross_oi,new_digest,slot,expires_at_slot) &&
+        stress_position_notional<=p.depth && stress_gross_oi<=p.depth.saturating_mul(2) &&
+        a.bucket.reserved<=limits.max_total_reserved &&
+        u128::from(a.bucket.long_oi)+u128::from(a.bucket.short_oi)<=u128::from(stress_gross_oi),
+        HybridError::InvalidLimits);
+    let info=a.policy.to_account_info();
+    let size=POLICY_V1_SIZE+POLICY_V2_TAIL_SIZE;
+    if info.data_len()==POLICY_V1_SIZE {
+        require!(expected_digest==[0;32] && expected_expiry==0 && old.max_leverage<=10 &&
+            a.bucket.reserved==0 && a.bucket.long_oi==0 && a.bucket.short_oi==0 && a.bucket.paired_notional==0,
+            HybridError::InvalidLimits);
+        let rent=Rent::get()?.minimum_balance(size);
+        transfer_in(&a.admin,&a.system_program,info.clone(),rent.saturating_sub(info.lamports()))?;
+        #[allow(deprecated)]
+        info.realloc(size,false)?;
+    } else {
+        require!(info.data_len()==size,HybridError::InvalidLimits);
+        let data=info.try_borrow_data()?;
+        let tail=&data[POLICY_V1_SIZE..];
+        require!(&tail[..8]==POLICY_SINGLE_MAGIC && tail[8..40]==expected_digest &&
+            tail[56..64]==expected_expiry.to_le_bytes() && new_digest!=expected_digest &&
+            expires_at_slot>expected_expiry,HybridError::InvalidLimits);
+    }
+    let mut data=info.try_borrow_mut_data()?;
+    let tail=&mut data[POLICY_V1_SIZE..];
+    tail[..8].copy_from_slice(POLICY_SINGLE_MAGIC);
+    tail[8..40].copy_from_slice(&new_digest);
+    tail[40..48].copy_from_slice(&stress_position_notional.to_le_bytes());
+    tail[48..56].copy_from_slice(&stress_gross_oi.to_le_bytes());
+    tail[56..64].copy_from_slice(&expires_at_slot.to_le_bytes());
+    drop(data);
+    a.bucket.limits=next;
+    a.policy.limits=limits;
+    Ok(())
+}
+
 pub fn activate_hybrid_bucket(ctx: Context<ActivateHybridBucket>, limits: ProfitLimits) -> Result<()> {
     enabled()?;
     let a = ctx.accounts;
@@ -325,13 +419,15 @@ pub fn open_hybrid_position(ctx: Context<OpenHybridPosition>, side:TradeSide, ma
     }
     // Test the real global balance and already reserved capital, not just
     // this market's budget. Existing tier utilization applies globally.
+    let evidence=entry_v2(&a.policy,&a.book,&p)?;
+    let single=evidence.is_some_and(|(_,single)|single);
     let risk=MarketRisk{capital:a.master.capital,reserved:a.master.reserved,
         long_oi:a.bucket.long_oi,short_oi:a.bucket.short_oi,depth:p.depth,age:p.age,
         volatility_bps:p.volatility_bps,global_cap:a.config.max_leverage,
-        market_cap:a.book.max_leverage.min(a.bucket.limits.max_leverage),source_cap:p.source_cap,healthy:true};
+        market_cap:if single {a.bucket.limits.max_leverage} else {a.book.max_leverage.min(a.bucket.limits.max_leverage)},source_cap:if single {p.single_source_cap} else {p.source_cap},healthy:true};
     let global_limits=ProfitLimits{max_total_reserved:a.master.capital,..limits};
-    let allowed=match entry_v2(&a.policy,&a.book,&p)? {
-        Some(e)=>adaptive_allowed_v2_candidate(risk,side.into(),q.notional(),q.reserve(),leverage,&global_limits,e),
+    let allowed=match evidence {
+        Some((e,_))=>adaptive_allowed_v2_candidate(risk,side.into(),q.notional(),q.reserve(),leverage,&global_limits,e),
         None=>adaptive_allowed(risk,side.into(),q.notional(),q.reserve(),leverage,&global_limits),
     };
     require!(allowed &&
@@ -475,6 +571,30 @@ pub struct ExpandHybridRiskV2<'info> {
     pub feed:UncheckedAccount<'info>,
     pub admin:Signer<'info>,
     pub risk_authority:Signer<'info>,
+}
+
+#[derive(Accounts)]
+pub struct AuthorizeHybridSingleSource<'info> {
+    #[account(seeds=[CONFIG_SEED],bump=config.bump,has_one=admin,has_one=risk_authority)]
+    pub config:Box<Account<'info,GlobalConfig>>,
+    #[account(seeds=[HYBRID_MASTER,config.key().as_ref()],bump=master.bump,has_one=config)]
+    pub master:Box<Account<'info,HybridMasterVault>>,
+    #[account(mut,seeds=[HYBRID_BUCKET,master.key().as_ref(),market.key().as_ref()],bump=bucket.bump,has_one=master,has_one=market)]
+    pub bucket:Box<Account<'info,HybridMarketBucket>>,
+    #[account(mut,seeds=[HYBRID_POLICY,bucket.key().as_ref()],bump=policy.bump,has_one=bucket)]
+    pub policy:Box<Account<'info,HybridRiskPolicy>>,
+    #[account(seeds=[MARKET_SEED,market.base_mint.as_ref(),SOL_QUOTE.as_ref(),&MARKET_VERSION.to_le_bytes()],bump=market.bump,has_one=config,constraint=market.version==MARKET_VERSION)]
+    pub market:Box<Account<'info,Market>>,
+    #[account(seeds=[BOOK,market.key().as_ref()],bump,has_one=config,has_one=market)]
+    pub book:Box<Account<'info,MarketBook>>,
+    #[account(seeds=[SOURCE_CONFIG,market.key().as_ref()],bump,has_one=market)]
+    pub source:Box<Account<'info,SourceConfig>>,
+    /// CHECK: priced authenticates canonical feed and live topology.
+    pub feed:UncheckedAccount<'info>,
+    #[account(mut)]
+    pub admin:Signer<'info>,
+    pub risk_authority:Signer<'info>,
+    pub system_program:Program<'info,System>,
 }
 
 #[derive(Accounts)]
