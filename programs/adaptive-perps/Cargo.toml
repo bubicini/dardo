@@ -19,6 +19,8 @@ hybrid-devnet-candidate = []
 hybrid-risk-v2-candidate = ["hybrid-devnet-candidate", "devnet-troll-pilot"]
 # Local execution candidate only. Never deploy without reviewed source/stress evidence.
 hybrid-risk-v2-execution-candidate = ["hybrid-risk-v2-candidate"]
+# Separate release-scaling experiment; still Devnet-only, never a Mainnet build.
+hybrid-release-scaling-candidate = ["hybrid-risk-v2-execution-candidate"]
 cpi = ["no-entrypoint"]
 no-entrypoint = []
 no-idl = []
