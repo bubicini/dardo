@@ -17,6 +17,7 @@ import {createOracleTransitionGuard} from "./oracle-transition.mjs";
 import {parseHybridManifest} from "./manifest.mjs";
 import {createKeeperDevnetTransport} from "./keeper-devnet-transport.mjs";
 import {createHybridKeeperExecution} from "./keeper-execution.mjs";
+import {keeperRetryDecision} from "./keeper-transient.mjs";
 const root=join(homedir(),".dardo-custody"),bootDir=join(root,"hybrid-candidate-stage-v1"),dir=join(root,"hybrid-keeper-runtime-v1");
 const pin=Object.freeze({slot:529699715,authority:APPROVED.upgrade,elfLength:1133984,capacity:1133984,elfSha:HYBRID_ELF_SHA});
 const mint=new PublicKey(CANDIDATE.mint),market=new PublicKey("6tHufjgeaZdhTvDqSv1aMGBEVz69isf1aEavZqfY8WgB"),actor=new PublicKey(APPROVED.keeper),publisher=new PublicKey(APPROVED.oracle);
@@ -95,11 +96,27 @@ async function main(){
   }
   phase="worker";log("H53F1_KEEPER_RUNNING",{context:first.context,approvalId:approval.id,budgetLamports:approval.budgetLamports,expiresAt:approval.expiresAt,hybridActivated:true});
   const deadline=Math.min(Date.now()+15*60000,approval.expiresAt);
+  let consecutive=0,total=0,cycles=0,stopReason="window-ended";
   while(!abort.signal.aborted&&Date.now()<deadline){
-   const report=await execution.tick();log("H53F1_KEEPER_TICK",{report,journal:execution.status()});
-   if(report.reconciliation?.state==="EXPIRED_UNRESOLVED")break;
+   const before=execution.status();
+   try{
+    const report=await execution.tick({signal:abort.signal});const journal=execution.status();
+    cycles++;consecutive=0;log("H53F1_KEEPER_TICK",{cycle:cycles,report,journal});
+    if(report.reconciliation?.state==="EXPIRED_UNRESOLVED"){stopReason="expired-unresolved";break;}
+   }catch(error){
+    const after=execution.status(),decision=keeperRetryDecision({error,before,after,armed:armed(),aborted:abort.signal.aborted,consecutive,total});
+    if(abort.signal.aborted){stopReason="operator-stop";break;}
+    if(!decision.retry||Date.now()>=deadline){
+     log("H53F1_KEEPER_CYCLE_BLOCKED",{reason:decision.reason,journal:after,cycles,consecutive,total});
+     throw error;
+    }
+    consecutive++;total++;log("H53F1_KEEPER_TRANSIENT_RETRY",{reason:decision.reason,cycles,consecutive,total,journal:after});
+    await pause(Math.min(5000,1000*consecutive));continue;
+   }
    await pause(5000);
   }
+  if(abort.signal.aborted)stopReason="operator-stop";
+  log("H53F1_KEEPER_STOPPED",{reason:stopReason,cycles,totalRecoveries:total,journal:execution.status()});
  }finally{execution.close();}
 }
 main().catch(()=>{log("H53F1_KEEPER_BLOCKED",{phase,next:"REVIEW_OR_RECONCILE_ONLY",executionAuthorized:false});process.exitCode=1;});
