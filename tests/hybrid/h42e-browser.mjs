@@ -29,6 +29,8 @@ const child=spawn(process.execPath,[next,"dev","--hostname","127.0.0.1","--port"
  env:{PATH:process.env.PATH??"/usr/bin:/bin",HOME:process.env.HOME??"/tmp",NODE_ENV:"development",NEXT_TELEMETRY_DISABLED:"1",CI:"1"}
 });
 let logs="",childError;
+const stopChild=signal=>{if(child.pid){try{process.kill(-child.pid,signal);}catch{}}};
+for(const signal of ["SIGINT","SIGTERM"])process.once(signal,()=>{stopChild("SIGTERM");process.exit(signal==="SIGINT"?130:143);});
 child.on("error",error=>{childError=error;});
 for(const stream of [child.stdout,child.stderr])stream.on("data",d=>{logs=(logs+d.toString()).slice(-24000);});
 let browser;
@@ -58,9 +60,10 @@ const gateway={
 const host=createHybridPrivateHost({origin,allowedOwners:[owner],gateway});
 const fail=msg=>{throw Error(msg)};
 async function ready(){
- for(let i=0;i<120;i++){
+ const deadline=Date.now()+120000;
+ while(Date.now()<deadline){
   if(childError)throw childError;if(child.exitCode!==null)fail("Isolated Next exited");
-  try{const r=await fetch(origin+"/",{signal:AbortSignal.timeout(30000)});if(r.ok)return;}catch{}
+  try{const r=await fetch(origin+"/",{signal:AbortSignal.timeout(Math.max(1,Math.min(30000,deadline-Date.now())))});if(r.ok){await r.body?.cancel();return;}await r.body?.cancel();}catch{}
   await delay(500);
  }
  fail("Isolated Next readiness failed");
@@ -181,8 +184,8 @@ try{
 } catch(error){console.error(logs);throw error;}
 finally{
  try{await browser?.close();}finally{
-  if(child.pid){try{process.kill(-child.pid,"SIGTERM");}catch{}}
-  await Promise.race([new Promise(r=>child.once("exit",r)),delay(2000)]);
-  if(child.pid&&child.exitCode===null){try{process.kill(-child.pid,"SIGKILL");}catch{}}
+  stopChild("SIGTERM");
+  if(child.exitCode===null)await Promise.race([new Promise(r=>child.once("exit",r)),delay(2000)]);
+  stopChild("SIGKILL");
  }
 }
