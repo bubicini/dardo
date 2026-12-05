@@ -44,6 +44,12 @@ case "$1" in
   exec 7>"$KEEPER/review-market-worker.lock"; flock -n 7
   exec corepack pnpm market:serve
   ;;
+ --validate-history)
+  node --experimental-strip-types --test tests/market-data/historical-usd.test.mjs
+  node --experimental-strip-types --test --test-name-pattern="historical 2025 layouts|historical native multi-hop" tests/market-data/engine.test.mjs
+  corepack pnpm --filter @adaptive-perps/web typecheck
+  echo H53H_NATIVE_HISTORY_VALIDATION_PASS
+  ;;
  --pilot-prepare|--pilot-prepare-resume)
   test -t 0
   exec 9< "$RUN"; flock -n 9
@@ -54,7 +60,9 @@ case "$1" in
     node --test --test-name-pattern="pilot journal cumulative limit" tests/hybrid/activation-oracle-prefix.test.mjs
   fi
   if [[ "$1" == --pilot-prepare ]]; then node --test tests/hybrid/native-data-boundary.test.mjs; fi
-  node --experimental-strip-types --test tests/market-data/native-usd-audit.test.mjs
+  if [[ "$1" == --pilot-prepare ]]; then node --experimental-strip-types --test tests/market-data/native-usd-audit.test.mjs; fi
+  node --experimental-strip-types --test tests/market-data/historical-usd.test.mjs
+  node --experimental-strip-types --test --test-name-pattern="historical 2025 layouts|historical native multi-hop" tests/market-data/engine.test.mjs
   corepack pnpm --filter @adaptive-perps/web typecheck
   node --check services/deploy/hybrid-pilot-prepare.mjs
   node --check services/deploy/hybrid-pilot-owner-prepare.mjs
