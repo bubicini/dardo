@@ -27,9 +27,9 @@ import "./r07.css";
 
 const executionMint = DEFAULT_MINT;
 
-export function LiveShell({ hybridMints = [], hybridExecution = false }: { hybridMints?: string[]; hybridExecution?: boolean } = {}) {
+export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnly = false }: { hybridMints?: string[]; hybridExecution?: boolean; hybridOnly?: boolean } = {}) {
   const { view, navigate } = useNavigation();
-  const terminal = useTerminal();
+  const terminal = useTerminal(hybridOnly ? hybridMints[0] : undefined);
   const catalog = useCatalog(terminal.mint);
   const commercial = useCommercialCaps();
   const capBasis = commercial.find(row => row.mint === terminal.mint);
@@ -37,7 +37,7 @@ export function LiveShell({ hybridMints = [], hybridExecution = false }: { hybri
   const hybridMode = hybridMints.includes(terminal.mint);
   // Also disable legacy review/polling for an initially selected hybrid mint.
   useEffect(() => { if (hybridMode) terminal.selectMarket(terminal.mint, false); }, [hybridMode, terminal.mint]);
-  const watchOnly = !hybridMode && selected !== null && !catalog.configured.includes(selected.mint ?? "");
+  const watchOnly = !hybridMode && (hybridOnly || (selected !== null && !catalog.configured.includes(selected.mint ?? "")));
   const [picking, setPicking] = useState(false);
   const { owner, stale } = terminal;
   const state = terminal.state?.owner === owner && terminal.state?.mint === terminal.mint && !watchOnly && !hybridMode ? terminal.state : null;
@@ -70,7 +70,7 @@ export function LiveShell({ hybridMints = [], hybridExecution = false }: { hybri
   };
   const discovery = [...catalog.markets, ...commercial.filter(c => !catalog.markets.some(t => t.mint === c.mint))];
   const marketRows: PreviewMarket[] = [registered, ...discovery.filter(token => token.mint !== executionMint).map(token => ({
-    mint: token.mint, symbol: token.symbol, name: token.name, watchOnly: !catalog.configured.includes(token.mint), watch: false,
+    mint: token.mint, symbol: token.symbol, name: token.name, watchOnly: hybridOnly || !catalog.configured.includes(token.mint), watch: false,
     price: capText(commercial.find(c => c.mint === token.mint)?.marketCapUsd), change: "—", max: 0, color: "",
   }))];
   for (const mint of [...new Set([...catalog.configured, ...hybridMints])]) {
@@ -79,6 +79,7 @@ export function LiveShell({ hybridMints = [], hybridExecution = false }: { hybri
     });
   }
   for (const row of marketRows) if (row.mint && hybridMints.includes(row.mint)) row.watchOnly = false;
+  if(hybridOnly) for(const row of marketRows) if(!row.mint || !hybridMints.includes(row.mint)) row.watchOnly=true;
   const market = { ...(marketRows.find(row => row.mint === terminal.mint) ?? selected ?? registered),
     price: capBasis ? capText(capBasis.marketCapUsd) : "—",
     max: state && !stale && state.active && state.oracle.status === "Active" && reserveExhausted && state.profitPolicy
@@ -168,7 +169,7 @@ export function LiveShell({ hybridMints = [], hybridExecution = false }: { hybri
       target="_blank" rel="noopener">View confirmed transaction ↗</a>
   );
   const controls = { state, disabled: disabled || hybridMode, review: terminal.startReview, receipt: terminal.receipt };
-  const status = wallet.error || terminal.feedback?.text || (terminal.pending ? "Checking the previous transaction…" : "");
+  const status = wallet.error || (!hybridMode && terminal.feedback?.text) || (terminal.pending ? "Checking the previous transaction…" : "");
   const canDismiss = !wallet.error && !terminal.pending && !terminal.busy && terminal.feedback?.tone === "success";
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [noticeHovered, setNoticeHovered] = useState(false);
@@ -296,7 +297,7 @@ export function LiveShell({ hybridMints = [], hybridExecution = false }: { hybri
             session: state?.pilot ? "Devnet 100× pilot · test SOL only" : state?.secondaryPilot ? "Devnet pilot · test SOL only" : state?.session?.active && state.session.expires > state.slot ? "Active grant · wallet signing" : "Wallet signing",
             walletActions: owner ? <MarginControls key={`${terminal.mint}:${owner}`} {...controls} /> : undefined,
           }} />
-        <Landing active={view === "landing"} navigate={navigate} live />
+        <Landing active={view === "landing"} navigate={navigate} live hybrid={hybridMints.length>0} />
         <Markets liveMarketCap active={view === "markets"} navigate={navigate} markets={markets} onTrade={selectMarket} />
         <Vaults active={view === "vaults"} navigate={navigate} example={vault} marketLabel={marketLabel}
           status={stale ? "Reconnecting" : !state ? "Unavailable" : lpLocked ? "Locked" : "Open"}
