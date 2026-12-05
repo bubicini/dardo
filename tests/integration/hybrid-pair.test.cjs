@@ -60,11 +60,11 @@ test("H3.0 escrow, atomic paired/residual fill, consent, cancellation and zero-s
  // a is maker (short), b is taker (long).
  const traderFor=u=>derive("hybrid-trader",master,u.publicKey);
  const orderAddress=n=>derive("hybrid-order",traderFor(a),bn(n).toArrayLike(Buffer,"le",8));
- const pairAddress=n=>derive("hybrid-pair",orderAddress(n));
+ const pairAddress=(n,u=b,tn=n===3?2:0)=>derive("hybrid-pair",orderAddress(n),u.publicKey,bn(tn).toArrayLike(Buffer,"le",8));
  const terms=(n,extra={})=>({nonce:bn(n),makerSide:short,makerMargin:bn(S),makerLeverage:100,takerMargin:bn(S),takerLeverage:100,makerCap:bn(S),takerCap:bn(S),limitPrice:bn(P),expiresAtSlot:bn(1000),atomicCloseConsent:true,...extra});
  const placeAccounts=(n,m=m1)=>({config,master,bucket:m.bucket,policy:m.policy,book:m.book,feed:m.feed,trader:traderFor(a),order:orderAddress(n),maker:a.publicKey,systemProgram});
  const cancelAccounts=(n,actor=a)=>({order:orderAddress(n),maker:a.publicKey,actor:actor.publicKey});
- const fillAccounts=(n,m=m1,u=b)=>({config,master,bucket:m.bucket,policy:m.policy,book:m.book,feed:m.feed,marginVault,treasury,trader:traderFor(u),order:orderAddress(n),pair:pairAddress(n),maker:a.publicKey,taker:u.publicKey,systemProgram});
+ const fillAccounts=(n,m=m1,u=b,tn=n===3?2:0)=>({config,master,bucket:m.bucket,policy:m.policy,book:m.book,feed:m.feed,marginVault,treasury,trader:traderFor(u),order:orderAddress(n),pair:pairAddress(n,u,tn),maker:a.publicKey,taker:u.publicKey,systemProgram});
  const finishPair=(n,actor=b)=>({config,master,bucket:m1.bucket,book:m1.book,feed:m1.feed,marginVault,treasury,pair:pairAddress(n),maker:a.publicKey,taker:b.publicKey,actor:actor.publicKey});
  const fillArgs=(n,consent=true,cap=S)=>[intent(n),bn(cap),consent];
  const txMany=async(signer,instructions)=>{

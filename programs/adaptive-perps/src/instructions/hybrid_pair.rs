@@ -1,4 +1,4 @@
-//! H3.0: one fully funded resting order, one exact bilateral fill.
+//! H3.1: fully funded resting order, exact proportional bilateral fills.
 //! No implicit netting of independent positions; no LP profit obligation.
 use anchor_lang::prelude::*;
 use crate::{math::{self,pnl::{Position,Side},fixed_point::{mul_div,Rounding}},
@@ -62,24 +62,54 @@ pub fn cancel_hybrid_order(ctx:Context<CancelHybridOrder>)->Result<()>{
     // Anchor closes the escrow to its immutable maker, returning rent and
     // all unused collateral/fees. Cancellation never requires an oracle.
 }
+// Exact proportions only: no silent rounding of either participant's margin
+// or maximum profit. Reject a split if its two rounded fees need more escrow.
+fn split_terms(t:PairOrderTerms,total:u64,fill:u64,entry:u128)->Result<(PairOrderTerms,Option<PairOrderTerms>,u64,u64)> {
+    let (n,fee)=economics(&t,entry)?;
+    require!(n==total && fill>0 && fill<=total,HybridError::InvalidPair);
+    if fill==total{return Ok((t,None,fee,0));}
+    let exact=|v:u64|->Result<u64>{
+        let product=u128::from(v)*u128::from(fill);
+        require!(product%u128::from(total)==0,HybridError::InvalidPair);
+        u64::try_from(product/u128::from(total)).map_err(|_|error!(HybridError::Arithmetic))
+    };
+    let a=PairOrderTerms{maker_margin:exact(t.maker_margin)?,taker_margin:exact(t.taker_margin)?,
+        maker_cap:exact(t.maker_cap)?,taker_cap:exact(t.taker_cap)?,..t};
+    let b=PairOrderTerms{maker_margin:sub(t.maker_margin,a.maker_margin)?,taker_margin:sub(t.taker_margin,a.taker_margin)?,
+        maker_cap:sub(t.maker_cap,a.maker_cap)?,taker_cap:sub(t.taker_cap,a.taker_cap)?,..t};
+    let (an,af)=economics(&a,entry)?;let (bn,bf)=economics(&b,entry)?;
+    require!(an==fill && bn==total-fill && add(af,bf)?==fee,HybridError::InvalidPair);
+    Ok((a,Some(b),af,bf))
+}
+
 pub fn fill_hybrid_order(ctx:Context<FillHybridOrder>,intent:OpenIntent,expected_cap:u64,accept_co_close:bool)->Result<()>{
+    let fill=ctx.accounts.order.notional;
+    fill_order(ctx,intent,expected_cap,accept_co_close,fill)
+}
+pub fn fill_hybrid_order_partial(ctx:Context<FillHybridOrder>,intent:OpenIntent,expected_cap:u64,accept_co_close:bool,fill_notional:u64)->Result<()>{
+    fill_order(ctx,intent,expected_cap,accept_co_close,fill_notional)
+}
+fn fill_order(ctx:Context<FillHybridOrder>,intent:OpenIntent,expected_cap:u64,accept_co_close:bool,fill_notional:u64)->Result<()>{
     enabled()?;
     let a=ctx.accounts;
     verify(&a.master,&a.margin_vault,&a.treasury,&a.bucket)?;
-    let t=a.order.terms;
+    let original=a.order.terms;
     require!(accept_co_close,HybridError::InvalidPair);
     require_keys_neq!(a.maker.key(),a.taker.key(),HybridError::InvalidPair);
     require!(a.trader.next_nonce==intent.nonce,CustodyError::WrongNonce);
-    require!(Clock::get()?.slot<t.expires_at_slot,CustodyError::QuoteExpired);
+    require!(Clock::get()?.slot<original.expires_at_slot,CustodyError::QuoteExpired);
     let p=priced(&a.feed.to_account_info(),&a.book,true,Some((intent.sequence,intent.expires_at_slot)))?;
     p.require_independent_actor(a.maker.key())?;
     p.require_independent_actor(a.taker.key())?;
+    let total=a.order.notional;
+    let (t,remainder,f,remaining_fee)=split_terms(original,total,fill_notional,p.mark)?;
+    require!(add(f,remaining_fee)?==a.order.fee,HybridError::InvalidPair);
     let opposite=match t.maker_side{TradeSide::Long=>TradeSide::Short,TradeSide::Short=>TradeSide::Long};
     require!(within(t.maker_side,p.mark,t.limit_price)&&within(opposite,p.mark,intent.limit_price)&&expected_cap==t.taker_cap,CustodyError::QuoteLimit);
-    let (n,f)=economics(&t,p.mark)?;
-    require!(n==a.order.notional && f==a.order.fee && f<=intent.max_open_fee, CustodyError::QuoteLimit);
+    let n=fill_notional;
+    require!(f<=intent.max_open_fee, CustodyError::QuoteLimit);
     check_entry(&a.config,&a.master,&a.bucket,&a.book,&a.policy,&p,&t,n)?;
-    backed(&a.order.to_account_info(),add(t.maker_margin,f)?)?;
+    backed(&a.order.to_account_info(),add(original.maker_margin,a.order.fee)?)?;
     let margin=a.margin_vault.to_account_info();let master=a.master.to_account_info();let treasury=a.treasury.to_account_info();
     let escrow=a.order.to_account_info();
     let lp_fee=f/2;let tr_fee=sub(f,lp_fee)?;
@@ -104,6 +134,16 @@ pub fn fill_hybrid_order(ctx:Context<FillHybridOrder>,intent:OpenIntent,expected
     a.trader.next_nonce=add(a.trader.next_nonce,1)?;
     a.pair.set_inner(HybridPair{bucket:a.bucket.key(),order:a.order.key(),maker:a.maker.key(),taker:a.taker.key(),
         terms:t,taker_nonce:intent.nonce,entry:p.mark,notional:n,fee:f,bump:ctx.bumps.pair});
+    if let Some(rest)=remainder{
+        a.order.terms=rest;
+        a.order.notional=sub(total,n)?;
+        a.order.fee=remaining_fee;
+        backed(&a.order.to_account_info(),add(rest.maker_margin,remaining_fee)?)?;
+    }else{
+        // Close only after all CPIs/direct transfers, refund rent and any
+        // unsolicited surplus exclusively to the original maker.
+        a.order.close(a.maker.to_account_info())?;
+    }
     verify(&a.master,&a.margin_vault,&a.treasury,&a.bucket)?;
     emit!(HybridPairOpened{bucket:a.bucket.key(),pair:a.pair.key(),maker:a.maker.key(),taker:a.taker.key(),
         notional:n,entry:p.mark,maker_cap:t.maker_cap,taker_cap:t.taker_cap});
@@ -201,6 +241,7 @@ pub struct CancelHybridOrder<'info>{
     pub actor:Signer<'info>,
 }
 #[derive(Accounts)]
+#[instruction(intent:OpenIntent)]
 pub struct FillHybridOrder<'info>{
     #[account(seeds=[CONFIG_SEED],bump=config.bump)]
     pub config:Box<Account<'info,GlobalConfig>>,
@@ -220,9 +261,9 @@ pub struct FillHybridOrder<'info>{
     pub treasury:Box<Account<'info,HybridTreasury>>,
     #[account(mut,seeds=[HYBRID_TRADER,master.key().as_ref(),taker.key().as_ref()],bump=trader.bump,has_one=master,constraint=trader.owner==taker.key())]
     pub trader:Box<Account<'info,HybridTrader>>,
-    #[account(mut,close=maker,seeds=[HYBRID_ORDER,order.trader.as_ref(),&order.terms.nonce.to_le_bytes()],bump=order.bump,has_one=maker,has_one=bucket)]
+    #[account(mut,seeds=[HYBRID_ORDER,order.trader.as_ref(),&order.terms.nonce.to_le_bytes()],bump=order.bump,has_one=maker,has_one=bucket)]
     pub order:Box<Account<'info,HybridOrder>>,
-    #[account(init,payer=taker,space=8+HybridPair::INIT_SPACE,seeds=[HYBRID_PAIR,order.key().as_ref()],bump)]
+    #[account(init,payer=taker,space=8+HybridPair::INIT_SPACE,seeds=[HYBRID_PAIR,order.key().as_ref(),taker.key().as_ref(),&intent.nonce.to_le_bytes()],bump)]
     pub pair:Box<Account<'info,HybridPair>>,
     /// CHECK: bound immutable maker; receives unused order rent.
     #[account(mut)]
@@ -247,7 +288,7 @@ pub struct FinishHybridPair<'info>{
     pub margin_vault:Box<Account<'info,HybridMarginVault>>,
     #[account(mut,seeds=[HYBRID_TREASURY,master.key().as_ref()],bump=treasury.bump,has_one=master)]
     pub treasury:Box<Account<'info,HybridTreasury>>,
-    #[account(mut,close=taker,seeds=[HYBRID_PAIR,pair.order.as_ref()],bump=pair.bump,has_one=bucket,has_one=maker,has_one=taker)]
+    #[account(mut,close=taker,seeds=[HYBRID_PAIR,pair.order.as_ref(),pair.taker.as_ref(),&pair.taker_nonce.to_le_bytes()],bump=pair.bump,has_one=bucket,has_one=maker,has_one=taker)]
     pub pair:Box<Account<'info,HybridPair>>,
     /// CHECK: immutable recipient bound by pair.
     #[account(mut)]
@@ -261,6 +302,23 @@ pub struct FinishHybridPair<'info>{
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn exact_split_preserves_caps_and_escrow(){
+        let s=1_000_000_000u64;let p=1_000_000_000u128;
+        let t=PairOrderTerms{nonce:0,maker_side:TradeSide::Short,maker_margin:s,maker_leverage:100,
+            taker_margin:s,taker_leverage:100,maker_cap:s,taker_cap:s,limit_price:p,expires_at_slot:100,atomic_close_consent:true};
+        let (a,b,f,g)=split_terms(t,100*s,40*s,p).unwrap();
+        let b=b.unwrap();
+        assert_eq!(a.maker_margin+b.maker_margin,s);
+        assert_eq!(a.taker_cap+b.taker_cap,s);
+        assert_eq!(f+g,60_000_000);
+        assert!(split_terms(t,100*s,40*s+1,p).is_err());
+        assert!(split_terms(t,100*s,100*s-100,p).is_err());
+        assert!(split_terms(t,100*s,0,p).is_err());
+        let tiny=PairOrderTerms{maker_leverage:1,taker_leverage:1,maker_margin:20_000_002,taker_margin:20_000_002,
+            maker_cap:20_000_002,taker_cap:20_000_002,..t};
+        assert!(split_terms(tiny,20_000_002,10_000_001,p).is_err()); // two ceil fees exceed original
+    }
     #[test]
     fn pair_conserves_even_with_gap_and_rounding(){
         let s=1_000_000_000;let entry=1_000_000_000u128;

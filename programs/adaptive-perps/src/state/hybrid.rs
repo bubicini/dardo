@@ -186,7 +186,7 @@ pub const HYBRID_PAIR: &[u8] = b"hybrid-pair";
 
 /// Entire bilateral contract is committed by the maker. Taker signs the
 /// immutable order address and its own price, fee, nonce and cap limits.
-/// Both sides explicitly accept atomic co-close; no partial fill in H3.0.
+/// Both sides explicitly accept atomic co-close; H3.1 supports exact proportional partials.
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, InitSpace)]
 pub struct PairOrderTerms {
     pub nonce: u64,
