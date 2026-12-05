@@ -16,7 +16,7 @@ function base58(bytes){
  for(const b of bytes){if(b!==0)break;out="1"+out;}
  return out;
 }
-function configHash(manifest,actor,approval){
+export function configHash(manifest,actor,approval){
  const source=s=>({pool:s.pool.toBase58(),program:s.program.toBase58(),publisher:s.publisher.toBase58(),createdAt:String(s.createdAt),...(s.evidenceHash?{evidenceHash:s.evidenceHash}:{})});
  const deployment=manifest.deployment;
  const config={approval:{id:approval.id,expiresAt:approval.expiresAt,budgetLamports:approval.budgetLamports,mode:approval.mode},actor:actor.toBase58(),deployment:{slot:deployment.slot,authority:deployment.authority,elfLength:deployment.elfLength,capacity:deployment.capacity,elfSha:deployment.elfSha},markets:manifest.markets.map(m=>({mint:m.mint.toBase58(),mode:m.mode,pilot:m.pilot,primary:source(m.primary),...(m.secondary?{secondary:source(m.secondary)}:{})})),allowedOwners:[...manifest.allowedOwners].sort()};
