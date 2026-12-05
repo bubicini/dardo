@@ -63,6 +63,8 @@ pub fn activate_hybrid_bucket(ctx: Context<ActivateHybridBucket>, limits: Profit
     enabled()?;
     let a = ctx.accounts;
     verify_master(&a.master)?;
+    require!(!a.book.active && a.book.reserved == 0 && a.book.long_oi == 0 && a.book.short_oi == 0,
+        CustodyError::RiskLimit);
     require!(!a.bucket.active && a.bucket.reserved == 0 && a.bucket.long_oi == 0 && a.bucket.short_oi == 0 &&
         policy_fits(&a.bucket, &limits) && limits.max_leverage <= a.config.max_leverage.min(a.book.max_leverage) &&
         limits.max_total_reserved <= a.master.capital.checked_sub(a.master.protected_floor).ok_or(HybridError::ProtectedCapacity)?,
@@ -100,6 +102,8 @@ pub fn open_hybrid_position(ctx: Context<OpenHybridPosition>, side:TradeSide, ma
     let a=ctx.accounts;
     verify(&a.master,&a.margin_vault,&a.treasury,&a.bucket)?;
     require!(a.bucket.active,CustodyError::MarketPaused);
+    // Do not admit new hybrid risk while the legacy route is active or exposed.
+    require!(!a.book.active && a.book.reserved == 0 && a.book.long_oi == 0 && a.book.short_oi == 0,CustodyError::RiskLimit);
     require!(a.trader.next_nonce==intent.nonce,CustodyError::WrongNonce);
     require!(margin>=MIN_MARGIN,CustodyError::InvalidAmount);
     let p=priced(&a.feed.to_account_info(),&a.book,true,Some((intent.sequence,intent.expires_at_slot)))?;
