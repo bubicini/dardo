@@ -247,6 +247,12 @@ pub mod adaptive_perps {
         instructions::hybrid_trade::renew_hybrid_risk_v2(ctx)
     }
 
+    pub fn expand_hybrid_risk_v2(ctx:Context<ExpandHybridRiskV2>,expected_digest:[u8;32],expected_expiry:u64,
+        new_digest:[u8;32],new_limits:ProfitLimits,stress_position_notional:u64,stress_gross_oi:u64,expires_at_slot:u64)->Result<()> {
+        instructions::hybrid_trade::expand_hybrid_risk_v2(ctx,expected_digest,expected_expiry,new_digest,new_limits,
+            stress_position_notional,stress_gross_oi,expires_at_slot)
+    }
+
     pub fn activate_hybrid_bucket(ctx: Context<ActivateHybridBucket>, limits: ProfitLimits) -> Result<()> {
         instructions::hybrid_trade::activate_hybrid_bucket(ctx, limits)
     }
