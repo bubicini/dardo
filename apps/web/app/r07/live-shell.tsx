@@ -23,7 +23,7 @@ import { walletPicker } from "./live/wallet-picker";
 import { DEFAULT_MINT } from "./live/devnet";
 import { TCG_MINT } from "./live/tcg-pilot";
 import { useCatalog } from "./live/market-data";
-import { useCommercialCaps, capText, markCap } from "./live/commercial-caps";
+import { nativePriceText } from "./live/commercial-caps";
 import type { PreviewMarket } from "./preview/fixtures";
 import "./r07.css";
 
@@ -33,8 +33,7 @@ export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnl
   const { view, navigate } = useNavigation();
   const terminal = useTerminal(hybridOnly ? hybridMints[0] : undefined);
   const catalog = useCatalog(terminal.mint);
-  const commercial = useCommercialCaps();
-  const capBasis = commercial.find(row => row.mint === terminal.mint);
+
   const [selected, setSelected] = useState<PreviewMarket | null>(null);
   const hybridMode = hybridMints.includes(terminal.mint);
   const [hybridInventory,setHybridInventory]=useState<HybridInventory|null>(null);
@@ -73,10 +72,10 @@ export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnl
     color: "",
     watch: false,
   };
-  const discovery = [...catalog.markets, ...commercial.filter(c => !catalog.markets.some(t => t.mint === c.mint))];
+  const discovery = catalog.markets;
   const marketRows: PreviewMarket[] = [registered, ...discovery.filter(token => token.mint !== executionMint).map(token => ({
     mint: token.mint, symbol: token.symbol, name: token.name, watchOnly: hybridOnly || !catalog.configured.includes(token.mint), watch: false,
-    price: capText(commercial.find(c => c.mint === token.mint)?.marketCapUsd), change: "—", max: 0, color: "",
+    price: nativePriceText(token.reference?.price), change: "—", max: 0, color: "",
   }))];
   for (const mint of [...new Set([...catalog.configured, ...hybridMints])]) {
     if (!marketRows.some(row => row.mint === mint)) marketRows.push({
@@ -86,12 +85,12 @@ export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnl
   for (const row of marketRows) if (row.mint && hybridMints.includes(row.mint)) row.watchOnly = false;
   if(hybridOnly) for(const row of marketRows) if(!row.mint || !hybridMints.includes(row.mint)) row.watchOnly=true;
   const market = { ...(marketRows.find(row => row.mint === terminal.mint) ?? selected ?? registered),
-    price: capBasis ? capText(capBasis.marketCapUsd) : "—",
+    price: nativePriceText(hybridSummary?.mark ?? catalog.markets.find(t=>t.mint===terminal.mint)?.reference?.price),
     max: hybridMode ? hybridSummary?.riskCap??0 : state && !stale && state.active && state.oracle.status === "Active" && reserveExhausted && state.profitPolicy
       ? Math.min(state.cap, state.profitPolicy.maxLeverage)
       : marketCapacity ? Math.max(availableLeverage(marketCapacity, "long", 0n), availableLeverage(marketCapacity, "short", 0n)) : 0,
   };
-  const markets = marketRows.map(row => row.mint === market.mint ? market : { ...row, price: capText(commercial.find(c => c.mint === row.mint)?.marketCapUsd) });
+  const markets = marketRows.map(row => row.mint === market.mint ? market : row);
   const marketLabel = `${market.symbol} / SOL`;
   function selectMarket(mint: string) {
     const next = markets.find(row => row.mint === mint);
@@ -128,8 +127,8 @@ export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnl
         action: stale ? "Reconnecting…" : !state.walletSol || (budget !== null && (!budget.canPayOverhead || values.shortfall > budget.walletSpendable)) ? "Insufficient wallet SOL" :
           terminal.pending ? "Transaction pending" : `Open ${side === "long" ? "Long" : "Short"}`,
         notional: compactSol(values.notional), loss: compactSol(margin + values.openFee), profit: compactSol(values.reserve),
-        liquidation: values.liquidation > 0n && values.liquidation <= PRICE_MAX ? capText(markCap(values.liquidation, capBasis)) : "Unreachable",
-        capPrice: values.capPrice > 0n && values.capPrice <= PRICE_MAX ? capText(markCap(values.capPrice, capBasis)) : "Unreachable",
+        liquidation: values.liquidation > 0n && values.liquidation <= PRICE_MAX ? nativePriceText(values.liquidation) : "Unreachable",
+        capPrice: values.capPrice > 0n && values.capPrice <= PRICE_MAX ? nativePriceText(values.capPrice) : "Unreachable",
         fee: `${compactSol(values.openFee, false)} / ${compactSol(values.closeFee)}`,
         totalFee: compactSol(values.openFee + values.closeFee),
       };
@@ -180,7 +179,7 @@ export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnl
     if (usableMark) pnl = compactSol(positionQuote(state!, position).pnl);
     return {
       id: String(position.nonce), market: marketLabel, side: position.side.toUpperCase(),
-      size: compactSol(position.notional), entry: capText(markCap(position.entry, capBasis)), pnl,
+      size: compactSol(position.notional), entry: nativePriceText(position.entry), pnl,
       disabled: disabled || !usableMark || !state?.walletSol || owner === state.oraclePublisher,
       reason: stale ? "Waiting for verified Devnet data" : !usableMark ? health : undefined,
       close: () => void terminal.startReview({ kind: "close", nonce: position.nonce }),
@@ -280,7 +279,7 @@ export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnl
           health={hybridMode ? (hybridSnapshot?.oracleStatus ?? (hybridExecution ? "Private Devnet" : "Private review")) : watchOnly ? "Watch only" : health} watchOnly={watchOnly}
           hybridMode={hybridMode} hybridTicket={hybridMode ? <HybridReviewTicket active={view==="trade"} onMarket={setHybridInventory} marketLabel={marketLabel} entryLabel={price=>capBasis?capText(markCap(price,capBasis)):formatUnits(price,18)+" SOL"} allowExecution={hybridExecution} key={terminal.mint} mint={terminal.mint} session={wallet.session} assertCurrent={wallet.assertCurrent} connect={() => setPicking(true)} disabled={terminal.busy || terminal.pending || wallet.switching} /> : undefined}
           picker={{ active: view === "trade", market, markets, onSelect: selectMarket, onResolve: catalog.resolve, lookup: catalog.lookup }}
-          nativeChart={<NativeChart key={market.mint} mint={market.mint ?? executionMint} active={view === "trade"} overlays={overlays} marks={state?.oracleMarks} markStatus={stale ? "Stale" : state?.oracle.status} capBasis={capBasis} />}
+          nativeChart={<NativeChart key={market.mint} mint={market.mint ?? executionMint} active={view === "trade"} overlays={overlays} marks={state?.oracleMarks} markStatus={stale ? "Stale" : state?.oracle.status} />}
           chart={{ active: view === "trade", market, candles: [], depthRows: [],
             liveDepth: usableMark ? compactSol(state.oracle.depth) : "Unavailable", onRisk: () => navigate("risk") }}
           positions={{ live: { rows: positions, stale, empty: !owner ? "Connect a wallet to view positions" :
@@ -309,7 +308,7 @@ export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnl
             latestReceipt: latestActivity ? <a className="latest-receipt" href={`https://explorer.solana.com/tx/${latestActivity.signature}?cluster=devnet`}
               target="_blank" rel="noopener noreferrer">Latest receipt ↗</a> : undefined } }}
           ticket={{
-            marketCap: true, side, margin: input, available: budget ? compactSol(budget.available) : "—",
+            marketCap: false, side, margin: input, available: budget ? compactSol(budget.available) : "—",
             availableLabel: "Available", availableHint: "Wallet SOL and any free trading balance, after estimated account rent and maximum network fee. Opening fees apply.",
             leverage, limit, quote, onSide: setSide, onMargin: setInput, onLeverage: setLeverage,
             capacityReserved: reserveExhausted && !stale && state?.active && state.oracle.status === "Active",
