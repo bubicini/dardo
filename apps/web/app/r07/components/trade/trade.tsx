@@ -34,9 +34,9 @@ export function Trade({
           <section className="panel">
             <div className="market-header">
               <MarketPicker {...picker} />
-              {!watchOnly && <div className="stats">
+              <div className="stats">
                 <div className="stat mark">
-                  <div className="label">{nativeChart ? "Oracle mark · SOL" : "Mark price · SOL"}</div>
+                  <div className="label">{nativeChart ? "Market cap · USD" : "Mark price · SOL"}</div>
                   <b className="mono" id="markPrice">
                     {market.price}
                   </b>
@@ -55,7 +55,7 @@ export function Trade({
                   <div className="label">Max leverage</div>
                   <b id="maxLev">{market.max ? `${market.max}×` : "—"}</b>
                 </div>
-              </div>}
+              </div>
               <span className="market-health" data-health={watchOnly || health === "Active" ? "active" : /^stale|warmup|reduce only|reading/i.test(health) ? "warning" : "error"}>
                 <i className="dot" /> {health}
               </span>

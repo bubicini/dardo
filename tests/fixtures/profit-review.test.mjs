@@ -78,19 +78,21 @@ import {TCG_LIMITS,isTcgPolicy} from "../../apps/web/app/r07/live/tcg-pilot.ts";
 test("TCG consent is exact and explicit reserves share the isolated budget",()=>{
  assert.equal(isTcgPolicy(TCG_LIMITS),true);assert.equal(isTcgPolicy({...TCG_LIMITS,maxLeverage:100}),false);
  const s={...state,secondaryPilot:true,profitPolicy:TCG_LIMITS,capital:100000000n,oracle:{...state.oracle,depth:3108763741n}};
- const q=openQuote(s,"long",1000000n,10);assert.equal(q.reserve,10000000n);assert.equal(q.notional,10000000n);
- assert.throws(()=>openQuote(s,"long",1000000n,25),/risk/i);
+ const q=openQuote(s,"long",10000000n,10);assert.equal(q.reserve,100000000n);assert.equal(q.notional,100000000n);
+ assert.throws(()=>openQuote(s,"long",10000000n,25),/risk/i);
 });
 
 test("fresh funded wallet: risk policy blocks high volatility even at 1x; not a deposit requirement",()=>{
  const policy={...p,maxPositionReserve:800000000n,maxTotalReserved:800000000n,maxPositionNotional:10n*SOL,maxGrossOi:20n*SOL,maxSkew:10n*SOL,minDepth:10n*SOL,minAge:2592000n,maxVolatility:25n,maxLeverage:100};
  const healthy={...state,pilot:true,cap:10,capital:2n*SOL,profitPolicy:policy,margin:null,walletSol:SOL,
    oracle:{...state.oracle,depth:65n*SOL,age:3000000n,volatility:25n}};
- assert.equal(availableLeverage(healthy,"long",SOL/1000n),10);
- assert.ok(openQuote(healthy,"long",SOL/1000n,2).shortfall>0n);
+ assert.equal(availableLeverage(healthy,"long",SOL/100n),10);
+ assert.ok(openQuote(healthy,"long",SOL/100n,2).shortfall>0n);
  const volatile={...healthy,oracle:{...healthy.oracle,volatility:26n}};
- assert.equal(availableLeverage(volatile,"long",SOL/1000n),0);
+ assert.equal(availableLeverage(volatile,"long",SOL/100n),0);
  assert.equal(openingBlocker(volatile,1),"Volatility limit · new entries paused");
- assert.throws(()=>openQuote(volatile,"long",SOL/1000n,1),/Volatility limit/);
+ assert.throws(()=>openQuote(volatile,"long",SOL/100n,1),/Volatility limit/);
  assert.equal(openingBlocker({...healthy,oracle:{...healthy.oracle,depth:policy.minDepth-1n}},1),"Liquidity below risk minimum");
 });
+
+test("product minimum is symmetric and display precision never changes lamports",()=>{for(const side of ["long","short"]){assert.throws(()=>openQuote(state,side,9999999n,1),/Minimum margin 0.01 SOL/);assert.equal(openQuote(state,side,10000000n,1).margin,10000000n);}});

@@ -20,7 +20,7 @@ try{
  assert(s.pilot&&s.profitPolicy&&s.terms.cap===0n,"pilot-policy-missing");
  // Capacity projection only; no invented wallet balance shown or used for signing.
  const projection={...s,margin:{free:(1n<<64n)-1n,locked:0n,nonce:0n}};
- const margin=1000000n;
+ const margin=10000000n;
  const long=availableLeverage(projection,"long",margin),short=availableLeverage(projection,"short",margin);
  emit("WALLET_FIRST_ENTRY_RISK",{market:s.market,active:s.active,oracle:s.oracle,policy:s.profitPolicy,capital:s.capital,reserved:s.reserved,longOi:s.longOi,shortOi:s.shortOi,sourceCap:s.cap,testMarginLamports:margin,longMaxLeverage:long,shortMaxLeverage:short,blocker:long||short?null:openingBlocker(s,1),volatilityLimitExceeded:s.oracle.volatility>s.profitPolicy.maxVolatility,executionAuthorized:false});
 }catch(e){emit("WALLET_FIRST_ENTRY_RISK_BLOCKED",{reason:e instanceof assert.AssertionError?String(e.message).split("\n")[0]:"rpc-or-runtime-check-failed"});process.exitCode=1;}

@@ -92,9 +92,8 @@ export function Header({
             onClick={() => connected ? setOpen(value => !value) : onWallet()}
           >
             {connected ? <>
-              <span className="wallet-account-balance">{wallet?.balance?.compact ?? "— SOL"}</span>
-              <span className="wallet-account-provider">{wallet?.name ?? "Wallet"}</span>
-              <svg className="wallet-account-caret" aria-hidden="true" viewBox="0 0 12 12" fill="none"><path d="m3 4.5 3 3 3-3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
+              <span className="wallet-account-balance">{wallet?.balance?.compact ?? "—"}</span>
+              <svg className="wallet-solana-mark" aria-hidden="true" viewBox="0 0 397.7 311.7" fill="#060607"><path d="M64.6 237.9a13 13 0 0 1 9.2-3.8h317.4a6.5 6.5 0 0 1 4.6 11.1l-62.7 62.7a13 13 0 0 1-9.2 3.8H6.5a6.5 6.5 0 0 1-4.6-11.1zM64.6 3.8A13 13 0 0 1 73.8 0h317.4a6.5 6.5 0 0 1 4.6 11.1l-62.7 62.7a13 13 0 0 1-9.2 3.8H6.5a6.5 6.5 0 0 1-4.6-11.1zM333.1 120.1a13 13 0 0 0-9.2-3.8H6.5a6.5 6.5 0 0 0-4.6 11.1l62.7 62.7a13 13 0 0 0 9.2 3.8h317.4a6.5 6.5 0 0 0 4.6-11.1z"/></svg>
             </> : "Connect wallet"}
           </button>
           {connected && open && address && <div className="wallet-account-menu" id={panelId} role="region" aria-label="Wallet account">

@@ -11,7 +11,7 @@ import { Protocol } from "./components/protocol/protocol";
 import { Trade } from "./components/trade/trade";
 import { NativeChart } from "./components/trade/native-chart";
 import { Vaults } from "./components/vaults/vaults";
-import { amount, availableLeverage, formatUnits, liquidationLevel, marginRange, openQuote, poolLocked, positionQuote, price, sol } from "./live/admission";
+import { amount, availableLeverage, compactSol, formatUnits, liquidationLevel, marginRange, openQuote, poolLocked, positionQuote } from "./live/admission";
 import { LpControls, MarginControls } from "./live/controls";
 import { walletOpeningBudget } from "./live/wallet-opening-budget";
 import { useTerminal } from "./live/use-terminal";
@@ -20,6 +20,7 @@ import { walletPicker } from "./live/wallet-picker";
 import { DEFAULT_MINT } from "./live/devnet";
 import { TCG_MINT } from "./live/tcg-pilot";
 import { useCatalog } from "./live/market-data";
+import { useCommercialCaps, capText, markCap } from "./live/commercial-caps";
 import type { PreviewMarket } from "./preview/fixtures";
 import "./r07.css";
 
@@ -29,6 +30,8 @@ export function LiveShell() {
   const { view, navigate } = useNavigation();
   const terminal = useTerminal();
   const catalog = useCatalog(terminal.mint);
+  const commercial = useCommercialCaps();
+  const capBasis = commercial.find(row => row.mint === terminal.mint);
   const [selected, setSelected] = useState<PreviewMarket | null>(null);
   const watchOnly = selected !== null && !catalog.configured.includes(selected.mint ?? "");
   const [picking, setPicking] = useState(false);
@@ -61,9 +64,10 @@ export function LiveShell() {
     color: "",
     watch: false,
   };
-  const marketRows: PreviewMarket[] = [registered, ...catalog.markets.filter(token => token.mint !== executionMint).map(token => ({
+  const discovery = [...catalog.markets, ...commercial.filter(c => !catalog.markets.some(t => t.mint === c.mint))];
+  const marketRows: PreviewMarket[] = [registered, ...discovery.filter(token => token.mint !== executionMint).map(token => ({
     mint: token.mint, symbol: token.symbol, name: token.name, watchOnly: !catalog.configured.includes(token.mint), watch: false,
-    price: "—", change: "—", max: 0, color: "",
+    price: capText(commercial.find(c => c.mint === token.mint)?.marketCapUsd), change: "—", max: 0, color: "",
   }))];
   for (const mint of catalog.configured) {
     if (!marketRows.some(row => row.mint === mint)) marketRows.push({
@@ -71,12 +75,12 @@ export function LiveShell() {
     });
   }
   const market = { ...(marketRows.find(row => row.mint === terminal.mint) ?? selected ?? registered),
-    price: usableMark ? price(state.oracle.mark) : "—",
+    price: capBasis ? capText(capBasis.marketCapUsd) : "—",
     max: state && !stale && state.active && state.oracle.status === "Active" && reserveExhausted && state.profitPolicy
       ? Math.min(state.cap, state.profitPolicy.maxLeverage)
       : marketCapacity ? Math.max(availableLeverage(marketCapacity, "long", 0n), availableLeverage(marketCapacity, "short", 0n)) : 0,
   };
-  const markets = marketRows.map(row => row.mint === market.mint ? market : row);
+  const markets = marketRows.map(row => row.mint === market.mint ? market : { ...row, price: capText(commercial.find(c => c.mint === row.mint)?.marketCapUsd) });
   const marketLabel = `${market.symbol} / SOL`;
   function selectMarket(mint: string) {
     const next = markets.find(row => row.mint === mint);
@@ -93,12 +97,12 @@ export function LiveShell() {
   const ratio = state?.capital ? state.reserved * 1000n / state.capital : 0n;
   const vault = {
     market: state ? marketLabel : "Market unavailable",
-    capital: state ? formatUnits(state.capital, 9) : "—",
-    reserved: state ? sol(state.reserved) : "—",
-    unreserved: state ? sol(state.capital - state.reserved) : "—",
+    capital: state ? compactSol(state.capital, false) : "—",
+    reserved: state ? compactSol(state.reserved) : "—",
+    unreserved: state ? compactSol(state.capital - state.reserved) : "—",
     allocationWidth: `${formatUnits(ratio, 1)}%`,
     utilization: state?.capital ? `${formatUnits(ratio, 1)}%` : "—",
-    withdrawable: shareValue === null ? "—" : sol(lpLocked ? 0n : shareValue),
+    withdrawable: shareValue === null ? "—" : compactSol(lpLocked ? 0n : shareValue),
   };
   let quote = {
     action: noData, disabled: true, notional: "—", liquidation: "—", capPrice: "—",
@@ -112,11 +116,11 @@ export function LiveShell() {
         disabled: disabled || !state.walletSol || (budget !== null && (!budget.canPayOverhead || values.shortfall > budget.walletSpendable)),
         action: stale ? "Reconnecting…" : !state.walletSol || (budget !== null && (!budget.canPayOverhead || values.shortfall > budget.walletSpendable)) ? "Insufficient wallet SOL" :
           terminal.pending ? "Transaction pending" : `Open ${side === "long" ? "Long" : "Short"}`,
-        notional: sol(values.notional), loss: sol(margin + values.openFee), profit: sol(values.reserve),
-        liquidation: values.liquidation > 0n && values.liquidation <= PRICE_MAX ? price(values.liquidation) : "Unreachable",
-        capPrice: values.capPrice > 0n && values.capPrice <= PRICE_MAX ? price(values.capPrice) : "Unreachable",
-        fee: `${formatUnits(values.openFee, 9)} / ${sol(values.closeFee)}`,
-        totalFee: sol(values.openFee + values.closeFee),
+        notional: compactSol(values.notional), loss: compactSol(margin + values.openFee), profit: compactSol(values.reserve),
+        liquidation: values.liquidation > 0n && values.liquidation <= PRICE_MAX ? capText(markCap(values.liquidation, capBasis)) : "Unreachable",
+        capPrice: values.capPrice > 0n && values.capPrice <= PRICE_MAX ? capText(markCap(values.capPrice, capBasis)) : "Unreachable",
+        fee: `${compactSol(values.openFee, false)} / ${compactSol(values.closeFee)}`,
+        totalFee: compactSol(values.openFee + values.closeFee),
       };
     } catch (error) { quote.action = stale ? "Reconnecting…" : error instanceof Error ? error.message : "Quote unavailable"; }
   }
@@ -145,10 +149,10 @@ export function LiveShell() {
   }) : [];
   const positions = (state?.trades ?? []).map(position => {
     let pnl = "—";
-    if (usableMark) pnl = sol(positionQuote(state!, position).pnl);
+    if (usableMark) pnl = compactSol(positionQuote(state!, position).pnl);
     return {
       id: String(position.nonce), market: marketLabel, side: position.side.toUpperCase(),
-      size: sol(position.notional), entry: price(position.entry), pnl,
+      size: compactSol(position.notional), entry: capText(markCap(position.entry, capBasis)), pnl,
       disabled: disabled || !usableMark || !state?.walletSol || owner === state.oraclePublisher,
       reason: stale ? "Waiting for verified Devnet data" : !usableMark ? health : undefined,
       close: () => void terminal.startReview({ kind: "close", nonce: position.nonce }),
@@ -199,9 +203,8 @@ export function LiveShell() {
   }, [noticeVisible, terminal.receipt]);
   const walletLamports = terminal.walletBalance;
   const walletBalance = walletLamports === null ? null : {
-    exact: sol(walletLamports),
-    compact: walletLamports > 0n && walletLamports < 100000n
-      ? "<0.0001 SOL" : `${formatUnits(walletLamports / 100000n, 4)} SOL`,
+    exact: compactSol(walletLamports),
+    compact: compactSol(walletLamports, false),
   };
   const completed = closedPositions(terminal.activity);
   const paired = new Set(completed.flatMap(row => [row.open.signature, row.close.signature]));
@@ -245,12 +248,12 @@ export function LiveShell() {
             Last verified {new Date(terminal.verifiedAt).toLocaleTimeString()}
           </time>}
         </div>}
-        <Trade active={view === "trade"} openInterest={state ? sol(state.longOi + state.shortOi) : "—"}
+        <Trade active={view === "trade"} openInterest={state ? compactSol(state.longOi + state.shortOi) : "—"}
           health={watchOnly ? "Watch only" : health} watchOnly={watchOnly}
           picker={{ active: view === "trade", market, markets, onSelect: selectMarket, onResolve: catalog.resolve, lookup: catalog.lookup }}
-          nativeChart={<NativeChart key={market.mint} mint={market.mint ?? executionMint} active={view === "trade"} overlays={overlays} marks={state?.oracleMarks} markStatus={stale ? "Stale" : state?.oracle.status} />}
+          nativeChart={<NativeChart key={market.mint} mint={market.mint ?? executionMint} active={view === "trade"} overlays={overlays} marks={state?.oracleMarks} markStatus={stale ? "Stale" : state?.oracle.status} capBasis={capBasis} />}
           chart={{ active: view === "trade", market, candles: [], depthRows: [],
-            liveDepth: usableMark ? sol(state.oracle.depth) : "Unavailable", onRisk: () => navigate("risk") }}
+            liveDepth: usableMark ? compactSol(state.oracle.depth) : "Unavailable", onRisk: () => navigate("risk") }}
           positions={{ live: { rows: positions, stale, empty: !owner ? "Connect a wallet to view positions" :
             !state ? "Positions not verified" : stale ? "No open positions at last verification" : "No open positions",
             history: completed.length || history.length ? <div className="position-history">
@@ -259,8 +262,8 @@ export function LiveShell() {
                 <tbody>{completed.map(row => <tr key={row.close.signature}>
                   <td><span className="history-caption">Market</span><b>{market.symbol}</b><span className="muted"> / SOL</span></td>
                   <td><span className="history-caption">Side</span><b data-side={row.side.toUpperCase()}>{row.side.toUpperCase()} · {row.leverage}×</b></td>
-                  <td><span className="history-caption">Size</span>{sol(row.size)}</td>
-                  <td data-pnl={row.pnl > 0n ? "positive" : row.pnl < 0n ? "negative" : "flat"}><span className="history-caption">Realized PnL</span><span className="history-value">{row.pnl > 0n ? "+" : ""}{sol(row.pnl)}</span></td>
+                  <td><span className="history-caption">Size</span>{compactSol(row.size)}</td>
+                  <td data-pnl={row.pnl > 0n ? "positive" : row.pnl < 0n ? "negative" : "flat"}><span className="history-caption">Realized PnL</span><span className="history-value">{row.pnl > 0n ? "+" : ""}{compactSol(row.pnl)}</span></td>
                   <td data-pnl={row.pnl > 0n ? "positive" : row.pnl < 0n ? "negative" : "flat"}><span className="history-caption">ROE</span><span className="history-value">{row.roiUnits > 0n ? "+" : ""}{formatUnits(row.roiUnits, 4)}%</span></td>
                   <td><span className="history-caption">Closed</span><time dateTime={new Date(row.close.confirmedAt).toISOString()}>{new Date(row.close.confirmedAt).toLocaleString(undefined, {dateStyle: "short", timeStyle: "short"})}</time></td>
                   <td><span className="history-caption">Receipts</span><div className="history-receipts">
@@ -277,18 +280,18 @@ export function LiveShell() {
             latestReceipt: latestActivity ? <a className="latest-receipt" href={`https://explorer.solana.com/tx/${latestActivity.signature}?cluster=devnet`}
               target="_blank" rel="noopener noreferrer">Latest receipt ↗</a> : undefined } }}
           ticket={{
-            side, margin: input, available: budget ? sol(budget.available) : "—",
+            side, margin: input, available: budget ? compactSol(budget.available) : "—",
             availableLabel: "Available", availableHint: "Wallet SOL and any free trading balance, after estimated account rent and maximum network fee. Opening fees apply.",
             leverage, limit, quote, onSide: setSide, onMargin: setInput, onLeverage: setLeverage,
             capacityReserved: reserveExhausted && !stale && state?.active && state.oracle.status === "Active",
             maxEnabled: !disabled && Boolean(maxRange) && sourceOpen,
-            onMax: () => { if (maxRange) setInput(formatUnits(maxRange.upper, 9)); },
+            onMax: () => { if (maxRange) setInput(formatUnits(maxRange.upper / 1_000_000n, 3)); },
             onReview: () => { if (!owner) { setPicking(true); return; } if (!watchOnly && sourceOpen) void terminal.startReview({ kind: "open", side, margin, leverage }); },
             session: state?.pilot ? "Devnet 100× pilot · test SOL only" : state?.secondaryPilot ? "Devnet pilot · test SOL only" : state?.session?.active && state.session.expires > state.slot ? "Active grant · wallet signing" : "Wallet signing",
             walletActions: owner ? <MarginControls key={`${terminal.mint}:${owner}`} {...controls} /> : undefined,
           }} />
         <Landing active={view === "landing"} navigate={navigate} live />
-        <Markets active={view === "markets"} navigate={navigate} markets={markets} onTrade={selectMarket} />
+        <Markets liveMarketCap active={view === "markets"} navigate={navigate} markets={markets} onTrade={selectMarket} />
         <Vaults active={view === "vaults"} navigate={navigate} example={vault} marketLabel={marketLabel}
           status={stale ? "Reconnecting" : !state ? "Unavailable" : lpLocked ? "Locked" : "Open"}
           controls={<LpControls key={`${terminal.mint}:${owner}`} {...controls} />} />

@@ -4,7 +4,7 @@ import { pilotReserveTarget } from "./pilot-reserve.ts";
 
 const SOL = 1_000_000_000n;
 const BPS = 10_000n;
-const MIN_MARGIN = 10_000n;
+export const MIN_MARGIN = 10_000_000n;
 const MAX_NOTIONAL = 1_000_000_000_000_000n;
 const min = (a: bigint, b: bigint) => a < b ? a : b;
 const max = (a: bigint, b: bigint) => a > b ? a : b;
@@ -19,6 +19,12 @@ export function formatUnits(value: bigint, decimals: number) {
 
 export const sol = (value: bigint) => `${formatUnits(value, 9)} SOL`;
 export const price = (value: bigint) => formatUnits(value, 18);
+// Presentation only. Floor absolute units; never show tiny nonzero losses as zero.
+export function compactSol(value: bigint, unit = true) {
+  const abs = value < 0n ? -value : value;
+  const sign = value < 0n ? "−" : "";
+  return sign + (abs > 0n && abs < 1_000_000n ? "<0.001" : formatUnits(abs / 1_000_000n, 3)) + (unit ? " SOL" : "");
+}
 
 export function liquidationLevel(side: Side, entry: bigint, margin: bigint, notional: bigint, koBps: bigint, closeFee: bigint) {
   const direction = side === "long" ? 1n : -1n;
@@ -123,7 +129,7 @@ export function openQuote(state: TerminalState, side: Side, margin: bigint, leve
   if (!state.active) throw new Error("Market paused");
   if (state.oracle.status !== "Active") throw new Error(`Oracle · ${state.oracle.status}`);
   if (!state.capital) throw new Error("No LP capital");
-  if (margin < MIN_MARGIN) throw new Error("Minimum margin 0.00001 SOL");
+  if (margin < MIN_MARGIN) throw new Error("Minimum margin 0.01 SOL");
   const mark = state.oracle.mark;
   const leverageValue = BigInt(leverage);
   const profitReserve = state.terms.cap===0n ? explicitReserve(state,side,margin,leverage,reviewedReserve) : undefined;

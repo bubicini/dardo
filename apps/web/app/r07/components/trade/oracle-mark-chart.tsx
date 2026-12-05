@@ -1,12 +1,12 @@
 "use client";
 import {useEffect,useRef} from "react";
 import {createChart,ColorType,LineSeries,type IChartApi,type ISeriesApi,type IPriceLine,type UTCTimestamp,type Time} from "lightweight-charts";
+import {capText} from "../../live/commercial-caps";
 import type {MarkPoint} from "../../live/oracle-mark-series";
 type Overlay={label:string;price:string;color:string};
-const fmt=(value:number)=>value.toFixed(18).replace(/0+$/,"").replace(/\.$/,"");
 const decimal=(s:string)=>Number(s)/1e18;
 const valid=(s:string)=>/^\d{1,39}$/.test(s)&&Number.isFinite(decimal(s))&&decimal(s)>0;
-export function OracleMarkChart({mint,marks,status,overlays}:{mint:string;marks:MarkPoint[];status?:string;overlays:Overlay[]}){
+export function OracleMarkChart({mint,marks,status,overlays,factor}:{mint:string;marks:MarkPoint[];status?:string;overlays:Overlay[];factor:number}){
  const host=useRef<HTMLDivElement>(null);
  const view=useRef<{chart:IChartApi;line:ISeriesApi<"Line">;lines:IPriceLine[]}|null>(null);
  const history=useRef<MarkPoint[]>([]);
@@ -17,10 +17,10 @@ export function OracleMarkChart({mint,marks,status,overlays}:{mint:string;marks:
     grid:{vertLines:{color:"#151719"},horzLines:{color:"#151719"}},rightPriceScale:{borderColor:"#242426"},
     timeScale:{timeVisible:true,secondsVisible:true,borderColor:"#242426",rightOffset:3},
     localization:{timeFormatter:(time:Time)=>typeof time==="number"?new Date(time*1000).toISOString().slice(11,19)+" UTC":String(time)}});
-   const line=chart.addSeries(LineSeries,{color:"#00FF8D",lineWidth:2,priceFormat:{type:"custom",minMove:1e-18,base:1e18,formatter:fmt}});
+   const line=chart.addSeries(LineSeries,{color:"#00FF8D",lineWidth:2,priceFormat:{type:"custom",minMove:0.01,formatter:capText}});
    view.current={chart,line,lines:[]};
    return()=>{chart.remove();view.current=null;history.current=[];};
- },[mint]);
+ },[mint,factor]);
  useEffect(()=>{
    const v=view.current;if(!v||!marks.length)return;
    if(marks.some((p,i)=>!Number.isSafeInteger(p.time)||p.time<=0||!valid(p.price)||!/^\d{1,20}$/.test(p.sequence)||(i>0&&(p.time<=marks[i-1].time||BigInt(p.sequence)<=BigInt(marks[i-1].sequence)))))return;
@@ -41,16 +41,16 @@ export function OracleMarkChart({mint,marks,status,overlays}:{mint:string;marks:
    for(let i=0;i<history.current.length;i++){
      const p=history.current[i],prev=history.current[i-1];
      if(prev&&p.time-prev.time>15)data.push({time:(prev.time+1) as UTCTimestamp});
-     data.push({time:p.time as UTCTimestamp,value:decimal(p.price)});
+     data.push({time:p.time as UTCTimestamp,value:decimal(p.price)*factor});
    }
    v.line.setData(data);
    if(first)v.chart.timeScale().fitContent();
- },[marks,mint]);
+ },[marks,mint,factor]);
  const overlayKey=JSON.stringify(overlays);
  useEffect(()=>{
    const v=view.current;if(!v)return;
    for(const line of v.lines)v.line.removePriceLine(line);
-   v.lines=(JSON.parse(overlayKey) as Overlay[]).filter(o=>valid(o.price)).map(o=>v.line.createPriceLine({price:decimal(o.price),title:o.label,color:o.color,lineWidth:1,axisLabelVisible:true}));
- },[mint,overlayKey]);
- return <><p className="native-coverage muted">Oracle price history · {status??"Unverified"} · trade candles and volume unavailable</p><div ref={host} className="native-chart-surface" data-series="oracle-marks" /></>;
+   v.lines=(JSON.parse(overlayKey) as Overlay[]).filter(o=>valid(o.price)).map(o=>v.line.createPriceLine({price:decimal(o.price)*factor,title:o.label,color:o.color,lineWidth:1,axisLabelVisible:true}));
+ },[mint,overlayKey,factor]);
+ return <><p className="native-coverage muted">Oracle market cap · current conversion · {status??"Unverified"} · trade candles and volume unavailable</p><div ref={host} className="native-chart-surface" data-series="oracle-marks" /></>;
 }

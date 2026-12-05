@@ -2,6 +2,7 @@ import { Connection, Message, PACKET_DATA_SIZE, Transaction, type PublicKey } fr
 import { DARDO_PROGRAM_ID, dardoInstructions, decodeReservedOpen, decodeWalletClose, decodeProfitPolicy, profitPolicyAddress } from "@adaptive-perps/sdk/instructions";
 import { marketIdentity } from "@adaptive-perps/sdk/market";
 import { MINT } from "../../r07/live/devnet.ts";
+import { MIN_MARGIN } from "../../r07/live/admission.ts";
 import { lighthouseProgram } from "../../r07/live/lighthouse.ts";
 import { decodeLegacyPacket, validateReviewedMessage, verifyWalletWire, withReviewedBudget } from "../../r07/live/reviewed-wire.ts";
 import { RpcFailure } from "./upstream.ts";
@@ -66,7 +67,7 @@ async function reviewedMessage(connection: Connection, message: Message, mint: P
       case "openPosition": case "openReservedPosition": {
         const { side, leverage } = data;
         const intent = data.intent as Record<string, unknown>;
-        requireRpc(side && typeof side === "object" && typeof leverage === "number" && intent);
+        requireRpc(side && typeof side === "object" && typeof leverage === "number" && intent && int(data.margin)>=MIN_MARGIN);
         requireRpc(leverage<=10 || (mint.equals(MINT) && name==="openReservedPosition" &&
           process.env.DARDO_DEVNET_100X_PILOT==="1" && process.env.DARDO_EXPLICIT_PROFIT_REVIEW==="1"));
         const direction = "long" in side ? "long" : "short";

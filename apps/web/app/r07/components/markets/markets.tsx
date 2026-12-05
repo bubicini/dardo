@@ -13,8 +13,10 @@ export function Markets({
   navigate,
   markets,
   onTrade,
+  liveMarketCap = false,
 }: {
   active: boolean;
+  liveMarketCap?: boolean;
   navigate: Navigate;
   markets: readonly PreviewMarket[];
   onTrade: (symbol: PreviewMarket["symbol"]) => void;
@@ -56,7 +58,7 @@ export function Markets({
           <thead>
             <tr>
               <th>Market</th>
-              <th>Mark · SOL</th>
+              <th>{liveMarketCap ? "Market cap · USD" : "Mark · SOL"}</th>
               <th>24h change</th>
               <th>Max leverage</th>
               <th>Market type</th>

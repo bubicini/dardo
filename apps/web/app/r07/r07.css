@@ -4651,3 +4651,6 @@ body:has(> .r07) {
 @media (max-width:360px) {
   .r07-live .header .network-state { display:none; }
 }
+
+.r07-live .wallet-solana-mark { width:15px; height:12px; flex:none; }
+.r07-live .header-right .wallet-account-trigger { gap:7px; padding:8px 12px; }
