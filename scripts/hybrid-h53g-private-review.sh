@@ -44,13 +44,16 @@ case "$1" in
   exec 7>"$KEEPER/review-market-worker.lock"; flock -n 7
   exec corepack pnpm market:serve
   ;;
- --pilot-prepare)
+ --pilot-prepare|--pilot-prepare-resume)
   test -t 0
   exec 9< "$RUN"; flock -n 9
   exec 8< "$KEEPER"; flock -n 8
   test ! -e "$HOME/.dardo-custody/hybrid-owner-runtime-v1" && test ! -L "$HOME/.dardo-custody/hybrid-owner-runtime-v1"
-  node --test tests/hybrid/pilot-health.test.mjs
-  node --test --test-name-pattern="pilot journal cumulative limit" tests/hybrid/activation-oracle-prefix.test.mjs
+  if [[ "$1" == --pilot-prepare ]]; then
+    node --test tests/hybrid/pilot-health.test.mjs
+    node --test --test-name-pattern="pilot journal cumulative limit" tests/hybrid/activation-oracle-prefix.test.mjs
+  fi
+  node --test tests/hybrid/native-data-boundary.test.mjs
   corepack pnpm --filter @adaptive-perps/web typecheck
   node --check services/deploy/hybrid-pilot-prepare.mjs
   node --check services/deploy/hybrid-pilot-owner-prepare.mjs
