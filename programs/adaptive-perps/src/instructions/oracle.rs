@@ -118,6 +118,17 @@ pub fn devnet_pilot_limits(l: &ProfitLimits) -> bool {
     l.min_depth>=10_000_000_000 && l.min_age>=2_592_000 &&
     l.max_volatility_bps<=25 && l.utilization_bps<=4000
 }
+// Experimental coherence ceiling only, NOT an independent price/error proof.
+// Do not use ordinary window volatility as a veto. The current mark must
+// still track both time scales and the existing feed must be Active.
+fn single_source_candidate_cap(mark:u128,a:&Assessment)->u8 {
+    fn within(a:u128,b:u128,bps:u128)->bool {
+        b>0 && a.abs_diff(b).checked_mul(10_000).zip(b.checked_mul(bps))
+            .is_some_and(|(delta,limit)|delta<=limit)
+    }
+    if cfg!(feature="hybrid-single-source-candidate") && a.status==OracleStatus::Active &&
+        within(mark,a.fast,25) && within(a.fast,a.slow,40) {100} else {10}
+}
 fn pilot_coherent(mark:u128,a:&Assessment)->bool {
     fn within(a:u128,b:u128,bps:u128)->bool {
         b>0 && a.abs_diff(b).checked_mul(10_000).zip(b.checked_mul(bps))
@@ -229,6 +240,7 @@ pub struct UsableMark {
     pub age: u64,
     pub volatility_bps: u16,
     pub source_cap: u8,
+    pub(crate) single_source_cap: u8,
     publisher: Option<Pubkey>,
     secondary_publisher: Option<Pubkey>,
 }
@@ -238,6 +250,7 @@ impl UsableMark {
     // is source topology, not a claim of independently verified economics.
     pub(crate) fn is_live(&self) -> bool { self.publisher.is_some() }
     pub(crate) fn is_dual(&self) -> bool { self.publisher.is_some() && self.secondary_publisher.is_some() }
+    pub(crate) fn matches_single_publisher(&self, publisher:Pubkey)->bool { self.publisher==Some(publisher) && !self.is_dual() }
     pub fn require_independent_actor(&self, actor: Pubkey) -> Result<()> {
         require!(
             self.publisher != Some(actor) && self.secondary_publisher != Some(actor),
@@ -286,6 +299,7 @@ pub fn read_mark(
             .and_then(|age|u64::try_from(age).ok()).ok_or(OracleError::InvalidTimestamp)?;
         return Ok(UsableMark{mark:price_feed.latest.mark(),sequence:price_feed.latest.sequence,
             depth:price_feed.depth,age,volatility_bps:assessment.volatility_bps,source_cap:cap,
+            single_source_cap:if second.is_none() && !pilot {single_source_candidate_cap(price_feed.latest.mark(),&assessment)} else {10},
             publisher:Some(price_feed.publisher),secondary_publisher:second});
     }
 
@@ -300,6 +314,7 @@ pub fn read_mark(
         age: 2_592_000,
         volatility_bps: 0,
         source_cap: 100,
+        single_source_cap: 10,
         publisher: None,
         secondary_publisher: None,
     })
