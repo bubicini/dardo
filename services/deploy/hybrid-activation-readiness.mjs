@@ -83,7 +83,16 @@ async function main(){
  const receipt=await c.getTransaction(anchor.signature,{commitment:"finalized",maxSupportedTransactionVersion:0});
  assert.ok(receipt?.meta&&receipt.meta.err===null&&receipt.meta.fee===anchor.fee&&receipt.slot===st.slot&&receipt.transaction.signatures[0]===anchor.signature&&hash(Buffer.from(receipt.transaction.message.serialize()))===anchor.messageSha,"Oracle anchor receipt mismatch");
  phase="confirmed-activation-state";
- const s=await state("confirmed",Math.max(pin.context,scans.minContextSlot,final.context));
+ // Wait for a genuinely eligible fresh state, not a cached PASS. Bound read
+ // attempts and elapsed time; no relaxation of risk or freshness.
+ let floor=Math.max(pin.context,scans.minContextSlot,final.context),s;
+ const deadline=Date.now()+45000;
+ for(let attempt=1;attempt<=12;attempt++){
+  s=await state("confirmed",floor);floor=s.context;
+  log("H53F2_ORACLE_READINESS_CHECK",{attempt,context:s.context,assessment:s.assessment,eligible:eligible(s.assessment),executionAuthorized:false});
+  if(eligible(s.assessment)||Date.now()>=deadline||attempt===12)break;
+  await pause(Math.min(3000,Math.max(0,deadline-Date.now())));
+ }
  assert.ok(eligible(s.assessment),"Fresh 100x oracle window not eligible");
  const rentSizes=[66,49,147,102],rents=Object.fromEntries(await Promise.all(rentSizes.map(async n=>[n,await c.getMinimumBalanceForRentExemption(n,"finalized")])));
  assert.ok(Object.values(rents).every(n=>safe(n)&&n>0),"Rent quote");
