@@ -7,6 +7,7 @@ cd "$(git rev-parse --show-toplevel)"
 test "$#" = 1
 case "$1" in
  --warmup-devnet) MODE=warmup; test -t 0 ;;
+ --resume-devnet) MODE=resume; test -t 0 ;;
  --reconcile) MODE=reconcile ;;
  *) exit 2 ;;
 esac
@@ -26,4 +27,5 @@ done
 exec 9< "$RUN"
 flock -n 9
 node --check services/hybrid/oracle-warmup.mjs
+node --test tests/hybrid/oracle-clock.test.mjs
 node --experimental-strip-types services/hybrid/oracle-warmup.mjs "$MODE"
