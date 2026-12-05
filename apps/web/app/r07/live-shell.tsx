@@ -10,6 +10,7 @@ import { Markets } from "./components/markets/markets";
 import { Protocol } from "./components/protocol/protocol";
 import { Trade } from "./components/trade/trade";
 import { HybridReviewTicket } from "./hybrid-review-ticket";
+import type { HybridInventory } from "./hybrid-review-client.mjs";
 import { NativeChart } from "./components/trade/native-chart";
 import { Vaults } from "./components/vaults/vaults";
 import { amount, availableLeverage, compactSol, formatUnits, liquidationLevel, marginRange, openQuote, poolLocked, positionQuote } from "./live/admission";
@@ -35,6 +36,9 @@ export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnl
   const capBasis = commercial.find(row => row.mint === terminal.mint);
   const [selected, setSelected] = useState<PreviewMarket | null>(null);
   const hybridMode = hybridMints.includes(terminal.mint);
+  const [hybridInventory,setHybridInventory]=useState<HybridInventory|null>(null);
+  const hybridSnapshot=hybridInventory?.mint===terminal.mint&&hybridInventory.owner===terminal.owner?hybridInventory:null;
+  const hybridSummary=hybridSnapshot?.market;
   // Also disable legacy review/polling for an initially selected hybrid mint.
   useEffect(() => { if (hybridMode) terminal.selectMarket(terminal.mint, false); }, [hybridMode, terminal.mint]);
   const watchOnly = !hybridMode && (hybridOnly || (selected !== null && !catalog.configured.includes(selected.mint ?? "")));
@@ -82,7 +86,7 @@ export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnl
   if(hybridOnly) for(const row of marketRows) if(!row.mint || !hybridMints.includes(row.mint)) row.watchOnly=true;
   const market = { ...(marketRows.find(row => row.mint === terminal.mint) ?? selected ?? registered),
     price: capBasis ? capText(capBasis.marketCapUsd) : "—",
-    max: state && !stale && state.active && state.oracle.status === "Active" && reserveExhausted && state.profitPolicy
+    max: hybridMode ? hybridSummary?.riskCap??0 : state && !stale && state.active && state.oracle.status === "Active" && reserveExhausted && state.profitPolicy
       ? Math.min(state.cap, state.profitPolicy.maxLeverage)
       : marketCapacity ? Math.max(availableLeverage(marketCapacity, "long", 0n), availableLeverage(marketCapacity, "short", 0n)) : 0,
   };
@@ -254,9 +258,9 @@ export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnl
             Last verified {new Date(terminal.verifiedAt).toLocaleTimeString()}
           </time>}
         </div>}
-        <Trade active={view === "trade"} openInterest={state ? compactSol(state.longOi + state.shortOi) : "—"}
-          health={hybridMode ? (hybridExecution ? "Private Devnet" : "Private review") : watchOnly ? "Watch only" : health} watchOnly={watchOnly}
-          hybridMode={hybridMode} hybridTicket={hybridMode && view === "trade" ? <HybridReviewTicket allowExecution={hybridExecution} key={terminal.mint} mint={terminal.mint} session={wallet.session} assertCurrent={wallet.assertCurrent} connect={() => setPicking(true)} disabled={terminal.busy || terminal.pending || wallet.switching} /> : undefined}
+        <Trade active={view === "trade"} openInterest={hybridMode&&hybridSummary ? compactSol(BigInt(hybridSummary.openInterest)) : state ? compactSol(state.longOi + state.shortOi) : "—"}
+          health={hybridMode ? (hybridSnapshot?.oracleStatus ?? (hybridExecution ? "Private Devnet" : "Private review")) : watchOnly ? "Watch only" : health} watchOnly={watchOnly}
+          hybridMode={hybridMode} hybridTicket={hybridMode ? <HybridReviewTicket active={view==="trade"} onMarket={setHybridInventory} allowExecution={hybridExecution} key={terminal.mint} mint={terminal.mint} session={wallet.session} assertCurrent={wallet.assertCurrent} connect={() => setPicking(true)} disabled={terminal.busy || terminal.pending || wallet.switching} /> : undefined}
           picker={{ active: view === "trade", market, markets, onSelect: selectMarket, onResolve: catalog.resolve, lookup: catalog.lookup }}
           nativeChart={<NativeChart key={market.mint} mint={market.mint ?? executionMint} active={view === "trade"} overlays={overlays} marks={state?.oracleMarks} markStatus={stale ? "Stale" : state?.oracle.status} capBasis={capBasis} />}
           chart={{ active: view === "trade", market, candles: [], depthRows: [],
