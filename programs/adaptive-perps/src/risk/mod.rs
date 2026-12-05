@@ -274,3 +274,52 @@ pub fn paired_allowed(m: MarketRisk, n:u64, maker_cap:u64, taker_cap:u64,
     let short=u128::from(m.short_oi)+u128::from(n);
     long+short<=u128::from(l.max_gross_oi) && long.abs_diff(short)<=u128::from(l.max_skew)
 }
+
+// V2 candidate only: NOT called by the deployed admission path. Ordinary
+// price volatility is not a price-integrity verdict. A separately verified
+// source and a stress-calibrated exposure budget are mandatory inputs.
+// No policy constants are selected here; on-chain migration and replay are
+// required before this can be wired into open instructions.
+#[derive(Clone, Copy)]
+pub struct V2Evidence {
+    pub mark_integrity: bool,
+    pub stress_position_notional: u64,
+    pub stress_gross_oi: u64,
+}
+pub fn adaptive_allowed_v2_candidate(m: MarketRisk, side: Side, n:u64, r:u64, leverage:u8, l:&ProfitLimits, e:V2Evidence) -> bool {
+    if !e.mark_integrity || e.stress_position_notional==0 || e.stress_gross_oi==0 || n>e.stress_position_notional {
+        return false;
+    }
+    let long=u128::from(m.long_oi)+if side==Side::Long{u128::from(n)}else{0};
+    let short=u128::from(m.short_oi)+if side==Side::Short{u128::from(n)}else{0};
+    if long+short>u128::from(e.stress_gross_oi){return false;}
+    // Preserve all existing capital, reserve, leverage/source, depth, age,
+    // utilization and skew checks, except V1's ordinary-volatility veto.
+    adaptive_allowed(MarketRisk{volatility_bps:0,..m},side,n,r,leverage,l)
+}
+#[cfg(test)]
+mod v2_candidate_tests {
+    use super::*;
+    #[test]
+    fn ordinary_variation_uses_verified_exposure_not_blanket_volatility_veto() {
+        let s=LAMPORTS_PER_SOL;
+        let l=ProfitLimits{max_position_reserve:200*s,max_total_reserved:300*s,max_position_notional:100*s,
+            max_gross_oi:200*s,max_skew:100*s,min_depth:s/4,min_age:3600,max_volatility_bps:25,
+            max_leverage:100,utilization_bps:6000};
+        let m=MarketRisk{capital:1000*s,reserved:0,long_oi:0,short_oi:0,depth:66*s,age:2_592_000,
+            volatility_bps:47,global_cap:100,market_cap:100,source_cap:100,healthy:true};
+        let e=V2Evidence{mark_integrity:true,stress_position_notional:s,stress_gross_oi:2*s};
+        for side in [Side::Long,Side::Short]{
+            assert!(!adaptive_allowed(m,side,s,s,1,&l));
+            for vol in [25,32,47,75,100,300,500]{
+                assert!(adaptive_allowed_v2_candidate(MarketRisk{volatility_bps:vol,..m},side,s,s,100,&l,e));
+            }
+            assert!(!adaptive_allowed_v2_candidate(m,side,s+1,s,100,&l,e));
+            assert!(!adaptive_allowed_v2_candidate(m,side,s,s,100,&l,V2Evidence{mark_integrity:false,..e}));
+            assert!(!adaptive_allowed_v2_candidate(MarketRisk{source_cap:10,..m},side,s,s,100,&l,e));
+            assert!(!adaptive_allowed_v2_candidate(MarketRisk{healthy:false,..m},side,s,s,1,&l,e));
+            assert!(!adaptive_allowed_v2_candidate(MarketRisk{long_oi:2*s,..m},side,s,s,1,&l,e));
+            assert!(!adaptive_allowed_v2_candidate(MarketRisk{reserved:300*s,..m},side,s,s,1,&l,e));
+        }
+    }
+}

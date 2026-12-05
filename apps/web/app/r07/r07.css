@@ -4723,3 +4723,21 @@ body:has(> .r07) {
 :where(.r07) #dots[data-matrix-ready="true"] + .hero-matrix-first-frame { visibility:hidden; animation:none; }
 @keyframes hero-matrix-first-pulse { from {opacity:.68} to {opacity:.88} }
 @media (prefers-reduced-motion:reduce) { :where(.r07) .hero-matrix-first-frame { animation:none; } }
+
+/* Immediate, independently phased pixel motion before JS hydration. */
+:where(.r07) .hero-matrix-first-frame { animation:none;opacity:.92; }
+:where(.r07) .hero-dot-phase-a { animation:hero-dot-a 480ms steps(2,end) infinite; }
+:where(.r07) .hero-dot-phase-b { animation:hero-dot-b 360ms steps(2,end) infinite; }
+@keyframes hero-dot-a { 0%,100% {opacity:1} 50% {opacity:.08} }
+@keyframes hero-dot-b { 0%,100% {opacity:.18} 50% {opacity:1} }
+@media (prefers-reduced-motion:reduce) {
+ :where(.r07) .hero-dot-phase-a,:where(.r07) .hero-dot-phase-b {animation:none;}
+}
+.r07-live .native-chart-tools {gap:6px;padding:2px 12px;flex-wrap:wrap;min-height:26px;}
+.r07-live .native-chart-tools button {font:10px var(--mono,monospace);padding:3px 6px;color:#a5aca8;border:1px solid #27292a;border-radius:4px;background:#101112;}
+.r07-live .native-chart-tools button[aria-pressed="true"] {color:#00FF8D;border-color:#286b48;background:#10251a;}
+.r07-live .native-chart-tools button:disabled {opacity:.36;}
+.r07-live .chart-tool-separator {height:14px;width:1px;background:#26282a;margin-inline:2px;}
+.r07-live .native-chart-tools > span:last-child {margin-left:auto;font-size:10px;}
+.r07-live .native-chart-surface.drawing {cursor:crosshair;}
+.r07-live .native-usd-empty {font-size:11px;margin:2px 12px;}

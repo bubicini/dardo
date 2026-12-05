@@ -74,6 +74,15 @@ async function page(rpc,address,before,limit=12,minContextSlot){
  assert(Array.isArray(rows)&&rows.length<=limit&&new Set(rows.map(x=>x.signature)).size===rows.length&&rows.every((x,i)=>signaturePattern.test(x.signature)&&x.signature!==before&&Number.isSafeInteger(x.slot)&&x.slot>0&&(!i||x.slot<=rows[i-1].slot)),"historical-usd-page");
  return rows;
 }
+// A larger signature-only window amortizes RPC pagination across failed
+// transactions. Never advance past the 12th successful-receipt budget:
+// unconsumed suffix is retrieved again using the last committed signature.
+export async function boundedHistoricalPage(rpc,address,before,minContextSlot){
+ const raw=await page(rpc,address,before,120,minContextSlot);
+ let successes=0,end=0;
+ while(end<raw.length){if(!raw[end].err&&++successes>12)break;end++;}
+ return {rows:raw.slice(0,end),exhausted:end===raw.length&&raw.length<120};
+}
 const getTx=(rpc,row)=>rpc("getTransaction",[row.signature,{commitment:"finalized",encoding:"json",maxSupportedTransactionVersion:1}],4);
 export async function historicalUsdStep(rpc,store,market){
  if(!market||market.tokenProgram!==TOKEN||!market.reference?.slot||!/^\d{1,20}$/.test(market.supply??""))return null;
@@ -84,12 +93,12 @@ export async function historicalUsdStep(rpc,store,market){
  const old=store.get(supplyKey)??{slot:market.reference.slot,supply:market.supply,decimals:market.decimals,mintAuthorityRevoked:market.mintAuthorityRevoked===true,floor,covered:false,before:null,pages:0};
  assert(old.floor===floor&&old.decimals===market.decimals&&old.slot<=market.reference.slot,"historical-supply-anchor");
  if(!old.covered&&(!old.pages||store.get("historical-fx-v1")?.done||old.pages<=((store.get("historical-fx-v1")?.pages??0)+1))){
-  const rows=await page(rpc,mint,old.before),eligible=rows.filter(r=>r.slot<=old.slot&&r.slot>=floor),changes=[];
+  const {rows,exhausted}=await boundedHistoricalPage(rpc,mint,old.before),eligible=rows.filter(r=>r.slot<=old.slot&&r.slot>=floor),changes=[];
   for(const row of eligible)if(!row.err){const delta=decodeSupplyDelta(await getTx(rpc,row),row,mint,old.decimals);if(delta.changed)changes.push(delta);}
   // Exhaustion alone does not prove we reached the known migration.
   const migrationSeen=old.migrationSeen||rows.some(r=>r.signature===market.signature&&r.slot===floor&&!r.err);
-  const covered=rows.some(r=>r.slot<floor)||(rows.length<12&&migrationSeen);
-  assert(covered||rows.length===12,"historical-supply-history-exhausted");
+  const covered=rows.some(r=>r.slot<floor)||(exhausted&&migrationSeen);
+  assert(covered||!exhausted,"historical-supply-history-exhausted");
   const next={...old,before:rows.at(-1)?.signature??old.before,covered,migrationSeen,coveredFromSlot:covered?floor:Math.max(floor,(rows.at(-1)?.slot??old.slot)+1),pages:old.pages+1};
   store.commitHistoricalUsd(supplyKey,next,[],mint,changes);
   return {stage:"supply",covered,pages:next.pages,anchorSlot:next.slot};
@@ -106,10 +115,10 @@ export async function historicalUsdStep(rpc,store,market){
   }else{
    const next=existing??{slot:market.reference.slot,supply:market.supply,priorSlot:old.slot,priorSupply:old.supply,before:null,delta:"0",pages:0};
    assert(next.priorSlot===old.slot&&next.priorSupply===old.supply,"historical-supply-refresh-anchor");
-   const rows=await page(rpc,mint,next.before),changes=[];
+   const {rows,exhausted}=await boundedHistoricalPage(rpc,mint,next.before),changes=[];
    let delta=BigInt(next.delta);
    for(const row of rows)if(row.slot<=next.slot&&row.slot>old.slot&&!row.err){const c=decodeSupplyDelta(await getTx(rpc,row),row,mint,old.decimals);if(c.changed){changes.push(c);delta+=BigInt(c.delta);}}
-   const done=rows.some(r=>r.slot<=old.slot)||rows.length<12;
+   const done=rows.some(r=>r.slot<=old.slot)||exhausted;
    if(done){
     assert(BigInt(old.supply)+delta===BigInt(next.supply),"historical-supply-delta-mismatch");
     store.commitHistoricalUsd(supplyKey,{...old,slot:next.slot,supply:next.supply},[],mint,changes);
@@ -139,9 +148,9 @@ export async function historicalUsdStep(rpc,store,market){
  if(fx.head&&(fx.headFlight||Date.now()-(fx.headCheckedAt??0)>=60000)&&(fx.done||fx.lastDirection!=="head")){
   const through=fx.headFlight?.through??await rpc("getSlot",[{commitment:"finalized"}],4);
   assert(Number.isSafeInteger(through)&&through>=fx.throughSlot,"historical-fx-head-slot");
-  const rows=await page(rpc,SOL_USD_ACCOUNT,fx.headFlight?.before,12,through);
+  const {rows,exhausted}=await boundedHistoricalPage(rpc,SOL_USD_ACCOUNT,fx.headFlight?.before,through);
   const anchor=rows.findIndex(r=>r.signature===fx.head),unseen=anchor>=0?rows.slice(0,anchor):rows;
-  assert(anchor>=0||rows.length===12,"historical-fx-head-missing");
+  assert(anchor>=0||!exhausted,"historical-fx-head-missing");
   const {samples,gaps}=await parse(unseen);
   const head=fx.headFlight?.head??rows[0]?.signature??fx.head;
   const next={...fx,lastDirection:"head",gaps:(fx.gaps??0)+gaps.length,...(anchor>=0?{head,throughSlot:through,headCheckedAt:Date.now(),headFlight:null}:{headFlight:{head,through,before:rows.at(-1).signature}})};
@@ -151,10 +160,10 @@ export async function historicalUsdStep(rpc,store,market){
  if(fx.done)return {stage:old.covered?"complete":"supply-pending",supply:old,fx};
  const through=fx.head?fx.throughSlot:await rpc("getSlot",[{commitment:"finalized"}],4);
  assert(Number.isSafeInteger(through)&&through>0,"historical-fx-head-slot");
- const rows=await page(rpc,SOL_USD_ACCOUNT,fx.before,12,through),{samples,gaps}=await parse(rows);
+ const {rows,exhausted}=await boundedHistoricalPage(rpc,SOL_USD_ACCOUNT,fx.before,through),{samples,gaps}=await parse(rows);
  assert(fx.head||rows.length>0,"historical-fx-empty");
  const oldest=rows.at(-1);
- const next={...fx,lastDirection:"backward",head:fx.head??rows[0].signature,throughSlot:through,headCheckedAt:fx.headCheckedAt??Date.now(),before:oldest?.signature??fx.before,pages:fx.pages+1,oldestTime:oldest?.blockTime??fx.oldestTime,oldestSlot:oldest?.slot??fx.oldestSlot,gaps:(fx.gaps??0)+gaps.length,done:rows.length<12||Number.isSafeInteger(oldest?.blockTime)&&oldest.blockTime<market.time-120};
+ const next={...fx,lastDirection:"backward",head:fx.head??rows[0].signature,throughSlot:through,headCheckedAt:fx.headCheckedAt??Date.now(),before:oldest?.signature??fx.before,pages:fx.pages+1,oldestTime:oldest?.blockTime??fx.oldestTime,oldestSlot:oldest?.slot??fx.oldestSlot,gaps:(fx.gaps??0)+gaps.length,done:exhausted||Number.isSafeInteger(oldest?.blockTime)&&oldest.blockTime<market.time-120};
  store.commitHistoricalUsd(fxKey,next,samples,mint,[],gaps);
  return {stage:"fx",pages:next.pages,samples:samples.length,gaps:gaps.length,oldestTime:next.oldestTime,done:next.done};
 }

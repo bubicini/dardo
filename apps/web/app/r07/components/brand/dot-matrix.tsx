@@ -206,7 +206,14 @@ export function DotMatrix({
     <>
       <canvas id="dots" ref={canvasRef} aria-hidden="true" />
       <svg className="hero-matrix-first-frame" viewBox="0 0 510 200" aria-hidden="true" focusable="false">
-        <defs><pattern id={patternId} width="3.2" height="3.2" patternUnits="userSpaceOnUse"><rect width="1.1" height="1.1" fill="#00FF8D"/></pattern></defs>
+        <defs>
+          <pattern id={patternId} width="6.4" height="6.4" patternUnits="userSpaceOnUse">
+            <rect width="1.1" height="1.1" fill="#00BC62"/>
+            <rect x="3.2" y="3.2" width="1.1" height="1.1" fill="#00BC62"/>
+            <rect className="hero-dot-phase-a" x="3.2" width="1.1" height="1.1" fill="#00FF8D"/>
+            <rect className="hero-dot-phase-b" y="3.2" width="1.1" height="1.1" fill="#00FF8D"/>
+          </pattern>
+        </defs>
         <path d={DART_PATH} fill={`url(#${patternId})`}/>
       </svg>
     </>

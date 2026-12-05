@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {utils} from "@coral-xyz/anchor";
-import {decodeHistoricalFx,decodeSupplyDelta,supplyAt,usdTrade,historicalUsdStep} from "../../services/market-data/historical-usd.mjs";
+import {decodeHistoricalFx,decodeSupplyDelta,supplyAt,usdTrade,historicalUsdStep,boundedHistoricalPage} from "../../services/market-data/historical-usd.mjs";
 import {FEED,RECEIVER,SOL_USD_ACCOUNT} from "../../services/market-data/native-usd.mjs";
 import {storeAt} from "../../services/market-data/store.mjs";
 const PUSH="pythWSnswVUd12oZpeFP8e9CVaEqJg25g1Vtc2biRsT",TOKEN="TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
@@ -49,7 +49,7 @@ test("historical FX head and backward pages alternate without losing cursors",as
  try{
   const market={mint,tokenProgram:TOKEN,decimals:0,slot:1,time:100,supply:"80",reference:{slot:300}};
   const sig=n=>utils.bytes.bs58.encode(Buffer.alloc(64,n));
-  const rows=(n,slot)=>Array.from({length:12},(_,i)=>({signature:sig(n+i),slot:slot-i,blockTime:1800-i,err:{InstructionError:[0,1]}}));
+  const rows=(n,slot)=>Array.from({length:120},(_,i)=>({signature:sig(n+i),slot:slot-i,blockTime:1800-i,err:{InstructionError:[0,1]}}));
   const key="historical-fx-v1";
   store.commitHistoricalUsd("historical-supply-v1:"+mint,{slot:300,supply:"80",floor:1,decimals:0,covered:true},[],mint,[]);
   store.commitHistoricalUsd(key,{head:sig(1),throughSlot:100,before:sig(2),pages:3,done:false,headCheckedAt:0,headFlight:{head:sig(3),through:300,before:sig(4)}},[],mint,[]);
@@ -57,15 +57,34 @@ test("historical FX head and backward pages alternate without losing cursors",as
   const rpc=async(method,[address,opts])=>{
     assert.equal(method,"getSignaturesForAddress");assert.equal(address,SOL_USD_ACCOUNT);
     calls.push(opts.before);
-    return calls.length===1?rows(10,250):calls.length===2?rows(30,80):rows(50,220);
+    return calls.length===1?rows(10,250):calls.length===2?rows(30,180):rows(50,220);
   };
   const first=await historicalUsdStep(rpc,store,market);
   assert.equal(first.stage,"fx-head");assert.equal(first.caughtUp,false);assert.equal(store.get(key).throughSlot,100);
   const second=await historicalUsdStep(rpc,store,market);
   assert.equal(second.stage,"fx");assert.equal(second.pages,4);
-  assert.equal(store.get(key).headFlight.before,sig(21));assert.equal(store.get(key).before,sig(41));
+  assert.equal(store.get(key).headFlight.before,sig(129));assert.equal(store.get(key).before,sig(149));
   const third=await historicalUsdStep(rpc,store,market);
-  assert.equal(third.stage,"fx-head");assert.equal(store.get(key).before,sig(41));assert.equal(store.get(key).throughSlot,100);
-  assert.deepEqual(calls,[sig(4),sig(2),sig(21)]);
+  assert.equal(third.stage,"fx-head");assert.equal(store.get(key).before,sig(149));assert.equal(store.get(key).throughSlot,100);
+  assert.deepEqual(calls,[sig(4),sig(2),sig(129)]);
  }finally{store.close();}
+});
+
+test("bounded signature scans skip no successful receipts and retain exact cursor",async()=>{
+ const sig=n=>utils.bytes.bs58.encode(Buffer.alloc(64,n));
+ const entries=Array.from({length:120},(_,i)=>({signature:sig(i+1),slot:500-i,blockTime:1800-i,err:i%4===0?null:{InstructionError:[0,1]}}));
+ let calls=0;
+ const rpc=async(method,[address,opts])=>{
+   assert.equal(method,"getSignaturesForAddress");assert.equal(address,SOL_USD_ACCOUNT);assert.equal(opts.limit,120);
+   calls++;
+   return opts.before?entries.slice(entries.findIndex(x=>x.signature===opts.before)+1):entries;
+ };
+ let before,visited=[];
+ for(let i=0;i<4;i++){
+   const page=await boundedHistoricalPage(rpc,SOL_USD_ACCOUNT,before,500);
+   assert.ok(page.rows.filter(x=>!x.err).length<=12);
+   visited.push(...page.rows);before=page.rows.at(-1)?.signature??before;
+   if(page.exhausted)break;
+ }
+ assert.deepEqual(visited,entries);assert.equal(calls,3);
 });
