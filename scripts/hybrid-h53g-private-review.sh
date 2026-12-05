@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# H5.3g: stopped-pilot reconciliation and private review-only frontend.
+set -euo pipefail
+set +x
+umask 077
+cd "$(git rev-parse --show-toplevel)"
+test "$#" = 1
+test -z "$(git status --porcelain)"
+test "${CODESPACES:-}" = true
+[[ "${CODESPACE_NAME:-}" =~ ^[a-z0-9-]+$ ]]
+test "${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-}" = app.github.dev
+export NODE_USE_ENV_PROXY=1
+export DARDO_HELIUS_BUDGET_DB="${DARDO_HELIUS_BUDGET_DB:-$PWD/.dardo-data/helius.sqlite}"
+test -f "$DARDO_HELIUS_BUDGET_DB"
+: "${HELIUS_API_KEY:?Existing Helius configuration required}"
+unset DARDO_UPGRADE_RPC DARDO_HYBRID_EXECUTION DARDO_HYBRID_EXECUTION_APPROVAL DARDO_HYBRID_OWNER_JOURNAL DARDO_WALLET_CLOSE_CANDIDATE DARDO_EXECUTION_MINTS DARDO_DEVNET_TCG_PILOT DARDO_DEVNET_100X_PILOT DARDO_EXPLICIT_PROFIT_REVIEW DARDO_LOCAL_READS
+export DARDO_PRIVATE_RPC=1 DARDO_PRIVATE_HYBRID=1 DARDO_HYBRID_ONLY=1
+export DARDO_HYBRID_ORIGIN="https://${CODESPACE_NAME}-3000.app.github.dev"
+RUN="$HOME/.dardo-custody/hybrid-candidate-stage-v1"
+KEEPER="$HOME/.dardo-custody/hybrid-keeper-runtime-v1"
+for d in "$RUN" "$KEEPER"; do
+ test -d "$d" && test ! -L "$d"
+ test "$(stat -c '%a:%u' "$d")" = "700:$(id -u)"
+done
+export DARDO_HYBRID_MANIFEST="$KEEPER/manifest.json"
+export DARDO_HYBRID_IDL="$PWD/.dardo-data/hybrid-h31-nonfixture/adaptive_perps.json"
+case "$1" in
+ --prepare)
+  exec 9< "$RUN"; flock -n 9
+  exec 8< "$KEEPER"; flock -n 8
+  node --check services/deploy/hybrid-flat-pilot-readiness.mjs
+  node --experimental-strip-types services/hybrid/oracle-warmup.mjs reconcile
+  node --experimental-strip-types services/deploy/hybrid-flat-pilot-readiness.mjs
+  ;;
+ --review-web)
+  test -t 0
+  test "$(sha256sum "$DARDO_HYBRID_MANIFEST" | cut -d' ' -f1)" = 38dcfd5d07e8cbfe48a5344e8476e60c9afa8fda90ffaeb4f7c60c081be19f1c
+  test "$(sha256sum "$DARDO_HYBRID_IDL" | cut -d' ' -f1)" = 7fd1fbd75a58d0242017b70136778f0a7d4a49e2ef459997dca639172c9f8348
+  printf 'Verify Codespaces Ports: port 3000 visibility PRIVATE, then type PRIVATE_PORT_3000: '
+  read -r consent; test "$consent" = PRIVATE_PORT_3000
+  printf 'H53G_PRIVATE_REVIEW_WEB origin=%s execution=disabled\n' "$DARDO_HYBRID_ORIGIN"
+  exec corepack pnpm --filter @adaptive-perps/web dev --hostname 127.0.0.1 --port 3000
+  ;;
+ *) exit 2 ;;
+esac
