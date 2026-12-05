@@ -52,7 +52,7 @@ test("historical FX head and backward pages alternate without losing cursors",as
   const rows=(n,slot)=>Array.from({length:120},(_,i)=>({signature:sig(n+i),slot:slot-i,blockTime:1800-i,err:{InstructionError:[0,1]}}));
   const key="historical-fx-v1";
   store.commitHistoricalUsd("historical-supply-v1:"+mint,{slot:300,supply:"80",floor:1,decimals:0,covered:true},[],mint,[]);
-  store.commitHistoricalUsd(key,{head:sig(1),throughSlot:100,before:sig(2),pages:3,done:false,headCheckedAt:0,headFlight:{head:sig(3),through:300,before:sig(4)}},[],mint,[]);
+  store.commitHistoricalUsd(key,{head:sig(1),throughSlot:200,before:sig(2),pages:3,done:false,headCheckedAt:0,headFlight:{head:sig(3),through:300,before:sig(4)}},[],mint,[]);
   const calls=[];
   const rpc=async(method,[address,opts])=>{
     assert.equal(method,"getSignaturesForAddress");assert.equal(address,SOL_USD_ACCOUNT);
@@ -60,12 +60,12 @@ test("historical FX head and backward pages alternate without losing cursors",as
     return calls.length===1?rows(10,250):calls.length===2?rows(30,180):rows(50,220);
   };
   const first=await historicalUsdStep(rpc,store,market);
-  assert.equal(first.stage,"fx-head");assert.equal(first.caughtUp,false);assert.equal(store.get(key).throughSlot,100);
+  assert.equal(first.stage,"fx-head");assert.equal(first.caughtUp,false);assert.equal(store.get(key).throughSlot,200);
   const second=await historicalUsdStep(rpc,store,market);
   assert.equal(second.stage,"fx");assert.equal(second.pages,4);
   assert.equal(store.get(key).headFlight.before,sig(129));assert.equal(store.get(key).before,sig(149));
   const third=await historicalUsdStep(rpc,store,market);
-  assert.equal(third.stage,"fx-head");assert.equal(store.get(key).before,sig(149));assert.equal(store.get(key).throughSlot,100);
+  assert.equal(third.stage,"fx-head");assert.equal(store.get(key).before,sig(149));assert.equal(store.get(key).throughSlot,200);
   assert.deepEqual(calls,[sig(4),sig(2),sig(129)]);
  }finally{store.close();}
 });

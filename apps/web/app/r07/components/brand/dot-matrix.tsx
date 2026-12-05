@@ -210,11 +210,13 @@ export function DotMatrix({
           <pattern id={patternId} width="6.4" height="6.4" patternUnits="userSpaceOnUse">
             <rect width="1.1" height="1.1" fill="#00BC62"/>
             <rect x="3.2" y="3.2" width="1.1" height="1.1" fill="#00BC62"/>
-            <rect className="hero-dot-phase-a" x="3.2" width="1.1" height="1.1" fill="#00FF8D"/>
-            <rect className="hero-dot-phase-b" y="3.2" width="1.1" height="1.1" fill="#00FF8D"/>
           </pattern>
+          <pattern id={patternId+"a"} width="6.4" height="6.4" patternUnits="userSpaceOnUse"><rect x="3.2" width="1.1" height="1.1" fill="#00FF8D"/></pattern>
+          <pattern id={patternId+"b"} width="6.4" height="6.4" patternUnits="userSpaceOnUse"><rect y="3.2" width="1.1" height="1.1" fill="#00FF8D"/></pattern>
         </defs>
         <path d={DART_PATH} fill={`url(#${patternId})`}/>
+        <path className="hero-dot-phase-a" d={DART_PATH} fill={`url(#${patternId}a)`}/>
+        <path className="hero-dot-phase-b" d={DART_PATH} fill={`url(#${patternId}b)`}/>
       </svg>
     </>
   ) : (

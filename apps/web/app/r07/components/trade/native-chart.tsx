@@ -78,6 +78,9 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
   const historical=snapshot?.usdHistory?.executionAuthorized===false&&snapshot.usdHistory.basis==="historical-receiver-cpi-and-mint-supply"&&Array.isArray(snapshot.usdCandles)?snapshot.usdCandles.filter(validUsdRow):[];
   const [selection,setDenomination]=useState<"USD"|"SOL"|null>(null);
   const denomination=selection??(historical.length?"USD":"SOL");
+  // Latch the initial available denomination; later receipt backfill must
+  // not change the user's chart units or reset their viewport.
+  useEffect(()=>{if(snapshot&&selection===null)setDenomination(denomination);},[snapshot,selection,denomination]);
   const usd=denomination==="USD";
   const factor=usd&&validUsdCap(usdCap)?usdCap.usdPerSolPrice:1;
   const formatter=usd?usdCapText:tokenPriceText;
@@ -105,6 +108,9 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
     const ema=chart.addSeries(LineSeries,{...indicatorOptions,color:"#71a7ff"});
     const view:View = { chart, trades, volume: histogram, lines: [],sma,ema,drawings:[] };
     current.current = view;
+    chart.timeScale().subscribeVisibleLogicalRangeChange(range=>{
+      if(range&&mount.current){mount.current.dataset.visibleFrom=String(range.from);mount.current.dataset.visibleTo=String(range.to);}
+    });
     chart.subscribeCrosshairMove(event => {
       const row = event.seriesData.get(trades);
       const bar = event.seriesData.get(histogram);
@@ -125,7 +131,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
       }else if(!anchorRef.current){anchorRef.current=point;setPendingPoint(true);return;}
       else {
         const first=anchorRef.current;if(first.time===point.time)return;
-        const line=chart.addSeries(LineSeries,{color:"#d9b76a",lineWidth:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:()=>null,priceFormat:{type:"custom",minMove:SOL_MIN_MOVE,formatter:(n:number)=>formatRef.current(n)}});
+        const line=chart.addSeries(LineSeries,{color:"#d9b76a",lineWidth:2,lastValueVisible:false,priceLineVisible:false,crosshairMarkerVisible:false,autoscaleInfoProvider:()=>null,priceFormat:{type:"custom",minMove:rendered.current?.usd?0.01:SOL_MIN_MOVE,formatter:(n:number)=>formatRef.current(n)}});
         line.setData([first,point].sort((a,b)=>a.time-b.time));view.drawings.push({series:line});
       }
       setDrawingCount(view.drawings.length);cancelTool();
@@ -173,6 +179,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
       if(!actual||Math.abs(actual.from-wanted.from)>0.001||Math.abs(actual.to-wanted.to)>0.001)timeScale.setVisibleLogicalRange(wanted);
     }
     rendered.current={timeframe,rows,count:rows.length,usd,bars:series,volumes};
+    if(mount.current&&(changed||volumeChanged))mount.current.dataset.dataRevision=String(Number(mount.current.dataset.dataRevision??0)+1);
   },[snapshot,timeframe,hasData,usd]);
 
   useEffect(() => {
@@ -183,7 +190,13 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
       view.trades.createPriceLine({ price: decimal(row.price)*factor, color: row.color, title: row.label, lineWidth: 1, axisLabelVisible: true }));
   }, [overlayKey, hasData, mint, factor, usd, usdCap]);
 
-  useEffect(()=>{current.current?.trades.priceScale().applyOptions({autoScale,mode:logScale?PriceScaleMode.Logarithmic:PriceScaleMode.Normal});},[autoScale,logScale,hasData]);
+  useEffect(()=>{
+    const scale=current.current?.trades.priceScale();
+    if(!scale)return;
+    const mode=logScale?PriceScaleMode.Logarithmic:PriceScaleMode.Normal;
+    if(scale.options().mode!==mode)scale.applyOptions({mode});
+    if(scale.options().autoScale!==autoScale)scale.applyOptions({autoScale});
+  },[autoScale,logScale,hasData]);
   function resetView(){const view=current.current,count=rendered.current?.count;if(!view||!count)return;setAutoScale(true);view.trades.priceScale().applyOptions({autoScale:true});view.chart.timeScale().setVisibleLogicalRange({from:Math.max(0,count-65),to:count+4});}
   function toggleAuto(){const scale=current.current?.trades.priceScale();if(!scale)return;const next=!scale.options().autoScale;scale.applyOptions({autoScale:next});setAutoScale(next);}
   const state = connection === "disconnected" || snapshot?.state === "stale" ? snapshot?.candles.length ? "Stale / disconnected" : "Source unavailable" :

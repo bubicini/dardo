@@ -90,15 +90,18 @@ pub fn valid_profit_limits(l: &ProfitLimits) -> bool {
 /// age, volatility, utilization and authenticated source ceilings apply.
 /// The approved budget is a governance input, not a proof of attack cost.
 pub fn adaptive_allowed(m: MarketRisk, side: Side, n: u64, r: u64, leverage: u8, l: &ProfitLimits) -> bool {
+    adaptive_allowed_inner(m,side,n,r,leverage,l,true)
+}
+fn adaptive_allowed_inner(m: MarketRisk, side: Side, n: u64, r: u64, leverage: u8, l: &ProfitLimits, enforce_v1_volatility:bool) -> bool {
     if !valid_profit_limits(l) || !m.healthy || m.capital == 0 || n == 0 || r == 0
         || n > l.max_position_notional || r > l.max_position_reserve
-        || m.depth < l.min_depth || m.age < l.min_age || m.volatility_bps > l.max_volatility_bps
+        || m.depth < l.min_depth || m.age < l.min_age || (enforce_v1_volatility && m.volatility_bps > l.max_volatility_bps)
         || leverage == 0 || leverage > l.max_leverage.min(m.global_cap).min(m.market_cap).min(m.source_cap) {
         return false;
     }
     let Some((_, _, age, vol, utilization)) = TIERS.iter().copied().find(|t| leverage <= t.0) else { return false; };
     let Some(reserved) = m.reserved.checked_add(r) else { return false; };
-    if m.age < age || m.volatility_bps > vol || reserved > m.capital || reserved > l.max_total_reserved
+    if m.age < age || (enforce_v1_volatility && m.volatility_bps > vol) || reserved > m.capital || reserved > l.max_total_reserved
         || u128::from(reserved)*BPS > u128::from(m.capital)*u128::from(utilization.min(l.utilization_bps)) {
         return false;
     }
@@ -295,7 +298,7 @@ pub fn adaptive_allowed_v2_candidate(m: MarketRisk, side: Side, n:u64, r:u64, le
     if long+short>u128::from(e.stress_gross_oi){return false;}
     // Preserve all existing capital, reserve, leverage/source, depth, age,
     // utilization and skew checks, except V1's ordinary-volatility veto.
-    adaptive_allowed(MarketRisk{volatility_bps:0,..m},side,n,r,leverage,l)
+    adaptive_allowed_inner(m,side,n,r,leverage,l,false)
 }
 #[cfg(test)]
 mod v2_candidate_tests {
