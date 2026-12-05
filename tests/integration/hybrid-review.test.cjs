@@ -201,9 +201,10 @@ test("H4.4b owner lifecycle and durable keeper execution against three source mo
    }});
   const body={owner:owner.publicKey.toBase58(),mint:mint.toBase58(),side:"long",margin:String(S/5n),leverage:cap,limitPrice:String(P),
    allowPair:true,allowVault:true,vaultProfitBps:"1",minProfitCap:"2000",minMatchedNotional:String(S*BigInt(cap)/10n),maxTotalOpenFee:String(S)};
-  // One basis point of residual nominal, not the tiny H4.1 fixed cap.
-  // Keep the H4.1 downstream settlement scenario intact by using a second
-  // review-only route with no residual, and simulate it without sending.
+  // The gateway uses one basis point of residual nominal, unlike the
+  // fixed 1000-lamport H4.1 reference plan. Compute the expected executed
+  // reserve independently from the request, not from the returned review.
+  const executedVaultCap=(S/10n)*BigInt(cap)/10000n;
   const pairOnly={...body,margin:String(S/10n),allowVault:false,minProfitCap:"1000"};
   const sign=r=>{const tx=Transaction.from(Buffer.from(r.unsignedWire,"base64"));tx.sign(owner);return tx;};
   const payload=(r,tx=sign(r))=>({id:r.id,digest:r.digest,signedWire:tx.serialize().toString("base64")});
@@ -277,7 +278,7 @@ test("H4.4b owner lifecycle and durable keeper execution against three source mo
   const mixed=await client.prepare(body);
   assert.deepEqual(mixed.review.legs.map(x=>x.kind),["pair","vault"]);
   assert.equal(mixed.review.legs[0].coClose,true);assert.equal(mixed.review.legs[1].coClose,false);
-  assert.equal(mixed.review.legs[1].profitCap,String(S*BigInt(cap)/10n/10000n));
+  assert.equal(mixed.review.legs[1].profitCap,String(executedVaultCap));
   assert.equal(mixed.review.matchedNotional,String(S*BigInt(cap)/10n));
   assert.equal((await post(secondBrowser,"/api/hybrid/review/validate",payload(mixed))).status,404);
   const signWire=first.adapter.signWire;
@@ -297,12 +298,12 @@ test("H4.4b owner lifecycle and durable keeper execution against three source mo
   const {openOwnerSubmission}=await import("../../services/hybrid/owner-submission.mjs");
   const fs=require("node:fs"),path=require("node:path"),os=require("node:os");
   const ownerDir=fs.mkdtempSync(path.join(os.tmpdir(),"dardo-owner-submit-"));
-  let submission,ownerSends=0,ownerFinalized=false;
+  let submission,ownerSends=0,ownerFinalized=false,ownerSentWire,ownerSettlement,ownerSendOptions,expectedOwnerWire;
   const ownerOptions={path:path.join(ownerDir,"owner.sqlite"),approval:{id:"ac".repeat(32),expiresAt:nowMs+60000,maxAttempts:4},allowedOwners:[ownerAddress],deploymentPin:pin,assertArmed:()=>true,now:()=>nowMs,
    sendExact:async(wire,opts)=>{
-    ownerSends++;assert.equal(opts.maxRetries,0);assert.equal(opts.skipPreflight,false);
-    const tx=Transaction.from(Buffer.from(wire));
-    const result=svm.sendTransaction(tx);assert.ok(result instanceof TransactionMetadata,result.meta?.().logs().join("\\n"));
+    ownerSends++;ownerSentWire=Buffer.from(wire);ownerSendOptions=opts;
+    const tx=Transaction.from(ownerSentWire);
+    ownerSettlement=svm.sendTransaction(tx);
     throw Error("Fixture lost response after local owner settlement");
    }};
   try{
@@ -317,13 +318,21 @@ test("H4.4b owner lifecycle and durable keeper execution against three source mo
    assert.equal((await post(wallet,"/api/hybrid/review/submit",payload(mixed))).status,400);
    const prepared=await post(wallet,"/api/hybrid/review/prepare-execution",body);assert.equal(prepared.status,200);
    const reviewed=(await prepared.json()).result;assert.equal(reviewed.submissionRequested,true);
+   assert.deepEqual(reviewed.review.legs.map(l=>[l.kind,l.profitCap]),[["pair","1000"],["vault",String(executedVaultCap)]]);
    const ownerPayload={id:reviewed.id,digest:reviewed.digest,signedWire:await wallet.adapter.signWire(reviewed.unsignedWire),acceptExecution:true,acceptCoClose:true};
+   expectedOwnerWire=Buffer.from(ownerPayload.signedWire,"base64");
    assert.equal((await post(foreign,"/api/hybrid/review/submit",ownerPayload)).status,404);
    assert.equal((await post(wallet,"/api/hybrid/review/validate",payload(reviewed))).status,404);
    assert.equal((await post(wallet,"/api/hybrid/review/submit",{...ownerPayload,acceptExecution:false})).status,400);
    assert.equal((await post(wallet,"/api/hybrid/review/submit",{...ownerPayload,acceptCoClose:false})).status,400);
    const response=await post(wallet,"/api/hybrid/review/submit",ownerPayload);assert.equal(response.status,200);
    const receipt=(await response.json()).result.receipt;assert.equal(receipt.state,"PENDING_UNKNOWN");assert.equal(ownerSends,1);
+   // Assert outside the transport callback: the submission boundary catches
+   // transport exceptions, so assertions within it can be swallowed.
+   assert.ok(ownerSettlement instanceof TransactionMetadata,ownerSettlement?.meta?.().logs().join("\\n"));
+   assert.deepEqual(ownerSentWire,expectedOwnerWire);
+   assert.equal(ownerSendOptions.maxRetries,0);assert.equal(ownerSendOptions.skipPreflight,false);
+   assert.equal(receipt.signature,require("@coral-xyz/anchor").utils.bytes.bs58.encode(Transaction.from(expectedOwnerWire).signature));
    assert.equal((await post(wallet,"/api/hybrid/review/submit",ownerPayload)).status,404);
    assert.equal((await post(wallet,"/api/hybrid/review/prepare-execution",body)).status,409);
    submission.close();submission=null;
@@ -333,13 +342,15 @@ test("H4.4b owner lifecycle and durable keeper execution against three source mo
    const confirmed=await post(wallet,"/api/hybrid/review/receipt",{owner:ownerAddress,reviewId:reviewed.id});
    assert.equal(confirmed.status,200);assert.equal((await confirmed.json()).result.receipt.state,"FINALIZED_OK");
    assert.equal(submission.pending(ownerAddress),null);assert.equal(ownerSends,1);
-   console.log("H52A_OWNER_EXACT_SUBMISSION_LOCAL_PASS "+mode);
+   console.log("H52A_OWNER_SUBMISSION_RECONCILED "+mode);
   }finally{submission?.close();fs.rmSync(ownerDir,{recursive:true,force:true});}
 
   const pair=plan.fills[0].address,position=plan.fills[1].address;
   let after=await get({orders:[order],positions:[position],pairs:[pair]});
   assert.equal(after.orders.length,0);assert.equal(after.positions.length,1);assert.equal(after.pairs.length,1);
-  assert.equal(after.reserved,1000n);assert.equal(after.traderNonce,nonce+2n);
+  assert.equal(after.reserved,executedVaultCap);assert.equal(after.positions[0].reserve,executedVaultCap);assert.equal(after.traderNonce,nonce+2n);
+  assert.equal(value("hybridMasterVault",master,"reserved"),executedVaultCap);
+  console.log("H52A_OWNER_EXACT_SUBMISSION_LOCAL_PASS "+mode+" RESERVE "+executedVaultCap);
   assert.equal(admission.keeperCandidates(after,other.publicKey).length,0);check();
   // H4.3a: lifecycle review shares the same exact packet, fee, deployment
   // and one-shot signed simulation boundary, but uses actual owner accounts.
@@ -350,7 +361,7 @@ test("H4.4b owner lifecycle and durable keeper execution against three source mo
    }});
   const lifecycleBody=(action,who,extra)=>({action,owner:who.publicKey.toBase58(),mint:mint.toBase58(),...extra});
   const signedAction=(r,who)=>{const tx=Transaction.from(Buffer.from(r.unsignedWire,"base64"));tx.sign(who);return {id:r.id,digest:r.digest,signedWire:tx.serialize().toString("base64")};};
-  const unchanged=()=>{assert.ok(svm.getAccount(position));assert.ok(svm.getAccount(pair));assert.equal(value("hybridMasterVault",master,"reserved"),1000n);assert.equal(value("hybridTrader",makerTrader,"nextNonce"),makerNonce+1n);check();};
+  const unchanged=()=>{assert.ok(svm.getAccount(position));assert.ok(svm.getAccount(pair));assert.equal(value("hybridMasterVault",master,"reserved"),executedVaultCap);assert.equal(value("hybridTrader",makerTrader,"nextNonce"),makerNonce+1n);check();};
   const place=lifecycleBody("place-order",lp,{side:"short",makerMargin:String(terms.makerMargin),makerLeverage:cap,takerMargin:String(terms.takerMargin),takerLeverage:cap,makerCap:"1000",takerCap:"1000",limitPrice:String(P),validForSlots:64,maxOpenFee:String(S),acceptCoClose:true});
   await assert.rejects(lifecycle.prepare({...place,acceptCoClose:false}),/Invalid maker terms/);
   await assert.rejects(lifecycle.prepare({...place,takerMargin:String(S)}),/InvalidPair/);
@@ -368,7 +379,7 @@ test("H4.4b owner lifecycle and durable keeper execution against three source mo
   await assert.rejects(lifecycle.prepare(lifecycleBody("close-position",other,{address:position.toBase58(),minPayout:"0"})),/Owner position unavailable/);
   await assert.rejects(lifecycle.prepare({...cp,minPayout:String(1000n*S)}),/Minimum payout/);
   const positionReview=await lifecycle.prepare(cp);
-  assert.equal(positionReview.review.profitCap,"1000");assert.equal(positionReview.review.coClose,false);
+  assert.equal(positionReview.review.profitCap,String(executedVaultCap));assert.equal(positionReview.review.coClose,false);
   assert.equal(positionReview.review.reason,"VOLUNTARY");
   assert.ok((await lifecycle.validate(signedAction(positionReview,owner))).validated);unchanged();
   const pairBody=lifecycleBody("close-pair",owner,{address:pair.toBase58(),minPayout:"0",acceptCoClose:true});
@@ -404,7 +415,7 @@ test("H4.4b owner lifecycle and durable keeper execution against three source mo
   // same oracle recovery cycle; existing long and pair reach CAP.
   const koNonce=nonce+2n,koPosition=sdk.hybridPositionAddress(owner.publicKey,koNonce);
   await send(owner,[sdk.openHybridPosition(market,registry.mode,owner.publicKey,"short",S/10n,cap,{nonce:koNonce,sequence:after.oracle.sequence,expiresAtSlot:after.slot+64n,limitPrice:P,maxOpenFee:S},1000n)]);
-  assert.equal(value("hybridMasterVault",master,"reserved"),2000n);
+  assert.equal(value("hybridMasterVault",master,"reserved"),executedVaultCap+1000n);
   // Discovery scans are mock transport over known SVM accounts; assert
   // filters and bounded context, then reread actual full account bytes.
   const lists=new Map([[189,[exp]],[170,[position,koPosition]],[245,[pair]]]);
@@ -416,7 +427,7 @@ test("H4.4b owner lifecycle and durable keeper execution against three source mo
   const discovered=await reader.discoverHybridCandidates({connection,coder,registry});
   assert.equal(discovered.complete,false);assert.equal(discovered.orders.length,1);
   now+=16n;svm.warpToSlot(after.slot+1n);clock();
-  const stale=await get(discovered);assert.equal(stale.oracle.status,"Stale");assert.equal(stale.reserved,2000n);
+  const stale=await get(discovered);assert.equal(stale.oracle.status,"Stale");assert.equal(stale.reserved,executedVaultCap+1000n);
   assert.throws(()=>admission.reviewHybridOpening(stale,request,{networkFeeBudget:1000000n}),/RiskLimit: oracle/);
   await assert.rejects(lifecycle.prepare(cp),/Close oracle unavailable/);
   await assert.rejects(lifecycle.prepare(place),/RiskLimit: oracle or market/);
