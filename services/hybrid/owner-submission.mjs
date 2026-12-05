@@ -36,7 +36,7 @@ export function openOwnerSubmission({path,create=false,approval,allowedOwners,de
  const pending=owner=>db.prepare("SELECT * FROM receipts WHERE owner=? AND state='PENDING'").get(owner);
  function assertReady(owner){armed();req(owners.has(owner),"Owner not approved");req(!pending(owner),"Owner transaction unresolved");req(db.prepare("SELECT count(*) AS n FROM receipts").get().n<lease.maxAttempts,"Owner submission attempt budget exhausted");}
  async function submitReviewed(e){
-  assertReady(e.owner);
+  e.signal?.throwIfAborted();assertReady(e.owner);
   req(key(e.mint)&&hex(e.reviewId,48)&&hex(e.digest,64)&&safe(e.context)&&safe(e.lastValidBlockHeight)&&safe(e.deadline)&&now()<e.deadline&&safe(e.networkFee)&&e.networkFee>0&&e.networkFee<=20000&&e.wire instanceof Uint8Array&&e.wire.length<=1232&&e.signature instanceof Uint8Array&&e.signature.length===64,"Invalid reviewed submission");
   req(JSON.stringify(e.pin)===JSON.stringify(pin),"Owner deployment pin changed");
   const signature=utils.bytes.bs58.encode(e.signature);
@@ -44,6 +44,7 @@ export function openOwnerSubmission({path,create=false,approval,allowedOwners,de
   await verifyHybridDeployment(e.connection,pin);
   const height=await e.connection.getBlockHeight({commitment:"confirmed",minContextSlot:e.context});
   req(safe(height)&&height<=e.lastValidBlockHeight&&now()<e.deadline,"Owner review expired before send");
+  e.signal?.throwIfAborted();
   atomic(()=>{
    assertReady(e.owner);
    db.prepare("INSERT INTO receipts VALUES(?,?,?,?,?,?,?,?,'PENDING',NULL)").run(e.reviewId,signature,e.owner,e.mint,e.digest,e.context,e.lastValidBlockHeight,e.networkFee);
@@ -51,7 +52,7 @@ export function openOwnerSubmission({path,create=false,approval,allowedOwners,de
   // The intent is durable before the one allowed transport call. Lost
   // response, restart, and mismatched signature all remain unresolved.
   try{
-   const returned=await sendExact(Uint8Array.from(e.wire),{skipPreflight:false,preflightCommitment:"confirmed",maxRetries:0,minContextSlot:e.context});
+   const returned=await sendExact(Uint8Array.from(e.wire),{skipPreflight:false,preflightCommitment:"confirmed",maxRetries:0,minContextSlot:e.context},e.signal);
    return {reviewId:e.reviewId,signature,owner:e.owner,mint:e.mint,state:returned===signature?"PENDING":"PENDING_UNKNOWN"};
   }catch{return {reviewId:e.reviewId,signature,owner:e.owner,mint:e.mint,state:"PENDING_UNKNOWN"};}
  }
