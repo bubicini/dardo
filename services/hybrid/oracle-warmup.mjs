@@ -25,6 +25,8 @@ const market=new PublicKey("6tHufjgeaZdhTvDqSv1aMGBEVz69isf1aEavZqfY8WgB"),mint=
 const a=hybridMarketAccounts(market,"live"),source=PublicKey.findProgramAddressSync([Buffer.from("source-config"),market.toBuffer()],HYBRID_PROGRAM_ID)[0];
 const root=join(homedir(),".dardo-custody"),dir=join(root,"hybrid-candidate-stage-v1"),journal=join(dir,"oracle-warmup-v1.jsonl");
 const MAX_WRITES=360,MAX_FEE=10000,MAX_MS=30*60*1000;
+// One client submission per signature, with bounded RPC leader forwarding.
+const RPC_FORWARD_RETRIES=2;
 const halt=new AbortController();
 for(const sig of ["SIGINT","SIGTERM"])process.once(sig,()=>halt.abort());
 const safe=n=>Number.isSafeInteger(n)&&n>=0,bi=n=>BigInt(n.toString()),bn=n=>new BN(n.toString()),hash=x=>createHash("sha256").update(x).digest("hex");
@@ -153,10 +155,10 @@ async function main(){
  const before=await state();
  if(prior)assert.ok(bi(before.feed.latest.sequence)===BigInt(prior.sequence)&&bi(before.feed.sourceSlot)===BigInt(prior.sourceSlot),"Finalized journal/feed mismatch");
  assert.ok(before.balance>=(MAX_WRITES-intents.size)*MAX_FEE+20000000,"Insufficient oracle balance for bounded warmup and 0.02 SOL floor");
- log("H53E1_WARMUP_QUOTE",{balance:before.balance,sourceDepth:sample.depth,assessment:before.assessment,maxMinutes:30,previousWrites:intents.size,remainingWrites:MAX_WRITES-intents.size,maxWrites:MAX_WRITES,maxFeeLamports:MAX_FEE,maximumFees:(MAX_WRITES-intents.size)*MAX_FEE,hybridActivated:false});
+ log("H53E1_WARMUP_QUOTE",{balance:before.balance,sourceDepth:sample.depth,assessment:before.assessment,maxMinutes:30,previousWrites:intents.size,remainingWrites:MAX_WRITES-intents.size,maxWrites:MAX_WRITES,maxFeeLamports:MAX_FEE,maximumFees:(MAX_WRITES-intents.size)*MAX_FEE,rpcForwardRetries:RPC_FORWARD_RETRIES,hybridActivated:false});
  assert.ok(process.stdin.isTTY,"Owner approval required");
  const rl=createInterface({input:process.stdin,output:process.stdout});
- try{assert.equal(await rl.question("Keep trading and old keeper stopped; authorize only TROLL price updates on Devnet. Type WARMUP_DEVNET_TROLL: "),"WARMUP_DEVNET_TROLL");}finally{rl.close();}
+ try{assert.equal(await rl.question("Keep trading and old keeper stopped; authorize TROLL Devnet updates with at most two RPC forwarding retries of the identical packet. Type WARMUP_DEVNET_TROLL: "),"WARMUP_DEVNET_TROLL");}finally{rl.close();}
  privatePath(join(root,"dardo-oracle-keypair.json"));const actor=await signer("oracle");assert.ok(actor.publicKey.equals(publisher));
  if(mode==="warmup"){const fd=openSync(journal,"wx",0o600);fsyncSync(fd);closeSync(fd);const d=openSync(dir,"r");fsyncSync(d);closeSync(d);}
  const deadline=Date.now()+MAX_MS;let count=intents.size,ready=false,latestAttempt=lastAttempt,lastConfirmed=prior?{sequence:BigInt(prior.sequence),sourceSlot:BigInt(prior.sourceSlot)}:null;
@@ -186,9 +188,9 @@ async function main(){
     const signature=utils.bytes.bs58.encode(tx.signature),row={kind:"intent",signature,context:sim.context.slot,sequence:String(obs.sequence),sourceSlot:String(obs.sourceSlot),fee:fee.value,lastValidBlockHeight:block.value.lastValidBlockHeight,messageSha:hash(tx.serializeMessage())};
     append(row);intents.set(signature,row);latestAttempt=row;count++;
     // A lost/mismatched transport response is not evidence of failure.
-    // Reconcile the precomputed exact signature, never retransmit the packet.
+    // Reconcile the precomputed exact signature; never call send again for this packet.
     try{
-     const returned=await c.sendRawTransaction(wire,{skipPreflight:false,maxRetries:0,preflightCommitment:"confirmed",minContextSlot:sim.context.slot});
+     const returned=await c.sendRawTransaction(wire,{skipPreflight:false,maxRetries:RPC_FORWARD_RETRIES,preflightCommitment:"confirmed",minContextSlot:sim.context.slot});
      if(returned!==signature)log("H53E1_SEND_RESPONSE_UNCERTAIN",{sequence:row.sequence});
     }catch{log("H53E1_SEND_RESPONSE_UNCERTAIN",{sequence:row.sequence});}
     if(!await waitReceipt(row)){
