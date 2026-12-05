@@ -2,6 +2,7 @@ import "server-only";
 import { constants, openSync, fstatSync, readFileSync, closeSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { createHash } from "node:crypto";
+import type { PublicKey } from "@solana/web3.js";
 import { privateRpcConfig } from "../terminal/upstream";
 import { parseHybridManifest } from "../../../../../services/hybrid/manifest.mjs";
 
@@ -33,5 +34,5 @@ function load() {
 let config: ReturnType<typeof load> | undefined;
 export function hybridConfig() { return config === undefined ? (config = load()) : config; }
 export function hybridMarketMints(): string[] {
-  return hybridConfig()?.manifest.markets.map(m => m.mint.toBase58()) ?? [];
+  return hybridConfig()?.manifest.markets.map((m: { readonly mint: PublicKey }) => m.mint.toBase58()) ?? [];
 }
