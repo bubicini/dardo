@@ -1,16 +1,16 @@
 //! H2 custody foundation, explicitly disabled without the candidate feature.
-//! No opening, activation, reservation, trade settlement or fee sweep route.
+//! Trading is isolated in hybrid_trade; no external LP share or treasury sweep route.
 use anchor_lang::{prelude::*, system_program};
 use crate::state::{
     hybrid::*, GlobalConfig, Market, CONFIG_SEED, MARKET_SEED, MARKET_VERSION, SOL_QUOTE,
 };
 
-fn enabled() -> Result<()> {
+pub(super) fn enabled() -> Result<()> {
     require!(cfg!(feature = "hybrid-devnet-candidate"), HybridError::CandidateDisabled);
     Ok(())
 }
 
-fn verify_master(master: &Account<HybridMasterVault>) -> Result<()> {
+pub(super) fn verify_master(master: &Account<HybridMasterVault>) -> Result<()> {
     require!(master.version == HYBRID_VERSION && master.reserved <= master.capital, HybridError::InvalidMaster);
     let rent = Rent::get()?.minimum_balance(master.to_account_info().data_len());
     let spendable = master.get_lamports().checked_sub(rent).ok_or(HybridError::Insolvent)?;

@@ -112,3 +112,71 @@ mod tests {
         assert!(!HybridLimits{max_skew:5001,..l}.valid(100,90));
     }
 }
+
+pub const HYBRID_POLICY: &[u8] = b"hybrid-policy";
+pub const HYBRID_TRADER: &[u8] = b"hybrid-trader";
+pub const HYBRID_POSITION: &[u8] = b"hybrid-position";
+
+use super::custody::{ProfitLimits, TradeSide, TradeTerms};
+
+#[account]
+#[derive(InitSpace)]
+pub struct HybridRiskPolicy {
+    pub bucket: Pubkey,
+    pub limits: ProfitLimits,
+    pub bump: u8,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct HybridTrader {
+    pub master: Pubkey,
+    pub owner: Pubkey,
+    pub next_nonce: u64,
+    pub bump: u8,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct HybridPosition {
+    pub bucket: Pubkey,
+    pub trader: Pubkey,
+    pub owner: Pubkey,
+    pub nonce: u64,
+    pub side: TradeSide,
+    pub margin: u64,
+    pub leverage: u8,
+    pub entry: u128,
+    pub notional: u64,
+    pub reserve: u64,
+    pub terms: TradeTerms,
+    pub bump: u8,
+}
+
+#[event]
+pub struct HybridOpened {
+    pub master: Pubkey,
+    pub bucket: Pubkey,
+    pub owner: Pubkey,
+    pub nonce: u64,
+    pub side: TradeSide,
+    pub margin: u64,
+    pub notional: u64,
+    pub reserve: u64,
+    pub entry: u128,
+    pub sequence: u64,
+    pub fee: u64,
+}
+#[event]
+pub struct HybridSettled {
+    pub master: Pubkey,
+    pub bucket: Pubkey,
+    pub owner: Pubkey,
+    pub nonce: u64,
+    pub mark: u128,
+    pub sequence: u64,
+    pub pnl: i128,
+    pub fee: u64,
+    pub payout: u64,
+    pub reason: super::custody::CloseReason,
+}

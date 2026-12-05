@@ -6,7 +6,7 @@ pub mod risk;
 pub mod state;
 
 use instructions::markets::*;
-use instructions::{custody::*, hybrid::*, oracle::*, session::*, trade::*};
+use instructions::{custody::*, hybrid::*, hybrid_trade::*, oracle::*, session::*, trade::*};
 use state::{
     custody::{CloseIntent, OpenIntent, TradeSide, ProfitLimits},
     hybrid::HybridLimits,
@@ -233,6 +233,30 @@ pub mod adaptive_perps {
 
     pub fn initialize_hybrid_bucket(ctx: Context<InitializeHybridBucket>, limits: HybridLimits) -> Result<()> {
         instructions::hybrid::initialize_hybrid_bucket(ctx, limits)
+    }
+
+    pub fn activate_hybrid_bucket(ctx: Context<ActivateHybridBucket>, limits: ProfitLimits) -> Result<()> {
+        instructions::hybrid_trade::activate_hybrid_bucket(ctx, limits)
+    }
+
+    pub fn pause_hybrid_bucket(ctx: Context<PauseHybridBucket>) -> Result<()> {
+        instructions::hybrid_trade::pause_hybrid_bucket(ctx)
+    }
+
+    pub fn initialize_hybrid_trader(ctx: Context<InitializeHybridTrader>) -> Result<()> {
+        instructions::hybrid_trade::initialize_hybrid_trader(ctx)
+    }
+
+    pub fn open_hybrid_position(ctx: Context<OpenHybridPosition>, side: TradeSide, margin: u64, leverage: u8, intent: OpenIntent, profit_reserve: u64) -> Result<()> {
+        instructions::hybrid_trade::open_hybrid_position(ctx, side, margin, leverage, intent, profit_reserve)
+    }
+
+    pub fn close_hybrid_position(ctx: Context<FinishHybridPosition>, nonce: u64, intent: CloseIntent) -> Result<()> {
+        instructions::hybrid_trade::close_hybrid_position(ctx, nonce, intent)
+    }
+
+    pub fn settle_hybrid_position(ctx: Context<FinishHybridPosition>, nonce: u64) -> Result<()> {
+        instructions::hybrid_trade::settle_hybrid_position(ctx, nonce)
     }
 
     pub fn initialize_probe(ctx: Context<InitializeProbe>) -> Result<()> {

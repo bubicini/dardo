@@ -1,0 +1,298 @@
+//! H2.1 independent positions, backed in full by the shared native SOL vault.
+//! Pair/matching instructions are a later gate; no credit for opposite OI.
+use anchor_lang::{prelude::*, system_program};
+use crate::{
+    math::{self, pnl::{Position, Reason}},
+    risk::{adaptive_allowed, valid_profit_limits, MarketRisk},
+    state::{GlobalConfig, CONFIG_SEED, custody::*, hybrid::*},
+};
+use super::{
+    custody::{add, sub, map_math, CustodyError},
+    hybrid::{enabled, verify_master, HybridError},
+    oracle::{read_mark, devnet_pilot_market, devnet_pilot_limits, UsableMark},
+};
+
+const MIN_MARGIN: u64 = 10_000_000;
+const TERMS: TradeTerms = TradeTerms { cap: 0, open_bps: 6, close_bps: 6, ko_bps: 8500, reward_cap: 0 };
+
+fn backed(account: &AccountInfo, liability: u64) -> Result<()> {
+    let rent = Rent::get()?.minimum_balance(account.data_len());
+    require!(account.lamports().checked_sub(rent).is_some_and(|x| x >= liability), HybridError::Insolvent);
+    Ok(())
+}
+fn move_sol<'info>(from: &AccountInfo<'info>, to: &AccountInfo<'info>, amount: u64) -> Result<()> {
+    if amount == 0 { return Ok(()); }
+    require_keys_neq!(*from.key, *to.key, CustodyError::InvalidDestination);
+    backed(from, amount)?;
+    // All debited accounts are typed, program-owned PDA vaults.
+    from.sub_lamports(amount)?;
+    to.add_lamports(amount)?;
+    Ok(())
+}
+fn transfer_in<'info>(owner:&Signer<'info>,system:&Program<'info,System>,to:AccountInfo<'info>,amount:u64)->Result<()> {
+    if amount==0{return Ok(());}
+    system_program::transfer(CpiContext::new(system.to_account_info(),system_program::Transfer{
+        from:owner.to_account_info(),to
+    }),amount)
+}
+fn verify(master: &Account<HybridMasterVault>, margin: &Account<HybridMarginVault>,
+    treasury: &Account<HybridTreasury>, bucket: &Account<HybridMarketBucket>) -> Result<()> {
+    verify_master(master)?;
+    require!(master.free_capacity().is_some() && bucket.reserved <= master.reserved &&
+        bucket.paired_notional == 0, HybridError::ProtectedCapacity);
+    backed(&margin.to_account_info(), margin.locked)?;
+    backed(&treasury.to_account_info(), treasury.accrued)
+}
+fn priced(feed: &AccountInfo, book: &MarketBook, opening: bool, intent: Option<(u64,u64)>) -> Result<UsableMark> {
+    let clock = Clock::get()?;
+    let p = read_mark(feed, book.market, &clock, opening, book.max_leverage)?;
+    if let Some((sequence, deadline)) = intent {
+        require!(clock.slot <= deadline, CustodyError::QuoteExpired);
+        require!(p.sequence.checked_sub(sequence).is_some_and(|d| d <= 3), CustodyError::WrongSequence);
+    }
+    Ok(p)
+}
+fn policy_fits(bucket: &HybridMarketBucket, p: &ProfitLimits) -> bool {
+    let b = &bucket.limits;
+    valid_profit_limits(p) && p.max_position_notional <= b.max_position_notional &&
+        p.max_position_reserve <= b.max_position_reserve && p.max_total_reserved <= b.max_total_reserved &&
+        p.max_gross_oi <= b.max_gross_oi && p.max_skew <= b.max_skew && p.max_leverage <= b.max_leverage
+}
+
+pub fn activate_hybrid_bucket(ctx: Context<ActivateHybridBucket>, limits: ProfitLimits) -> Result<()> {
+    enabled()?;
+    let a = ctx.accounts;
+    verify_master(&a.master)?;
+    require!(!a.bucket.active && a.bucket.reserved == 0 && a.bucket.long_oi == 0 && a.bucket.short_oi == 0 &&
+        policy_fits(&a.bucket, &limits) && limits.max_leverage <= a.config.max_leverage.min(a.book.max_leverage) &&
+        limits.max_total_reserved <= a.master.capital.checked_sub(a.master.protected_floor).ok_or(HybridError::ProtectedCapacity)?,
+        HybridError::InvalidLimits);
+    if devnet_pilot_market(a.book.market) && a.book.max_leverage == 100 {
+        require!(devnet_pilot_limits(&limits), HybridError::InvalidLimits);
+    }
+    let p = priced(&a.feed.to_account_info(), &a.book, true, None)?;
+    require!(limits.max_leverage <= p.source_cap && p.depth >= limits.min_depth && p.age >= limits.min_age &&
+        p.volatility_bps <= limits.max_volatility_bps, CustodyError::RiskLimit);
+    a.policy.set_inner(HybridRiskPolicy{bucket:a.bucket.key(),limits,bump:ctx.bumps.policy});
+    a.bucket.active=true;
+    Ok(())
+}
+
+// Irreversible pause in H2.1. Existing exits stay available. Reviewed policy
+// update/re-activation will be an additive instruction in a later checkpoint.
+pub fn pause_hybrid_bucket(ctx: Context<PauseHybridBucket>) -> Result<()> {
+    enabled()?;
+    let a=ctx.accounts;
+    let who=a.authority.key();
+    require!(who==a.config.admin || who==a.config.risk_authority,CustodyError::WrongAuthority);
+    a.bucket.active=false;
+    Ok(())
+}
+pub fn initialize_hybrid_trader(ctx: Context<InitializeHybridTrader>) -> Result<()> {
+    enabled()?;
+    let a=ctx.accounts;
+    a.trader.set_inner(HybridTrader{master:a.master.key(),owner:a.owner.key(),next_nonce:0,bump:ctx.bumps.trader});
+    Ok(())
+}
+pub fn open_hybrid_position(ctx: Context<OpenHybridPosition>, side:TradeSide, margin:u64, leverage:u8,
+    intent:OpenIntent, profit_reserve:u64) -> Result<()> {
+    enabled()?;
+    let a=ctx.accounts;
+    verify(&a.master,&a.margin_vault,&a.treasury,&a.bucket)?;
+    require!(a.bucket.active,CustodyError::MarketPaused);
+    require!(a.trader.next_nonce==intent.nonce,CustodyError::WrongNonce);
+    require!(margin>=MIN_MARGIN,CustodyError::InvalidAmount);
+    let p=priced(&a.feed.to_account_info(),&a.book,true,Some((intent.sequence,intent.expires_at_slot)))?;
+    p.require_independent_actor(a.owner.key())?;
+    require!(math::valid_price(intent.limit_price) && match side {
+        TradeSide::Long=>p.mark<=intent.limit_price,TradeSide::Short=>p.mark>=intent.limit_price
+    },CustodyError::QuoteLimit);
+    let q=Position::new_reserved(margin,leverage,p.mark,side.into(),TERMS.into(),profit_reserve).map_err(map_math)?;
+    require!(q.open_fee<=intent.max_open_fee,CustodyError::QuoteLimit);
+    let limits=a.policy.limits;
+    require!(policy_fits(&a.bucket,&limits),HybridError::InvalidLimits);
+    if devnet_pilot_market(a.book.market) && a.book.max_leverage==100 {
+        require!(devnet_pilot_limits(&limits),HybridError::InvalidLimits);
+    }
+    // Test the real global balance and already reserved capital, not just
+    // this market's budget. Existing tier utilization applies globally.
+    let risk=MarketRisk{capital:a.master.capital,reserved:a.master.reserved,
+        long_oi:a.bucket.long_oi,short_oi:a.bucket.short_oi,depth:p.depth,age:p.age,
+        volatility_bps:p.volatility_bps,global_cap:a.config.max_leverage,
+        market_cap:a.book.max_leverage.min(a.bucket.limits.max_leverage),source_cap:p.source_cap,healthy:true};
+    let global_limits=ProfitLimits{max_total_reserved:a.master.capital,..limits};
+    require!(adaptive_allowed(risk,side.into(),q.notional(),q.reserve(),leverage,&global_limits) &&
+        add(a.bucket.reserved,q.reserve())?<=limits.max_total_reserved &&
+        q.reserve()<=a.master.free_capacity().ok_or(HybridError::ProtectedCapacity)?,
+        CustodyError::RiskLimit);
+    // Reserve BEFORE booking fee proceeds. No order finances itself.
+    a.master.reserved=add(a.master.reserved,q.reserve())?;
+    a.bucket.reserved=add(a.bucket.reserved,q.reserve())?;
+    match side {
+        TradeSide::Long=>a.bucket.long_oi=add(a.bucket.long_oi,q.notional())?,
+        TradeSide::Short=>a.bucket.short_oi=add(a.bucket.short_oi,q.notional())?,
+    }
+    a.margin_vault.locked=add(a.margin_vault.locked,margin)?;
+    a.trader.next_nonce=add(a.trader.next_nonce,1)?;
+    let lp_fee=q.open_fee/2;
+    let treasury_fee=sub(q.open_fee,lp_fee)?;
+    // Separate explicit CPI transfers, all atomic.
+    transfer_in(&a.owner,&a.system_program,a.margin_vault.to_account_info(),margin)?;
+    transfer_in(&a.owner,&a.system_program,a.master.to_account_info(),lp_fee)?;
+    transfer_in(&a.owner,&a.system_program,a.treasury.to_account_info(),treasury_fee)?;
+    a.master.capital=add(a.master.capital,lp_fee)?;
+    a.treasury.accrued=add(a.treasury.accrued,treasury_fee)?;
+    a.position.set_inner(HybridPosition{bucket:a.bucket.key(),trader:a.trader.key(),owner:a.owner.key(),nonce:intent.nonce,
+        side,margin,leverage,entry:p.mark,notional:q.notional(),reserve:q.reserve(),terms:TERMS,bump:ctx.bumps.position});
+    verify(&a.master,&a.margin_vault,&a.treasury,&a.bucket)?;
+    emit!(HybridOpened{master:a.master.key(),bucket:a.bucket.key(),owner:a.owner.key(),nonce:intent.nonce,
+        side,margin,notional:q.notional(),reserve:q.reserve(),entry:p.mark,sequence:p.sequence,fee:q.open_fee});
+    Ok(())
+}
+pub fn close_hybrid_position(ctx: Context<FinishHybridPosition>, nonce:u64,intent:CloseIntent)->Result<()> {
+    require_keys_eq!(ctx.accounts.owner.key(),ctx.accounts.actor.key(),CustodyError::WrongAuthority);
+    finish(ctx.accounts,nonce,Some(intent))
+}
+pub fn settle_hybrid_position(ctx: Context<FinishHybridPosition>,nonce:u64)->Result<()> {
+    finish(ctx.accounts,nonce,None)
+}
+fn finish(a:&mut FinishHybridPosition<'_>,nonce:u64,intent:Option<CloseIntent>)->Result<()> {
+    enabled()?;
+    verify(&a.master,&a.margin_vault,&a.treasury,&a.bucket)?;
+    let pos=&a.position;
+    require!(pos.nonce==nonce,CustodyError::WrongNonce);
+    let p=priced(&a.feed.to_account_info(),&a.book,false,intent.as_ref().map(|i|(i.sequence,i.expires_at_slot)))?;
+    p.require_independent_actor(a.owner.key())?;
+    p.require_independent_actor(a.actor.key())?;
+    let q=Position::restore(pos.margin,pos.leverage,pos.entry,pos.side.into(),pos.terms.into(),pos.reserve).map_err(map_math)?;
+    require!(q.notional()==pos.notional,HybridError::InvalidMaster);
+    // No keeper reward in H2.1, matches reference economics. A separate
+    // reviewed incentive is needed before public automated keeper rollout.
+    let r=q.settle(p.mark,false).map_err(map_math)?;
+    if let Some(i)=intent {require!(r.payout>=i.min_payout,CustodyError::QuoteLimit);}
+    else {require!(r.reason!=Reason::Voluntary,CustodyError::QuoteLimit);}
+    let master=a.master.to_account_info();let margin=a.margin_vault.to_account_info();
+    let treasury=a.treasury.to_account_info();let owner=a.owner.to_account_info();
+    if r.pnl>=0 {
+        let profit=u64::try_from(r.pnl).map_err(|_|error!(HybridError::Arithmetic))?;
+        a.master.capital=sub(a.master.capital,profit)?;
+        move_sol(&master,&margin,profit)?;
+    } else {
+        let loss=u64::try_from(-r.pnl).map_err(|_|error!(HybridError::Arithmetic))?;
+        a.master.capital=add(a.master.capital,loss)?;
+        move_sol(&margin,&master,loss)?;
+    }
+    let lp_fee=r.close_fee/2;let treasury_fee=sub(r.close_fee,lp_fee)?;
+    move_sol(&margin,&master,lp_fee)?;
+    move_sol(&margin,&treasury,treasury_fee)?;
+    move_sol(&margin,&owner,r.payout)?;
+    a.master.capital=add(a.master.capital,lp_fee)?;
+    a.treasury.accrued=add(a.treasury.accrued,treasury_fee)?;
+    a.margin_vault.locked=sub(a.margin_vault.locked,pos.margin)?;
+    a.master.reserved=sub(a.master.reserved,pos.reserve)?;
+    a.bucket.reserved=sub(a.bucket.reserved,pos.reserve)?;
+    match pos.side {
+        TradeSide::Long=>a.bucket.long_oi=sub(a.bucket.long_oi,pos.notional)?,
+        TradeSide::Short=>a.bucket.short_oi=sub(a.bucket.short_oi,pos.notional)?,
+    }
+    verify(&a.master,&a.margin_vault,&a.treasury,&a.bucket)?;
+    let reason=match r.reason{Reason::Voluntary=>CloseReason::Voluntary,Reason::Knockout=>CloseReason::Knockout,Reason::Cap=>CloseReason::Cap};
+    emit!(HybridSettled{master:a.master.key(),bucket:a.bucket.key(),owner:a.owner.key(),nonce,
+        mark:p.mark,sequence:p.sequence,pnl:r.pnl,fee:r.close_fee,payout:r.payout,reason});
+    Ok(())
+}
+
+#[derive(Accounts)]
+pub struct ActivateHybridBucket<'info> {
+    #[account(seeds=[CONFIG_SEED],bump=config.bump,has_one=admin,has_one=risk_authority)]
+    pub config:Box<Account<'info,GlobalConfig>>,
+    #[account(seeds=[HYBRID_MASTER,config.key().as_ref()],bump=master.bump,has_one=config)]
+    pub master:Box<Account<'info,HybridMasterVault>>,
+    #[account(mut,seeds=[HYBRID_BUCKET,master.key().as_ref(),bucket.market.as_ref()],bump=bucket.bump,has_one=master)]
+    pub bucket:Box<Account<'info,HybridMarketBucket>>,
+    #[account(seeds=[BOOK,bucket.market.as_ref()],bump,has_one=config,constraint=book.market==bucket.market)]
+    pub book:Box<Account<'info,MarketBook>>,
+    /// CHECK: read_mark verifies canonical PDA, owner, discriminator and freshness.
+    pub feed:UncheckedAccount<'info>,
+    #[account(init,payer=admin,space=8+HybridRiskPolicy::INIT_SPACE,seeds=[HYBRID_POLICY,bucket.key().as_ref()],bump)]
+    pub policy:Box<Account<'info,HybridRiskPolicy>>,
+    #[account(mut)]
+    pub admin:Signer<'info>,
+    pub risk_authority:Signer<'info>,
+    pub system_program:Program<'info,System>,
+}
+#[derive(Accounts)]
+pub struct PauseHybridBucket<'info> {
+    #[account(seeds=[CONFIG_SEED],bump=config.bump)]
+    pub config:Account<'info,GlobalConfig>,
+    #[account(seeds=[HYBRID_MASTER,config.key().as_ref()],bump=master.bump,has_one=config)]
+    pub master:Account<'info,HybridMasterVault>,
+    #[account(mut,seeds=[HYBRID_BUCKET,master.key().as_ref(),bucket.market.as_ref()],bump=bucket.bump,has_one=master)]
+    pub bucket:Account<'info,HybridMarketBucket>,
+    pub authority:Signer<'info>,
+}
+#[derive(Accounts)]
+pub struct InitializeHybridTrader<'info> {
+    #[account(seeds=[CONFIG_SEED],bump=config.bump)]
+    pub config:Account<'info,GlobalConfig>,
+    #[account(seeds=[HYBRID_MASTER,config.key().as_ref()],bump=master.bump,has_one=config)]
+    pub master:Account<'info,HybridMasterVault>,
+    #[account(init,payer=owner,space=8+HybridTrader::INIT_SPACE,seeds=[HYBRID_TRADER,master.key().as_ref(),owner.key().as_ref()],bump)]
+    pub trader:Account<'info,HybridTrader>,
+    #[account(mut)]
+    pub owner:Signer<'info>,
+    pub system_program:Program<'info,System>,
+}
+#[derive(Accounts)]
+#[instruction(side:TradeSide,margin:u64,leverage:u8,intent:OpenIntent)]
+pub struct OpenHybridPosition<'info> {
+    #[account(seeds=[CONFIG_SEED],bump=config.bump)]
+    pub config:Box<Account<'info,GlobalConfig>>,
+    #[account(mut,seeds=[HYBRID_MASTER,config.key().as_ref()],bump=master.bump,has_one=config)]
+    pub master:Box<Account<'info,HybridMasterVault>>,
+    #[account(mut,seeds=[HYBRID_BUCKET,master.key().as_ref(),bucket.market.as_ref()],bump=bucket.bump,has_one=master)]
+    pub bucket:Box<Account<'info,HybridMarketBucket>>,
+    #[account(seeds=[HYBRID_POLICY,bucket.key().as_ref()],bump=policy.bump,has_one=bucket)]
+    pub policy:Box<Account<'info,HybridRiskPolicy>>,
+    #[account(seeds=[BOOK,bucket.market.as_ref()],bump,has_one=config,constraint=book.market==bucket.market)]
+    pub book:Box<Account<'info,MarketBook>>,
+    /// CHECK: read_mark authenticates canonical feed.
+    pub feed:UncheckedAccount<'info>,
+    #[account(mut,seeds=[HYBRID_MARGIN,master.key().as_ref()],bump=margin_vault.bump,has_one=master)]
+    pub margin_vault:Box<Account<'info,HybridMarginVault>>,
+    #[account(mut,seeds=[HYBRID_TREASURY,master.key().as_ref()],bump=treasury.bump,has_one=master)]
+    pub treasury:Box<Account<'info,HybridTreasury>>,
+    #[account(mut,seeds=[HYBRID_TRADER,master.key().as_ref(),owner.key().as_ref()],bump=trader.bump,has_one=master,has_one=owner)]
+    pub trader:Box<Account<'info,HybridTrader>>,
+    #[account(init,payer=owner,space=8+HybridPosition::INIT_SPACE,seeds=[HYBRID_POSITION,trader.key().as_ref(),&intent.nonce.to_le_bytes()],bump)]
+    pub position:Box<Account<'info,HybridPosition>>,
+    #[account(mut)]
+    pub owner:Signer<'info>,
+    pub system_program:Program<'info,System>,
+}
+#[derive(Accounts)]
+#[instruction(nonce:u64)]
+pub struct FinishHybridPosition<'info> {
+    #[account(seeds=[CONFIG_SEED],bump=config.bump)]
+    pub config:Box<Account<'info,GlobalConfig>>,
+    #[account(mut,seeds=[HYBRID_MASTER,config.key().as_ref()],bump=master.bump,has_one=config)]
+    pub master:Box<Account<'info,HybridMasterVault>>,
+    #[account(mut,seeds=[HYBRID_BUCKET,master.key().as_ref(),bucket.market.as_ref()],bump=bucket.bump,has_one=master)]
+    pub bucket:Box<Account<'info,HybridMarketBucket>>,
+    #[account(seeds=[BOOK,bucket.market.as_ref()],bump,has_one=config,constraint=book.market==bucket.market)]
+    pub book:Box<Account<'info,MarketBook>>,
+    /// CHECK: read_mark authenticates canonical feed.
+    pub feed:UncheckedAccount<'info>,
+    #[account(mut,seeds=[HYBRID_MARGIN,master.key().as_ref()],bump=margin_vault.bump,has_one=master)]
+    pub margin_vault:Box<Account<'info,HybridMarginVault>>,
+    #[account(mut,seeds=[HYBRID_TREASURY,master.key().as_ref()],bump=treasury.bump,has_one=master)]
+    pub treasury:Box<Account<'info,HybridTreasury>>,
+    #[account(seeds=[HYBRID_TRADER,master.key().as_ref(),owner.key().as_ref()],bump=trader.bump,has_one=master,has_one=owner)]
+    pub trader:Box<Account<'info,HybridTrader>>,
+    #[account(mut,close=owner,seeds=[HYBRID_POSITION,trader.key().as_ref(),&nonce.to_le_bytes()],bump=position.bump,has_one=trader,has_one=bucket,has_one=owner)]
+    pub position:Box<Account<'info,HybridPosition>>,
+    /// CHECK: original owner is bound by both trader and position PDA. Receives payout and rent.
+    #[account(mut)]
+    pub owner:UncheckedAccount<'info>,
+    pub actor:Signer<'info>,
+}
