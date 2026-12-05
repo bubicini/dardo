@@ -104,7 +104,7 @@ export function Header({
               <span className="wallet-account-label">Wallet balance</span>
               <b className="wallet-account-exact">{wallet?.balance?.exact ?? "Unavailable"}</b>
             </div>
-            <button type="button" className="wallet-account-action" disabled={wallet?.actionsDisabled} onClick={() => { setOpen(false); onWallet(); }}>Switch wallet</button>
+            <button type="button" className="wallet-account-action" disabled={wallet?.actionsDisabled} onClick={() => { trigger.current?.focus(); setOpen(false); onWallet(); }}>Switch wallet</button>
             <button type="button" className="wallet-account-action wallet-account-disconnect" disabled={wallet?.actionsDisabled || !onDisconnect} onClick={() => { setOpen(false); onDisconnect?.(); trigger.current?.focus(); }}>
               <svg aria-hidden="true" viewBox="0 0 16 16" fill="none"><path d="M7 3H3.5v10H7m2-8 3 3-3 3m-3-3h6" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round"/></svg>
               Disconnect

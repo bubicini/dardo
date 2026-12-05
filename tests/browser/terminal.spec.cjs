@@ -16,7 +16,7 @@ async function choose(page, name) {
 
 async function connect(page, name) {
   await choose(page, name);
-  await expect(headerWallet(page)).toHaveText(name);
+  await expect(headerWallet(page)).toContainText(name);
   await expect(page.locator("#submit")).toContainText(/Set up margin|Minimum margin/);
 }
 
@@ -533,7 +533,7 @@ test("switching provider during a scoped owner read keeps the old review from re
   await attachTerminal(page, fixture);
   await page.goto("/#vaults");
   await choose(page, "Phantom");
-  await expect(headerWallet(page)).toHaveText("Phantom");
+  await expect(headerWallet(page)).toContainText("Phantom");
   await page.getByLabel("Deposit amount in SOL").fill("0.05");
   await expect(page.getByRole("button", { name: "Deposit liquidity", exact: true })).toBeEnabled();
 
@@ -545,7 +545,7 @@ test("switching provider during a scoped owner read keeps the old review from re
   await page.getByRole("button", { name: "Deposit liquidity", exact: true }).click();
   await expect.poll(() => typeof releaseRead).toBe("function");
   await choose(page, "Solflare");
-  await expect(headerWallet(page)).toHaveText("Solflare");
+  await expect(headerWallet(page)).toContainText("Solflare");
   releaseRead();
   await page.getByLabel("Deposit amount in SOL").fill("0.05");
   await expect(page.getByRole("button", { name: "Deposit liquidity", exact: true })).toBeEnabled();

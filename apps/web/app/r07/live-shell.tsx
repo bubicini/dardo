@@ -217,7 +217,7 @@ export function LiveShell() {
     <div className="r07 r07-live">
       <Header view={view} navigate={navigate} onWallet={() => setPicking(true)}
         wallet={{ owner, name: wallet.session?.wallet.name, busy: wallet.switching, balance: walletBalance,
-          actionsDisabled: terminal.busy || terminal.pending }} onDisconnect={() => void wallet.select(null)} />
+          actionsDisabled: terminal.pending }} onDisconnect={() => void wallet.select(null)} />
       {status && !terminal.reviewDialog && (!canDismiss || dismissed !== terminal.receipt) && (
         <div className="transaction-notice" data-tone={wallet.error ? "error" : terminal.feedback?.tone} role="status"
           onMouseEnter={() => setNoticeHovered(true)} onMouseLeave={() => setNoticeHovered(false)}
