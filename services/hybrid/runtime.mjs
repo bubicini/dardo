@@ -1,18 +1,19 @@
-// Single-process, request-scoped RPC context. No send method.
+// Single-process, request-scoped RPC context. Optional separately armed owner submission.
 import {AsyncLocalStorage} from "node:async_hooks";
 import {createHybridPrivateHost} from "./private-host.mjs";
 import {createHybridReviewGateway} from "./review-gateway.mjs";
 import {candidateCoder,hybridRentSizes,discoverHybridCandidates,readHybridSnapshot} from "./snapshot.mjs";
 const methods=["getGenesisHash","getMultipleAccountsInfoAndContext","getProgramAccounts","getMinimumBalanceForRentExemption","getLatestBlockhashAndContext","getFeeForMessage","getBlockHeight","simulateTransaction"];
-export function createHybridRuntime({manifest,origin,idlBytes,connectionFor}){
+export function createHybridRuntime({manifest,origin,idlBytes,connectionFor,ownerSubmission,now=Date.now}){
  if(typeof connectionFor!=="function")throw Error("Private transport required");
+ if(ownerSubmission&&!["assertReady","submitReviewed","pending","receipt"].every(k=>typeof ownerSubmission[k]==="function"))throw Error("Invalid private submission dependency");
  const coder=candidateCoder(idlBytes),scope=new AsyncLocalStorage();
- const connection=Object.freeze(Object.fromEntries(methods.map(name=>[name,(...args)=>{
+ const connection=Object.freeze(Object.fromEntries((ownerSubmission?[...methods,"getSignatureStatuses"]:methods).map(name=>[name,(...args)=>{
   const s=scope.getStore();if(!s)throw Error("RPC outside request");s.signal.throwIfAborted();
   return s.connection[name](...args);
  }])));
  const registry=new Map(manifest.markets.map(m=>[m.mint.toBase58(),m]));
- const gateway=createHybridReviewGateway({connection,deploymentPin:manifest.deployment,readSnapshot:async({mint,owner,minContextSlot})=>{
+ const gateway=createHybridReviewGateway({connection,deploymentPin:manifest.deployment,now,...(ownerSubmission?{submitReviewed:e=>{scope.getStore().signal.throwIfAborted();return ownerSubmission.submitReviewed(e);}}:{}),readSnapshot:async({mint,owner,minContextSlot})=>{
   const market=registry.get(mint.toBase58());if(!market)throw Error("Unreviewed market");
   const s=scope.getStore();if(!s)throw Error("RPC outside request");
   s.rents??=Promise.all(hybridRentSizes.map(async size=>{
@@ -23,7 +24,7 @@ export function createHybridRuntime({manifest,origin,idlBytes,connectionFor}){
   const discovered=await discoverHybridCandidates({connection,coder,registry:market,minContextSlot});
   return readHybridSnapshot({connection,coder,rents,registry:market,owner,...discovered,minContextSlot:Math.max(minContextSlot??0,discovered.minContextSlot)});
  }});
- const host=createHybridPrivateHost({origin,allowedOwners:manifest.allowedOwners,gateway});
+ const host=createHybridPrivateHost({origin,allowedOwners:manifest.allowedOwners,now,allowExecution:Boolean(ownerSubmission),gateway:ownerSubmission?{...gateway,prepareExecution:b=>{ownerSubmission.assertReady(b.owner);return gateway.prepareExecution(b);},receipt:(owner,id)=>id===null?ownerSubmission.pending(owner):ownerSubmission.receipt(owner,id,connection)}:gateway});
  return async request=>{
   const signal=AbortSignal.any([request.signal,AbortSignal.timeout(18_000)]);
   return scope.run({signal,connection:connectionFor(signal)},()=>host(request));
