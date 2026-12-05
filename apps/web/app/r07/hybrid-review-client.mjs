@@ -2,6 +2,31 @@
 // validate exact bytes on the server. No broadcast or wallet signAndSend API.
 const isHex=(v,n)=>typeof v==="string"&&v.length===n&&/^[0-9a-f]+$/.test(v);
 const wire=v=>typeof v==="string"&&v.length>0&&v.length<=1644&&/^[A-Za-z0-9+/]+={0,2}$/.test(v);
+const key=v=>typeof v==="string"&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v);
+const integer=v=>typeof v==="string"&&/^(0|[1-9][0-9]{0,38})$/.test(v);
+const signed=v=>typeof v==="string"&&/^-?(0|[1-9][0-9]{0,38})$/.test(v);
+const numeric=(o,fields)=>fields.every(k=>integer(o?.[k]));
+const side=v=>["long","short"].includes(v);
+const lev=v=>Number.isInteger(v)&&v>=1&&v<=100;
+function pairTerms(t){
+ return t&&side(t.makerSide)&&lev(t.makerLeverage)&&lev(t.takerLeverage)&&t.atomicCloseConsent===true&&numeric(t,["nonce","makerMargin","takerMargin","makerCap","takerCap","limitPrice","expiresAtSlot"]);
+}
+function lifecycleMatches(r,b){
+ if(!r||r.action!==b.action||r.executionAuthorized!==false||!key(r.address)||!numeric(r,["networkFeeBudget","maxWalletDebit"]))return false;
+ if(b.action==="place-order"){
+  const t=r.terms;
+  return r.coClose===true&&b.acceptCoClose===true&&pairTerms(t)&&t.makerSide===b.side&&["makerMargin","makerLeverage","takerMargin","takerLeverage","makerCap","takerCap","limitPrice"].every(k=>t[k]===b[k])&&numeric(r,["notional","openingFee","escrow","rent","traderRent"])&&BigInt(r.openingFee)<=BigInt(b.maxOpenFee);
+ }
+ if(r.address!==b.address)return false;
+ if(b.action==="cancel-order")return r.coClose===false&&r.maker===b.owner&&pairTerms(r.terms)&&numeric(r,["notional","escrow","fee","rent","minimumReviewedRefund"]);
+ if(!numeric(r,["payout","minPayout","mark","entry","notional","sequence","expiresAtSlot"])||r.minPayout!==b.minPayout||BigInt(r.payout)<BigInt(b.minPayout))return false;
+ if(b.action==="close-position")return r.coClose===false&&side(r.side)&&lev(r.leverage)&&numeric(r,["nonce","margin","profitCap","closeFee"])&&signed(r.pnl)&&["VOLUNTARY","KO","CAP"].includes(r.reason);
+ if(b.action==="close-pair")return r.coClose===true&&b.acceptCoClose===true&&pairTerms(r.terms)&&key(r.maker)&&key(r.taker)&&r.maker!==r.taker&&[r.maker,r.taker].includes(b.owner)&&numeric(r,["makerPayout","takerPayout","makerFee","takerFee"])&&signed(r.makerPnl)&&signed(r.takerPnl)&&r.payout===(r.maker===b.owner?r.makerPayout:r.takerPayout);
+ return false;
+}
+function validInventory(r,b){
+ return r?.owner===b.owner&&r.mint===b.mint&&r.complete===false&&r.executionAuthorized===false&&Number.isSafeInteger(r.context)&&r.context>=0&&integer(r.slot)&&typeof r.active==="boolean"&&["Active","Reduce only","Warmup","Stale","Halted"].includes(r.oracleStatus)&&Array.isArray(r.rows)&&r.rows.length<=72&&new Set(r.rows.map(x=>x?.address)).size===r.rows.length&&r.rows.every(x=>x&&key(x.address)&&side(x.side)&&lev(x.leverage)&&numeric(x,["margin","notional","profitCap"])&&(["position","pair"].includes(x.kind)?integer(x.entry):x.kind==="order"&&numeric(x,["escrow","limitPrice","expiresAtSlot"])));
+}
 function freeze(value){
  if(value&&typeof value==="object"&&!Object.isFrozen(value)){Object.values(value).forEach(freeze);Object.freeze(value);}
  return value;
@@ -24,13 +49,26 @@ export function createHybridReviewClient({fetcher=globalThis.fetch,now=Date.now,
   busy=true;
   try{
    const r=await call("prepare",body);
-   if(epoch!==generation||connectedOwner()!==owner||r.review?.owner!==owner||r.review?.mint!==body.mint||r.review?.side!==body.side||r.review?.margin!==body.margin||r.review?.leverage!==body.leverage||!isHex(r.id,48)||!isHex(r.digest,64)||!wire(r.unsignedWire)||!Number.isSafeInteger(r.expiresAt)||r.expiresAt<=now()||!Array.isArray(r.review.legs)||r.review.legs.length===0||r.review.legs.some(l=>!["pair","vault"].includes(l.kind)||l.coClose!==(l.kind==="pair")))throw Error("Invalid or expired review");
+   const opening=!Object.hasOwn(body,"action");
+   const matches=opening?r.review?.side===body.side&&r.review?.margin===body.margin&&r.review?.leverage===body.leverage&&Array.isArray(r.review.legs)&&r.review.legs.length>0&&r.review.legs.every(l=>["pair","vault"].includes(l.kind)&&l.coClose===(l.kind==="pair")):lifecycleMatches(r.review,body)&&integer(r.networkFee);
+   if(epoch!==generation||connectedOwner()!==owner||r.review?.owner!==owner||r.review?.mint!==body.mint||!matches||!isHex(r.id,48)||!isHex(r.digest,64)||!wire(r.unsignedWire)||!Number.isSafeInteger(r.expiresAt)||r.expiresAt<=now())throw Error("Invalid or expired review");
    current=freeze(r);return current;
+  }finally{busy=false;}
+ }
+ async function inventory(body){
+  if(busy)throw Error("Review in progress");
+  clear();const epoch=generation,owner=connectedOwner();
+  if(!owner||body?.owner!==owner)throw Error("Wallet changed");
+  busy=true;
+  try{
+   const r=await call("inventory",body);
+   if(epoch!==generation||connectedOwner()!==owner||!validInventory(r,body))throw Error("Invalid inventory");
+   return freeze(r);
   }finally{busy=false;}
  }
  async function signAndValidate({review,acceptedDigest,acceptCoClose,signWire}){
   if(busy||!current||review!==current||acceptedDigest!==current.digest||typeof signWire!=="function")throw Error("Explicit current review required");
-  if(current.review.legs.some(l=>l.coClose)&&acceptCoClose!==true)throw Error("Paired legs close together; explicit consent required");
+  if((current.review.coClose===true||current.review.legs?.some(l=>l.coClose))&&acceptCoClose!==true)throw Error("Paired legs close together; explicit consent required");
   const r=current;clear();const epoch=generation;busy=true;
   try{
    const check=()=>{if(generation!==epoch||connectedOwner()!==r.review.owner||now()>=r.expiresAt)throw Error("Wallet or review changed");};
@@ -41,5 +79,5 @@ export function createHybridReviewClient({fetcher=globalThis.fetch,now=Date.now,
    return freeze(result);
   }finally{busy=false;}
  }
- return Object.freeze({prepare,signAndValidate,clear});
+ return Object.freeze({prepare,inventory,signAndValidate,clear});
 }
