@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { INTERVALS, assert } from "./wire.mjs";
 import { displayCap } from "./native-usd.mjs";
+import { supplyAt, usdTrade } from "./historical-usd.mjs";
 
 const schema = `
   CREATE TABLE IF NOT EXISTS markets (mint TEXT PRIMARY KEY, pool TEXT UNIQUE, symbol TEXT, name TEXT, data TEXT);
@@ -11,6 +12,10 @@ const schema = `
   CREATE TABLE IF NOT EXISTS inventory_attempts (revision TEXT NOT NULL,mint TEXT NOT NULL,retry_at INTEGER NOT NULL,PRIMARY KEY(revision,mint));
   CREATE TABLE IF NOT EXISTS inventory_priority (mint TEXT PRIMARY KEY, rank INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS discovery_quarantine (mint TEXT PRIMARY KEY, revision TEXT NOT NULL, reason TEXT NOT NULL, checked INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS historical_fx (signature TEXT NOT NULL,slot INTEGER NOT NULL,time INTEGER NOT NULL,published INTEGER NOT NULL,usd REAL NOT NULL,PRIMARY KEY(signature,published));
+  CREATE INDEX IF NOT EXISTS historical_fx_slot ON historical_fx(slot DESC,published DESC);
+  CREATE TABLE IF NOT EXISTS historical_supply_changes (mint TEXT NOT NULL,signature TEXT NOT NULL,slot INTEGER NOT NULL,delta TEXT NOT NULL,PRIMARY KEY(mint,signature));
+  CREATE INDEX IF NOT EXISTS historical_supply_slot ON historical_supply_changes(mint,slot);
   CREATE TABLE IF NOT EXISTS receipt_audit (mint TEXT NOT NULL,signature TEXT NOT NULL,slot INTEGER NOT NULL,time INTEGER,state TEXT NOT NULL,reason TEXT,PRIMARY KEY(mint,signature));
   CREATE INDEX IF NOT EXISTS receipt_audit_window ON receipt_audit(mint,state,time);
   CREATE TABLE IF NOT EXISTS swaps (
@@ -66,6 +71,11 @@ export function storeAt(path) {
   const quarantined = db.prepare("SELECT reason FROM discovery_quarantine WHERE mint=? AND revision=? AND checked>=?");
   const quarantine = db.prepare("INSERT OR REPLACE INTO discovery_quarantine VALUES(?,?,?,?)");
   const trimQuarantine = db.prepare("DELETE FROM discovery_quarantine WHERE mint IN (SELECT mint FROM discovery_quarantine ORDER BY checked DESC, mint LIMIT -1 OFFSET 128)");
+  const putFx=db.prepare("INSERT OR IGNORE INTO historical_fx VALUES(?,?,?,?,?)");
+  const putSupply=db.prepare("INSERT OR IGNORE INTO historical_supply_changes VALUES(?,?,?,?)");
+  const supplyRows=db.prepare("SELECT slot,delta,1 AS changed FROM historical_supply_changes WHERE mint=? AND slot<=? ORDER BY slot DESC");
+  const fxAt=db.prepare("SELECT slot,time,published AS publishTime,usd FROM historical_fx WHERE slot<? AND time<=? AND time>=? AND published<=? ORDER BY slot DESC,published DESC LIMIT 1");
+  const bucketSwaps=db.prepare("SELECT slot,time,price FROM swaps WHERE mint=? AND time>=? AND time<? ORDER BY slot,ordinal,outer_ix,inner_ix LIMIT 50001");
   const auditPut=db.prepare("INSERT OR REPLACE INTO receipt_audit VALUES(?,?,?,?,?,?)");
   const auditCount=db.prepare("SELECT state,reason,count(*) AS n FROM receipt_audit WHERE mint=? GROUP BY state,reason");
   const auditExcluded=db.prepare("SELECT signature,slot,time,reason FROM receipt_audit WHERE mint=? AND state='excluded' ORDER BY slot DESC LIMIT 30");
@@ -131,6 +141,14 @@ export function storeAt(path) {
     register(item) {
       saveMarket.run(item.mint, item.pool, item.symbol, item.name, JSON.stringify(item));
     },
+    commitHistoricalUsd(key,checkpoint,samples,mint,changes){
+      db.exec("BEGIN IMMEDIATE");
+      try{
+        for(const x of samples)putFx.run(x.signature,x.slot,x.time,x.publishTime,x.usd);
+        for(const x of changes)putSupply.run(mint,x.signature,x.slot,x.delta);
+        set(key,checkpoint);db.exec("COMMIT");
+      }catch(error){db.exec("ROLLBACK");throw error;}
+    },
     receiptAudit(mint){return {counts:auditCount.all(mint),excluded:auditExcluded.all(mint)};},
     apply(mint, events, coverage, sync, refreshed = null, historical = null, audit = null) {
       db.exec("BEGIN IMMEDIATE");
@@ -169,11 +187,32 @@ export function storeAt(path) {
       const full = !stale && !coverage?.gap && Number.isSafeInteger(coverage?.since) && coverage.since <= start;
       const reference = full && previous.get(mint, start - 1);
       const completedPrice = full && previous.get(mint, end - 1);
-      return { mint, timeframe, market: {...item,usdCap:displayCap(item,get("sol-usd"),now)}, readiness: {
+      const candles=readSeries.all(mint,seconds).reverse();
+      const anchor=get("historical-supply-v1:"+mint),fxProgress=get("historical-fx-v1");
+      const changes=anchor?supplyRows.all(mint,anchor.slot):[];
+      // Bound work per snapshot. An incomplete USD candle is omitted, not
+      // scaled by a current price or interpolated across an unknown interval.
+      let remaining=50000;
+      const usdCandles=[];
+      if(anchor&&fxProgress)for(const candle of [...candles].reverse()){
+        if(candle.trades>remaining)break;
+        remaining-=candle.trades;
+        const trades=bucketSwaps.all(mint,candle.time,candle.time+seconds);
+        if(trades.length!==candle.trades)continue;
+        let values=[],ok=true;
+        for(const event of trades){
+          const fx=fxAt.get(event.slot,event.time,event.time-120,event.time);
+          const value=usdTrade(event,fx,supplyAt(anchor,event.slot,changes),item.decimals);
+          if(value===null){ok=false;break;}values.push(value);
+        }
+        if(ok&&values.length)usdCandles.push({time:candle.time,open:values[0],close:values.at(-1),high:values.reduce((a,b)=>Math.max(a,b)),low:values.reduce((a,b)=>Math.min(a,b)),trades:candle.trades,quote:candle.quote});
+      }
+      usdCandles.reverse();
+      return { mint, timeframe, usdCandles,usdHistory:{basis:"historical-receiver-cpi-and-mint-supply",complete:usdCandles.length===candles.length&&candles.length>0,matched:usdCandles.length,total:candles.length,executionAuthorized:false}, market: {...item,usdCap:displayCap(item,get("sol-usd"),now)}, readiness: {
           discovered: true, dataAvailable: !stale && !coverage?.gap && Boolean(spot),
           complete24h: full, eligibility: "unassessed", execution: "requires-devnet-verification",
         }, state: stale ? "stale" : coverage.gap ? "partial" : spot ? "live" : "empty",
-        coverage, spot, candles: readSeries.all(mint, seconds).reverse(),
+        coverage, spot, candles,
         metrics: full ? {
           volume24h: String(daily.all(mint, start, end).reduce((sum, row) => sum + BigInt(row.quote), 0n)),
           change24hBps: reference && completedPrice ? String((BigInt(completedPrice.price) - BigInt(reference.price)) * 10000n / BigInt(reference.price)) : null,
