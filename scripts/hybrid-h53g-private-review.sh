@@ -38,7 +38,9 @@ case "$1" in
  --market-data)
   unset DARDO_MARKET_STREAM DARDO_NATIVE_CATALOG DARDO_CATALOG_MINTS DARDO_ARCHIVAL_LOOKUP
   test -f "$DARDO_SOURCE_PINS"
-  exec 7< "$RUN"; flock -n 7
+  # Separate read-only market-worker lock; never hold the oracle or keeper lock.
+  test ! -L "$KEEPER/review-market-worker.lock"
+  exec 7>"$KEEPER/review-market-worker.lock"; flock -n 7
   exec corepack pnpm market:serve
   ;;
  --review-web)
