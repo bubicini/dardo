@@ -1,0 +1,138 @@
+// H4.2a server-side review boundary. Deliberately no submission method,
+// no public HTTP endpoint, no private keys, no environment-based auto-enable.
+import {createHash,createPublicKey,randomBytes,verify} from "node:crypto";
+import {PublicKey,ComputeBudgetProgram,Transaction,VersionedTransaction,PACKET_DATA_SIZE} from "@solana/web3.js";
+import {HYBRID_PROGRAM_ID,hybridPairAddress} from "../../packages/sdk/hybrid.ts";
+import {splitPair} from "../../packages/sdk/hybrid-math.ts";
+import {U64_MAX,PRICE_MAX} from "../../packages/sdk/quote.ts";
+import {reviewHybridOpening} from "./admission.mjs";
+export const HYBRID_ELF_SHA="ef34d7b211126a366d60c3dd0df8f62aeb4b6f82c7d658e82f93fd93ad6d1057";
+const GENESIS="EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
+const LOADER=new PublicKey("BPFLoaderUpgradeab1e11111111111111111111111");
+const PROGRAM_DATA=PublicKey.findProgramAddressSync([HYBRID_PROGRAM_ID.toBytes()],LOADER)[0];
+const req=(x,m)=>{if(!x)throw Error(m);};
+const hash=d=>createHash("sha256").update(d).digest("hex");
+const json=x=>JSON.stringify(x,(_,v)=>typeof v==="bigint"?v.toString():v);
+const eq=(a,b)=>a instanceof PublicKey&&a.equals(b);
+const safeSlot=n=>Number.isSafeInteger(n)&&n>=0;
+const int=(v,max=U64_MAX)=>{req(typeof v==="string"&&/^(0|[1-9][0-9]{0,38})$/.test(v),"Invalid integer");const n=BigInt(v);req(n<=max,"Integer range");return n;};
+const key=v=>{req(typeof v==="string"&&v.length>=32&&v.length<=44,"Invalid key");const k=new PublicKey(v);req(k.toBase58()===v&&!k.equals(PublicKey.default),"Invalid key");return k;};
+const fields=(o,names)=>req(o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).length===names.length&&names.every(k=>Object.hasOwn(o,k)),"Invalid request fields");
+const TTL=20_000,MAX_REVIEWS=64,COMPUTE_UNITS=400_000,FEE_BUDGET=20_000n;
+// A future owner-approved manifest must pin the exact finalized deployment
+// slot, authority, length and allocation capacity. No pin exists by default.
+export async function verifyHybridDeployment(connection,pin,minContextSlot=0){
+ req(pin&&safeSlot(pin.slot)&&pin.slot>0&&safeSlot(pin.elfLength)&&pin.elfLength>0&&safeSlot(pin.capacity)&&pin.capacity>=pin.elfLength&&pin.capacity<=pin.elfLength+1048576&&pin.elfSha===HYBRID_ELF_SHA,"Unapproved deployment pin");
+ const authority=key(pin.authority);
+ req(await connection.getGenesisHash()===GENESIS,"Not Devnet");
+ const {context,value}=await connection.getMultipleAccountsInfoAndContext([HYBRID_PROGRAM_ID,PROGRAM_DATA],{commitment:"finalized",minContextSlot});
+ req(safeSlot(context.slot)&&context.slot>=minContextSlot&&context.slot>=pin.slot&&Array.isArray(value)&&value.length===2,"Deployment context");
+ const [program,data]=value;
+ req(program&&data&&eq(program.owner,LOADER)&&program.executable===true&&eq(data.owner,LOADER)&&data.executable===false,"Deployment loader");
+ const p=Buffer.from(program.data),d=Buffer.from(data.data);
+ req(p.length===36&&p.readUInt32LE(0)===2&&eq(new PublicKey(p.subarray(4)),PROGRAM_DATA),"ProgramData identity");
+ req(d.length===45+pin.capacity&&d.readUInt32LE(0)===3&&d.readBigUInt64LE(4)===BigInt(pin.slot)&&d[12]===1&&eq(new PublicKey(d.subarray(13,45)),authority),"Deployment revision");
+ req(hash(d.subarray(45,45+pin.elfLength))===HYBRID_ELF_SHA&&d.subarray(45+pin.elfLength).every(x=>x===0),"Deployment ELF mismatch");
+ return {slot:pin.slot,context:context.slot,elfSha:HYBRID_ELF_SHA};
+}
+function normalize(body){
+ fields(body,["owner","mint","side","margin","leverage","limitPrice","allowPair","allowVault","vaultProfitBps","minProfitCap","minMatchedNotional","maxTotalOpenFee"]);
+ req(["long","short"].includes(body.side)&&Number.isInteger(body.leverage)&&body.leverage>=1&&body.leverage<=100&&typeof body.allowPair==="boolean"&&typeof body.allowVault==="boolean"&&(body.allowPair||body.allowVault),"Invalid route terms");
+ const margin=int(body.margin),limitPrice=int(body.limitPrice,PRICE_MAX),vaultProfitBps=int(body.vaultProfitBps,10000n);
+ req(margin>=10000000n&&limitPrice>0n&&(!body.allowVault||vaultProfitBps>0n),"Invalid route size");
+ return Object.freeze({owner:key(body.owner),mint:key(body.mint),side:body.side,margin,leverage:body.leverage,limitPrice,
+  allowPair:body.allowPair,allowVault:body.allowVault,vaultProfitBps,minProfitCap:int(body.minProfitCap),minMatchedNotional:int(body.minMatchedNotional),maxTotalOpenFee:int(body.maxTotalOpenFee)});
+}
+function requestFor(r,intent){
+ return {side:r.side,margin:r.margin,leverage:r.leverage,intent,allowPair:r.allowPair,allowVault:r.allowVault,minProfitCap:r.minProfitCap,minMatchedNotional:r.minMatchedNotional,maxTotalOpenFee:r.maxTotalOpenFee,
+ vaultProfitCap:margin=>margin*BigInt(r.leverage)*r.vaultProfitBps/10000n};
+}
+function describe(s,r,plan,intent){
+ let nonce=intent.nonce;
+ const legs=plan.fills.map(f=>{
+  const leg={kind:f.kind,address:f.address.toBase58(),side:r.side,leverage:r.leverage,margin:f.margin,notional:f.notional,profitCap:f.profitCap,openingFee:f.fee,coClose:f.coClose,nonce};
+  if(f.kind==="pair"){
+   const order=s.orders.find(o=>hybridPairAddress(o.address,r.owner,nonce).equals(f.address));req(order,"Missing reviewed order");
+   const t=splitPair(order.terms,f.notional,s.oracle.mark).filled;
+   Object.assign(leg,{order:order.address.toBase58(),maker:order.maker.toBase58(),makerMargin:t.makerMargin,makerLeverage:t.makerLeverage,makerCap:t.makerCap,makerLimitPrice:t.limitPrice,makerExpiry:t.expiresAtSlot});
+  }
+  nonce++;return leg;
+ });
+ return {owner:r.owner.toBase58(),mint:r.mint.toBase58(),market:s.market.toBase58(),mode:s.mode,side:r.side,margin:r.margin,leverage:r.leverage,limitPrice:intent.limitPrice,sequence:intent.sequence,expiresAtSlot:intent.expiresAtSlot,legs,matchedNotional:plan.matchedNotional,vaultNotional:plan.vaultNotional,profitCap:plan.profitCap,openingFees:plan.openingFees,rent:plan.rent,networkFeeBudget:FEE_BUDGET,maxWalletDebit:plan.maxWalletDebit};
+}
+function compile(owner,blockhash,plan){
+ const tx=new Transaction({feePayer:owner,recentBlockhash:blockhash}).add(
+  ComputeBudgetProgram.setComputeUnitLimit({units:COMPUTE_UNITS}),ComputeBudgetProgram.setComputeUnitPrice({microLamports:0}),...plan.instructions);
+ const msg=tx.compileMessage(),unsigned=new VersionedTransaction(msg).serialize();
+ req(msg.header.numRequiredSignatures===1&&eq(msg.accountKeys[0],owner)&&unsigned.length<=PACKET_DATA_SIZE,"Invalid reviewed packet");
+ return {message:msg,unsigned:Buffer.from(unsigned),bytes:Buffer.from(msg.serialize())};
+}
+function decodeSigned(wire,expected,owner){
+ req(typeof wire==="string"&&wire.length<=4*Math.ceil(PACKET_DATA_SIZE/3),"Invalid signed packet");
+ const bytes=Buffer.from(wire,"base64");
+ req(bytes.length>0&&bytes.length<=PACKET_DATA_SIZE&&bytes.toString("base64")===wire,"Invalid signed packet");
+ const tx=VersionedTransaction.deserialize(bytes),message=tx.message;
+ req(message.version==="legacy"&&Buffer.from(tx.serialize()).equals(bytes)&&message.header.numRequiredSignatures===1&&tx.signatures.length===1&&eq(message.accountKeys[0],owner),"Invalid signed packet");
+ req(Buffer.from(message.serialize()).equals(expected),"Reviewed message changed");
+ const pub=createPublicKey({key:Buffer.concat([Buffer.from("302a300506032b6570032100","hex"),owner.toBuffer()]),format:"der",type:"spki"});
+ req(verify(null,expected,pub,Buffer.from(tx.signatures[0])),"Invalid wallet signature");
+ return tx;
+}
+async function fee(connection,message,context){
+ const r=await connection.getFeeForMessage(message,{commitment:"confirmed",minContextSlot:context});
+ req(safeSlot(r.context.slot)&&r.context.slot>=context&&Number.isSafeInteger(r.value)&&r.value>0&&BigInt(r.value)<=FEE_BUDGET,"Network fee unavailable");
+ return BigInt(r.value);
+}
+// readSnapshot is a server-owned callback: it must enforce the reviewed
+// registry and discover/reread actual accounts; it is never supplied by a client.
+export function createHybridReviewGateway({connection,readSnapshot,deploymentPin,now=Date.now}){
+ req(connection&&typeof readSnapshot==="function","Missing trusted transport");
+ const pin=Object.freeze({...deploymentPin}),reviews=new Map();
+ const clean=()=>{for(const [id,x] of reviews)if(x.deadline<=now())reviews.delete(id);};
+ const snapshot=async(r,floor)=>{
+  const s=await readSnapshot({owner:r.owner,mint:r.mint,minContextSlot:floor});
+  req(s&&eq(s.owner,r.owner)&&safeSlot(s.context)&&s.context>=floor&&s.executionAuthorized===false&&["live","dual"].includes(s.mode),"Snapshot scope");
+  return s;
+ };
+ async function prepare(body){
+  const r=normalize(body);clean();req(reviews.size<MAX_REVIEWS,"Review capacity");
+  const deployment=await verifyHybridDeployment(connection,pin);
+  const s=await snapshot(r,deployment.context);
+  const intent={nonce:s.traderNonce??0n,sequence:s.oracle.sequence,expiresAtSlot:s.slot+64n,limitPrice:r.limitPrice,maxOpenFee:r.maxTotalOpenFee};
+  const plan=reviewHybridOpening(s,requestFor(r,intent),{networkFeeBudget:FEE_BUDGET});
+  const block=await connection.getLatestBlockhashAndContext({commitment:"confirmed",minContextSlot:s.context});
+  req(safeSlot(block.context.slot)&&block.context.slot>=s.context&&safeSlot(block.value.lastValidBlockHeight),"Invalid blockhash context");
+  const packet=compile(r.owner,block.value.blockhash,plan);
+  const networkFee=await fee(connection,packet.message,block.context.slot);
+  const review=describe(s,r,plan,intent),description=json(review),digest=hash(Buffer.concat([Buffer.from("DARDO_HYBRID_REVIEW_V1\0"),Buffer.from(description),packet.bytes]));
+  clean();req(reviews.size<MAX_REVIEWS,"Review capacity");
+  const id=randomBytes(24).toString("hex"),deadline=now()+TTL;
+  reviews.set(id,{r,intent,description,digest,bytes:packet.bytes,blockhash:block.value.blockhash,lastValidBlockHeight:block.value.lastValidBlockHeight,context:block.context.slot,deadline,networkFee});
+  return {id,digest,expiresAt:deadline,quoteMark:String(s.oracle.mark),review:JSON.parse(description),networkFee:String(networkFee),unsignedWire:packet.unsigned.toString("base64"),executionAuthorized:false};
+ }
+ async function validate(body){
+  fields(body,["id","digest","signedWire"]);
+  req(typeof body.id==="string"&&/^[0-9a-f]{48}$/.test(body.id),"Invalid review ID");
+  clean();const x=reviews.get(body.id);req(x,"Review missing or expired");
+  // Consume before the first await, including on failure. No replay, no
+  // automatic retry, and no simultaneous use of a review.
+  reviews.delete(body.id);
+  req(body.digest===x.digest,"Review digest mismatch");
+  const tx=decodeSigned(body.signedWire,x.bytes,x.r.owner);
+  // Finalized deployment read need not be ahead of a confirmed quote;
+  // the confirmed financial snapshot must be at or beyond both contexts.
+  const deployment=await verifyHybridDeployment(connection,pin);
+  const s=await snapshot(x.r,Math.max(x.context,deployment.context));
+  const height=await connection.getBlockHeight({commitment:"confirmed",minContextSlot:s.context});
+  req(safeSlot(height)&&height<=x.lastValidBlockHeight&&now()<x.deadline,"Review expired");
+  const plan=reviewHybridOpening(s,requestFor(x.r,x.intent),{networkFeeBudget:FEE_BUDGET});
+  const rebuilt=compile(x.r.owner,x.blockhash,plan);
+  req(rebuilt.bytes.equals(x.bytes)&&json(describe(s,x.r,plan,x.intent))===x.description,"Route changed: review again");
+  req(await fee(connection,rebuilt.message,s.context)===x.networkFee,"Network fee changed");
+  const sim=await connection.simulateTransaction(tx,{sigVerify:true,replaceRecentBlockhash:false,commitment:"confirmed",minContextSlot:s.context});
+  req(safeSlot(sim.context.slot)&&sim.context.slot>=s.context&&sim.value.err===null&&safeSlot(sim.value.unitsConsumed)&&sim.value.unitsConsumed>0&&sim.value.unitsConsumed<=COMPUTE_UNITS,"Signed simulation rejected");
+  req(now()<x.deadline,"Review expired");
+  return {validated:true,reviewId:body.id,context:sim.context.slot,unitsConsumed:sim.value.unitsConsumed,executionAuthorized:false};
+ }
+ return Object.freeze({prepare,validate});
+}
