@@ -26,5 +26,7 @@ export default function BrowserFixture() {
   return <LiveShell hybridMints={["5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2"]} />;
 }
 EOF
+mkdir -p "$TMP/apps/web/app/hybrid-execution-fixture"
+sed 's/<LiveShell hybridMints=/<LiveShell hybridExecution hybridMints=/' "$TMP/apps/web/app/hybrid-browser-fixture/page.tsx" > "$TMP/apps/web/app/hybrid-execution-fixture/page.tsx"
 node tests/hybrid/h42e-browser.mjs "$TMP"
 echo HYBRID_H42E_R07_BROWSER_FIXTURE_PASS
