@@ -104,3 +104,25 @@ test("bounded signature scans skip no successful receipts and retain exact curso
  }
  assert.deepEqual(visited,entries);assert.equal(calls,3);
 });
+
+
+test("revoked mint equal anchors extend verified supply before migration is covered",async()=>{
+ const store=storeAt(":memory:");
+ try{
+  const key="historical-supply-v1:"+mint,fxKey="historical-fx-v1";
+  const old={slot:1000,supply:"80",decimals:0,floor:1,covered:false,coveredFromSlot:800,mintAuthorityRevoked:true,before:"2".repeat(64),pages:10};
+  store.commitHistoricalUsd(key,old,[],mint,[]);
+  store.commitHistoricalUsd(fxKey,{done:false,pages:1,head:null,throughSlot:0},[],mint,[]);
+  const market={mint,tokenProgram:TOKEN,decimals:0,slot:1,time:100,supply:"80",mintAuthorityRevoked:true,reference:{slot:1500}};
+  // A blocked RPC after the atomic anchor extension must not discard it.
+  const rpc=async()=>{throw Error("test-rpc-blocked");};
+  await assert.rejects(historicalUsdStep(rpc,store,market),/test-rpc-blocked/);
+  const updated=store.get(key);
+  assert.equal(updated.slot,1500);assert.equal(updated.covered,false);assert.equal(updated.coveredFromSlot,800);
+  assert.equal(updated.before,old.before);assert.equal(supplyAt(updated,1499,[]),80n);
+  assert.equal(supplyAt(updated,799,[]),null);
+  // Different endpoint supply is not proof; do not extend anchor.
+  await assert.rejects(historicalUsdStep(rpc,store,{...market,supply:"79",reference:{slot:2000}}),/test-rpc-blocked/);
+  assert.equal(store.get(key).slot,1500);
+ }finally{store.close();}
+});

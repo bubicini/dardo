@@ -131,7 +131,7 @@ async function main() {
   let meteredAt = -Infinity, allowance;
   let streamStop, streamMint, nextSync = 0, nextWatch = 0, nextDiscovery = 0, nextHistory = 0, initialized = false;
   const historyRuns = new Map();
-  let nextUsd=0,nextHistoricalUsd=0,lastAuditReport=0;
+  let nextUsd=0,nextHistoricalUsd=0,nextAmountRepair=0,lastAuditReport=0;
   let nextInventory = 0, nextInventoryScan = 0, nextHints = 0, hintsCursor = 0;
   let nextBrowse=0,browseCursor=0;
   if(browseSeeds.length)store.setInventoryPriority(browseSeeds);
@@ -269,6 +269,23 @@ async function main() {
             const reason=/^historical-(fx|supply|usd|receipt)-[a-z-]+$/.test(error.message)?error.message:messages.has(error.message)?error.message:"historical-usd-unavailable";
             console.log(JSON.stringify({kind:"HISTORICAL_USD_BLOCKED",reason,executionAuthorized:false}));
             nextHistoricalUsd=Date.now()+30000;
+          }
+        }
+        // Automatically revisit each amount-mismatch exclusion once with
+        // the new historical-only decoder. No RPC when there are no candidates.
+        // Same governor, two receipts per 30s; no blind retries or execution.
+        if(partialCandidate&&env.DARDO_PARTIAL_HISTORY==="1"&&now>=nextAmountRepair&&governor.status().open){
+          nextAmountRepair=Date.now()+30000;
+          const coverage=store.get(`coverage:${TROLL}`),state=store.get(`sync:${TROLL}`);
+          if(coverage?.partialCandidate&&state?.head&&!state.flight&&store.excludedAmountBatch(TROLL,1).length){
+            try{
+              const result=await source.replayHistoricalArguments(TROLL,"amount-batch",2);
+              console.log(JSON.stringify({kind:"H53H_HISTORY_AMOUNT_AUTO_REPLAY",...result}));
+              if(result.results.some(row=>row.state==="indexed"))server.change(TROLL);
+            }catch(error){
+              console.log(JSON.stringify({kind:"H53H_HISTORY_AMOUNT_AUTO_REPLAY_BLOCKED",reason:/^[a-z0-9_-]{1,100}$/.test(error.message)?error.message:"historical-replay-failed",executionAuthorized:false}));
+              nextAmountRepair=Date.now()+60000;
+            }
           }
         }
         if (!partialCandidate && now >= nextHistory && governor.status().open) {

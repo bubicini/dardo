@@ -62,6 +62,7 @@ case "$1" in
   test ! -L "$KEEPER/review-market-worker.lock"
   exec 7>"$KEEPER/review-market-worker.lock"; flock -n 7
   node --experimental-strip-types --test --test-name-pattern="historical real retained budget and nested Pump sell" tests/market-data/engine.test.mjs
+  node --experimental-strip-types --test --test-name-pattern="revoked mint equal anchors extend" tests/market-data/historical-usd.test.mjs
   node --experimental-strip-types services/market-data/replay-h53h-arguments.mjs amount-batch
   ;;
  --diagnose-amount-batch)
