@@ -4609,3 +4609,45 @@ body:has(> .r07) {
 /* The same animation drives the actual dismiss event and the visual timer. */
 .r07-live .notice-countdown { position:absolute; inset-inline:10px; bottom:0; height:2px; border-radius:2px; overflow:hidden; background:#00ff8d14; pointer-events:none; }
 .r07-live .notice-countdown > span { display:block; width:100%; height:100%; background:#00FF8D; opacity:.65; transform-origin:left center; }
+
+/* Connected wallet disclosure: real wallet SOL, distinct from trading budget. */
+.r07-live .wallet-account { position:relative; min-width:0; }
+.r07-live .header-right .wallet-account-trigger {
+  display:flex; align-items:center; gap:9px; white-space:nowrap;
+  padding:8px 10px; font-variant-numeric:tabular-nums;
+}
+.r07-live .wallet-account-balance { font-weight:700; }
+.r07-live .wallet-account-provider { border-left:1px solid #06060733; padding-left:9px; font-size:11px; opacity:.75; }
+.r07-live .wallet-account-caret { width:12px; height:12px; flex:none; transition:transform .14s ease; }
+.r07-live .wallet-account-trigger[aria-expanded="true"] .wallet-account-caret { transform:rotate(180deg); }
+.r07-live .wallet-account-menu {
+  position:absolute; top:calc(100% + 8px); right:0; z-index:35;
+  width:min(260px,calc(100vw - 24px)); padding:6px;
+  background:#111113; border:1px solid var(--line); border-radius:10px;
+  box-shadow:0 14px 36px #0009; text-align:left;
+}
+.r07-live .wallet-account-info { display:grid; gap:5px; padding:10px 10px 13px; border-bottom:1px solid var(--line); }
+.r07-live .wallet-account-name { display:flex; justify-content:space-between; align-items:center; font-size:12px; color:var(--fg); }
+.r07-live .wallet-account-status { display:flex; align-items:center; gap:5px; font-size:10px; color:var(--muted); }
+.r07-live .wallet-account-status i { width:5px; height:5px; background:var(--green); border-radius:50%; }
+.r07-live .wallet-account-address { color:var(--muted); font-family:monospace; font-size:12px; }
+.r07-live .wallet-account-label { color:var(--muted); font-size:10px; margin-top:6px; }
+.r07-live .wallet-account-exact { font-size:16px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.r07-live .header-right .wallet-account-action {
+  width:100%; display:flex; align-items:center; gap:8px; text-align:left;
+  border:0; background:transparent; color:var(--fg); padding:9px 10px; border-radius:6px; font-size:12px;
+}
+.r07-live .wallet-account-action:hover:not(:disabled) { background:var(--surface); }
+.r07-live .header-right .wallet-account-disconnect { color:var(--red); }
+.r07-live .wallet-account-action svg { width:16px; height:16px; flex:none; }
+@media (min-width:681px) and (max-width:1020px) {
+  .r07-live .header .nav { gap:12px; }
+  .r07-live .wallet-account-provider { display:none; }
+}
+@media (max-width:680px) {
+  .r07-live .header-right .wallet-account-trigger { gap:5px; padding:8px; }
+  .r07-live .wallet-account-provider { display:none; }
+}
+@media (max-width:360px) {
+  .r07-live .header .network-state { display:none; }
+}

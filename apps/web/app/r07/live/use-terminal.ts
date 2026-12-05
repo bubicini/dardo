@@ -109,6 +109,7 @@ export function useTerminal() {
   const selection = useRef<Selection>({ mint: DEFAULT_MINT, enabled: true });
   const rpc = useMemo(() => terminalConnection(mint), [mint]);
   const [state, setState] = useState<TerminalState | null>(null);
+  const [watchBalance, setWatchBalance] = useState<{ owner: string; version: number; lamports: bigint; at: number } | null>(null);
   const [unregistered, setUnregistered] = useState(false);
   const [reading, setReading] = useState(true);
   const [stale, setStale] = useState(false);
@@ -128,6 +129,7 @@ export function useTerminal() {
   function invalidate() {
     revision.current = 0;
     setState(null);
+    setWatchBalance(null);
     setUnregistered(false);
     setReview(null);
     setReceipt(null);
@@ -307,7 +309,20 @@ export function useTerminal() {
           if (Date.now() - lastRead < 15_000) return;
         }
         // A new wallet epoch still needs its first snapshot while an older review unwinds.
-        if (!enabled || (locked.current && revision.current !== 0) || document.visibilityState === "hidden") return;
+        if (document.visibilityState === "hidden") return;
+        if (!enabled) {
+          // Use the existing private registered-market read path when browsing
+          // an unregistered mint; never forward a watch-only mint to the RPC.
+          if (owner) {
+            const fresh = await readState(owner, 0, DEFAULT_MINT, controller.signal);
+            if (!current()) return;
+            setWatchBalance(fresh.owner === owner && fresh.walletSol !== null ?
+              { owner, version: wallet.version, lamports: fresh.walletSol, at: Date.now() } : null);
+            failures = 0;
+          }
+          return;
+        }
+        if (locked.current && revision.current !== 0) return;
         if (!waiting) setPending(false);
         lastRead = Date.now();
         const fresh = await readState(owner, revision.current, mint, controller.signal);
@@ -317,6 +332,7 @@ export function useTerminal() {
       } catch (error) {
         if (!current()) return;
         failures++;
+        if (!enabled) setWatchBalance(null);
         if (error instanceof SnapshotUnavailable && error.status === 404) {
           setUnregistered(true);
           setState(null);
@@ -536,6 +552,10 @@ export function useTerminal() {
     onConfirm: feedback?.tone === "error" ? retryReview ?? (() => {}) : () => void confirm(review),
   };
 
-  return { mint, selectMarket, owner, state, busy, pending, reading, unregistered, stale, verifiedAt, feedback, receipt, activity, wallet, openingCosts, startReview, reviewDialog, retryReview,
+  const walletBalance = !owner ? null : enabled
+    ? state?.owner === owner && !stale ? state.walletSol : null
+    : watchBalance?.owner === owner && watchBalance.version === wallet.version && Date.now() - watchBalance.at < 30000
+      ? watchBalance.lamports : null;
+  return { mint, selectMarket, owner, state, busy, pending, reading, unregistered, stale, verifiedAt, feedback, receipt, activity, wallet, walletBalance, openingCosts, startReview, reviewDialog, retryReview,
     closeReview: () => { if (!locked.current) setReview(null); } };
 }

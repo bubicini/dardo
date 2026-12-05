@@ -155,7 +155,7 @@ export function LiveShell() {
     };
   });
   const receipt = terminal.receipt && (
-    <a href={`https://explorer.solana.com/tx/${terminal.receipt}?cluster=devnet`}
+    <a onClick={() => { setNoticeHovered(false); setNoticeFocused(false); noticeAnimation.current?.play(); }} href={`https://explorer.solana.com/tx/${terminal.receipt}?cluster=devnet`}
       target="_blank" rel="noopener">View confirmed transaction ↗</a>
   );
   const controls = { state, disabled, review: terminal.startReview, receipt: terminal.receipt };
@@ -187,6 +187,22 @@ export function LiveShell() {
     if (noticeHovered || noticeFocused) animation.pause(); else animation.play();
   }, [noticeVisible, terminal.receipt, noticeHovered, noticeFocused]);
   useEffect(() => { setNoticeHovered(false); setNoticeFocused(false); }, [owner, terminal.receipt]);
+  // A popup/tab switch can retain DOM focus and suppress mouseleave. Resume
+  // the existing countdown instead of leaving a completed receipt pinned.
+  useEffect(() => {
+    if (!noticeVisible) return;
+    const resume = () => { setNoticeHovered(false); setNoticeFocused(false); noticeAnimation.current?.play(); };
+    const visibility = () => { if (document.visibilityState === "hidden") resume(); };
+    window.addEventListener("blur", resume);
+    document.addEventListener("visibilitychange", visibility);
+    return () => { window.removeEventListener("blur", resume); document.removeEventListener("visibilitychange", visibility); };
+  }, [noticeVisible, terminal.receipt]);
+  const walletLamports = terminal.walletBalance;
+  const walletBalance = walletLamports === null ? null : {
+    exact: sol(walletLamports),
+    compact: walletLamports > 0n && walletLamports < 100000n
+      ? "<0.0001 SOL" : `${formatUnits(walletLamports / 100000n, 4)} SOL`,
+  };
   const completed = closedPositions(terminal.activity);
   const paired = new Set(completed.flatMap(row => [row.open.signature, row.close.signature]));
   const history = terminal.activity.filter(row => !paired.has(row.signature)).map(row => (
@@ -200,11 +216,12 @@ export function LiveShell() {
   return (
     <div className="r07 r07-live">
       <Header view={view} navigate={navigate} onWallet={() => setPicking(true)}
-        wallet={{ owner, name: wallet.session?.wallet.name, busy: wallet.switching }} />
+        wallet={{ owner, name: wallet.session?.wallet.name, busy: wallet.switching, balance: walletBalance,
+          actionsDisabled: terminal.busy || terminal.pending }} onDisconnect={() => void wallet.select(null)} />
       {status && !terminal.reviewDialog && (!canDismiss || dismissed !== terminal.receipt) && (
         <div className="transaction-notice" data-tone={wallet.error ? "error" : terminal.feedback?.tone} role="status"
           onMouseEnter={() => setNoticeHovered(true)} onMouseLeave={() => setNoticeHovered(false)}
-          onFocusCapture={() => setNoticeFocused(true)}
+          onFocusCapture={event => setNoticeFocused(event.target.matches(":focus-visible"))}
           onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) setNoticeFocused(false); }}>
           {canDismiss ? <>
             <span className="toast-symbol" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none"><path d="m5 10 3.2 3.2L15 6.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg></span>

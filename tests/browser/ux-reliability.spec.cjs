@@ -10,6 +10,11 @@ const wake = page => page.evaluate(() => window.dispatchEvent(new Event("online"
 
 async function choose(page, wallet) {
   await page.locator("#connect").click();
+  const account = page.getByRole("region", { name: "Wallet account" });
+  if (await account.isVisible()) {
+    if (wallet.startsWith("Disconnect ")) { await account.getByRole("button", { name: "Disconnect", exact: true }).click(); return; }
+    await account.getByRole("button", { name: "Switch wallet" }).click();
+  }
   await dialog(page).getByRole("button", { name: wallet, exact: true }).click();
 }
 
@@ -94,6 +99,14 @@ for (const [width, height, wallet] of [[1440, 900, "Phantom"], [390, 844, "Solfl
       await page.waitForTimeout(10_500);
       expect(await bar.evaluate(el => el.getAnimations()[0].currentTime)).toBe(held);
       await expect(toast(page)).toBeVisible();
+      // Opening the receipt retains DOM focus in some browsers; it must not
+      // keep the countdown paused after the pointer leaves or the tab returns.
+      await page.context().route("https://explorer.solana.com/**", route => route.fulfill({ body: "Receipt", contentType: "text/plain" }));
+      const popupReady = page.waitForEvent("popup");
+      await toast(page).getByRole("link").click();
+      const popup = await popupReady;
+      await popup.close();
+      await page.bringToFront();
       await page.mouse.move(2, 2);
       await expect(toast(page)).toHaveCount(0, { timeout: 12_000 });
     } else {
@@ -193,14 +206,14 @@ test("a stalled disconnect clears the session and its late result cannot replace
   await attachTerminal(page, fixture);
   await page.goto("/#trade");
   await choose(page, "Phantom");
-  await expect(page.locator("#connect")).toHaveText("Phantom");
+  await expect(page.locator("#connect")).toContainText("Phantom");
   await page.evaluate(() => { window.terminalTest.holdDisconnect = true; });
   await choose(page, "Disconnect Phantom");
   await expect(toast(page)).toContainText("Disconnect timed out", { timeout: 11_000 });
   await choose(page, "Solflare");
-  await expect(page.locator("#connect")).toHaveText("Solflare");
+  await expect(page.locator("#connect")).toContainText("Solflare");
   await page.evaluate(() => window.terminalTest.releaseDisconnect());
-  await expect(page.locator("#connect")).toHaveText("Solflare");
+  await expect(page.locator("#connect")).toContainText("Solflare");
   expect(fixture.signed).toBe(0);
 });
 
@@ -230,4 +243,34 @@ test("LP SOL presets use integer shares and MAX withdraws the exact remainder", 
   await expect(dialog(page).getByText("37500000", { exact: true })).toBeVisible();
   await sign(page);
   expect((await fixture.state()).lpShares).toBe(0n);
+});
+
+test("connected wallet disclosure shows verified balance, scoped address and direct disconnect", async ({ page }) => {
+  const fixture = await createTerminalFixture();
+  await page.setViewportSize({width:390,height:844});
+  await attachTerminal(page, fixture);
+  await page.goto("/#trade");
+  await choose(page,"Solflare");
+  const button = page.locator("#connect"), panel=page.getByRole("region",{name:"Wallet account"});
+  await expect(button.locator(".wallet-account-balance")).not.toHaveText("— SOL");
+  const address=await button.getAttribute("title");
+  const balance=(await fixture.state()).walletSol;
+  await button.click();
+  await expect(panel).toBeVisible();
+  await expect(panel.locator(".wallet-account-address")).toHaveText(address.slice(0,4)+"…"+address.slice(-4));
+  const whole=balance/1000000000n, fraction=(balance%1000000000n).toString().padStart(9,"0").replace(/0+$/,"");
+  await expect(panel.locator(".wallet-account-exact")).toHaveText(whole+(fraction?"."+fraction:"")+" SOL");
+  await layout(page,"wallet-account");
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(button).toBeFocused();
+  await button.click();
+  await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Trade",exact:true}).click();
+  await expect(panel).toHaveCount(0);
+  await button.click();
+  await panel.getByRole("button",{name:"Disconnect",exact:true}).click();
+  await expect(button).toHaveText("Connect wallet");
+  await expect(panel).toHaveCount(0);
+  await expect(page.locator(".wallet-account-balance")).toHaveCount(0);
+  expect(fixture.signed).toBe(0);
 });

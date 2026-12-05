@@ -1,3 +1,4 @@
+import { useEffect, useId, useRef, useState } from "react";
 import type { Navigate, View } from "../../navigation";
 
 const links = [
@@ -12,12 +13,33 @@ export function Header({
   navigate,
   onWallet,
   wallet,
+  onDisconnect,
 }: {
   view: View;
   navigate: Navigate;
   onWallet: () => void;
-  wallet?: { owner: string | null; name?: string; busy: boolean };
+  wallet?: { owner: string | null; name?: string; busy: boolean; balance?: { compact: string; exact: string } | null; actionsDisabled?: boolean };
+  onDisconnect?: () => void;
 }) {
+  const [open, setOpen] = useState(false);
+  const account = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+  const connected = Boolean(wallet?.owner);
+  const address = wallet?.owner;
+  useEffect(() => { setOpen(false); }, [address, view, wallet?.busy]);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !account.current?.contains(event.target)) setOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.preventDefault(); setOpen(false); trigger.current?.focus(); }
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); };
+  }, [open]);
   return (
     <header className="header">
       <a
@@ -53,16 +75,42 @@ export function Header({
         >
           <i className="dot" /> {wallet ? "Devnet" : "Sample data"}
         </span>
-        <button
-          className="primary"
-          id="connect"
-          title={wallet?.owner ?? (wallet ? "Choose a wallet on Devnet" : "Wallet connection is unavailable in the sample preview")}
-          aria-haspopup={wallet ? "dialog" : undefined}
-          disabled={wallet?.busy}
-          onClick={onWallet}
-        >
-          {wallet?.name ?? "Connect wallet"}
-        </button>
+        <div className="wallet-account" ref={account} onBlur={event => {
+          if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+        }}>
+          <button
+            className={connected ? "primary wallet-account-trigger" : "primary"}
+            id="connect"
+            ref={trigger}
+            type="button"
+            title={address ?? (wallet ? "Choose a wallet on Devnet" : "Wallet connection is unavailable in the sample preview")}
+            aria-label={connected ? `Wallet account · ${wallet?.name ?? "Connected"} · ${wallet?.balance?.exact ?? "Balance unavailable"}` : undefined}
+            aria-haspopup={connected ? undefined : wallet ? "dialog" : undefined}
+            aria-expanded={connected ? open : undefined}
+            aria-controls={connected && open ? panelId : undefined}
+            disabled={wallet?.busy}
+            onClick={() => connected ? setOpen(value => !value) : onWallet()}
+          >
+            {connected ? <>
+              <span className="wallet-account-balance">{wallet?.balance?.compact ?? "— SOL"}</span>
+              <span className="wallet-account-provider">{wallet?.name ?? "Wallet"}</span>
+              <svg className="wallet-account-caret" aria-hidden="true" viewBox="0 0 12 12" fill="none"><path d="m3 4.5 3 3 3-3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
+            </> : "Connect wallet"}
+          </button>
+          {connected && open && address && <div className="wallet-account-menu" id={panelId} role="region" aria-label="Wallet account">
+            <div className="wallet-account-info">
+              <span className="wallet-account-name">{wallet?.name ?? "Connected wallet"} <span className="wallet-account-status"><i/> Connected</span></span>
+              <span className="wallet-account-address" title={address}>{address.slice(0, 4)}…{address.slice(-4)}</span>
+              <span className="wallet-account-label">Wallet balance</span>
+              <b className="wallet-account-exact">{wallet?.balance?.exact ?? "Unavailable"}</b>
+            </div>
+            <button type="button" className="wallet-account-action" disabled={wallet?.actionsDisabled} onClick={() => { setOpen(false); onWallet(); }}>Switch wallet</button>
+            <button type="button" className="wallet-account-action wallet-account-disconnect" disabled={wallet?.actionsDisabled || !onDisconnect} onClick={() => { setOpen(false); onDisconnect?.(); trigger.current?.focus(); }}>
+              <svg aria-hidden="true" viewBox="0 0 16 16" fill="none"><path d="M7 3H3.5v10H7m2-8 3 3-3 3m-3-3h6" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round"/></svg>
+              Disconnect
+            </button>
+          </div>}
+        </div>
       </div>
     </header>
   );
