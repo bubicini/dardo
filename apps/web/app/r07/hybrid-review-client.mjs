@@ -25,7 +25,7 @@ function lifecycleMatches(r,b){
  return false;
 }
 function validInventory(r,b){
- return r?.owner===b.owner&&r.mint===b.mint&&r.complete===false&&r.executionAuthorized===false&&Number.isSafeInteger(r.context)&&r.context>=0&&integer(r.slot)&&typeof r.active==="boolean"&&["Active","Reduce only","Warmup","Stale","Halted"].includes(r.oracleStatus)&&Array.isArray(r.rows)&&r.rows.length<=72&&new Set(r.rows.map(x=>x?.address)).size===r.rows.length&&r.rows.every(x=>x&&key(x.address)&&side(x.side)&&lev(x.leverage)&&numeric(x,["margin","notional","profitCap"])&&(["position","pair"].includes(x.kind)?integer(x.entry):x.kind==="order"&&numeric(x,["escrow","limitPrice","expiresAtSlot"])));
+ return (r?.market===undefined||(numeric(r.market,["mark","volatility","maxReserve","maxNotional","openInterest"])&&Number.isInteger(r.market.riskCap)&&r.market.riskCap>=0&&r.market.riskCap<=100))&&r?.owner===b.owner&&r.mint===b.mint&&r.complete===false&&r.executionAuthorized===false&&Number.isSafeInteger(r.context)&&r.context>=0&&integer(r.slot)&&typeof r.active==="boolean"&&["Active","Reduce only","Warmup","Stale","Halted"].includes(r.oracleStatus)&&Array.isArray(r.rows)&&r.rows.length<=72&&new Set(r.rows.map(x=>x?.address)).size===r.rows.length&&r.rows.every(x=>x&&key(x.address)&&side(x.side)&&lev(x.leverage)&&numeric(x,["margin","notional","profitCap"])&&(["position","pair"].includes(x.kind)?integer(x.entry):x.kind==="order"&&numeric(x,["escrow","limitPrice","expiresAtSlot"])));
 }
 function freeze(value){
  if(value&&typeof value==="object"&&!Object.isFrozen(value)){Object.values(value).forEach(freeze);Object.freeze(value);}
