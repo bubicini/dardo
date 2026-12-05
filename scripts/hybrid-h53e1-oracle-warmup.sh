@@ -8,6 +8,7 @@ test "$#" = 1
 case "$1" in
  --warmup-devnet) MODE=warmup; test -t 0 ;;
  --resume-devnet) MODE=resume; test -t 0 ;;
+ --transition-devnet) MODE=transition; test -t 0 ;;
  --reconcile) MODE=reconcile ;;
  *) exit 2 ;;
 esac
@@ -27,5 +28,10 @@ done
 exec 9< "$RUN"
 flock -n 9
 node --check services/hybrid/oracle-warmup.mjs
-node --test tests/hybrid/oracle-clock.test.mjs tests/hybrid/oracle-receipt.test.mjs tests/hybrid/oracle-expiry.test.mjs tests/hybrid/oracle-transient.test.mjs
+if [[ "$MODE" == transition ]]; then
+ node --check services/hybrid/oracle-transition.mjs
+ node --test tests/hybrid/oracle-transition.test.mjs
+else
+ node --test tests/hybrid/oracle-clock.test.mjs tests/hybrid/oracle-receipt.test.mjs tests/hybrid/oracle-expiry.test.mjs tests/hybrid/oracle-transient.test.mjs
+fi
 node --experimental-strip-types services/hybrid/oracle-warmup.mjs "$MODE"
