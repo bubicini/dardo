@@ -5,7 +5,7 @@ const MAX_BODY=4096,MAX_PENDING=64,MAX_INFLIGHT=8;
 const ID=/^[0-9a-f]{48}$/, KEY=/^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const fail=(status,code)=>new Response(JSON.stringify({ok:false,code}),{status,headers:{"content-type":"application/json","cache-control":"no-store","x-content-type-options":"nosniff"}});
 const ok=result=>new Response(JSON.stringify({ok:true,result}),{headers:{"content-type":"application/json","cache-control":"no-store","x-content-type-options":"nosniff"}});
-async function readBody(request){
+export async function readBody(request){
  const length=request.headers.get("content-length");
  if(length!==null&&(!/^\d+$/.test(length)||Number(length)>MAX_BODY))throw Error("body");
  if(!request.body)throw Error("body");
