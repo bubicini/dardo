@@ -195,7 +195,8 @@ try{
  await page.getByRole("button",{name:"Phantom",exact:true}).click();
  await expect(ticket.getByLabel("Hybrid margin in SOL")).toBeVisible({timeout:15000});
  await expect(ticket.getByRole("button",{name:"Verify wallet"})).toHaveCount(0);
- await expect(ticket.getByRole("button",{name:"100×"})).toBeEnabled({timeout:15000});
+ await expect(ticket.getByRole("slider")).toBeEnabled({timeout:15000});
+ await expect(ticket.getByRole("button",{name:"100×"})).toHaveCount(0);
  await ticket.getByLabel("Hybrid margin in SOL").fill("0.1");
  await ticket.getByRole("button",{name:"Review Long"}).click();
  const signButton=ticket.getByRole("button",{name:"Sign & simulate"});
@@ -246,13 +247,14 @@ try{
  await life.getByLabel("I explicitly accept atomic co-close of both legs.").check();
  await life.getByRole("button",{name:"Sign & simulate"}).click();
  await expect(ticket.getByText(/Signed simulation passed/)).toBeVisible();
+ await inventory.getByRole("button",{name:"Orders",exact:true}).click();
  await inventory.getByRole("button",{name:"Cancel",exact:true}).click();
  await ticket.getByRole("button",{name:"Review selected action"}).click();
  await expect(life.getByText("Reviewed refund incl. rent",{exact:true})).toBeVisible();
  await life.getByLabel("I accept these exact reviewed terms.").check();
  await life.getByRole("button",{name:"Sign & simulate"}).click();
  await expect(ticket.getByText(/Signed simulation passed/)).toBeVisible();
- await inventory.getByRole("button",{name:"Maker order",exact:true}).click();
+ await inventory.getByRole("button",{name:"New order",exact:true}).click();
  await ticket.getByLabel("Profit cap per leg · SOL").fill("0.01");
  await ticket.getByLabel("Accept atomic co-close.").check();
  await ticket.getByRole("button",{name:"Review maker order",exact:true}).click();
@@ -280,7 +282,7 @@ try{
  const connect=execTicket.getByRole("button",{name:"Connect wallet"});
  if(await connect.isVisible()){await connect.click();await page.getByRole("button",{name:"Phantom",exact:true}).click();}
  await expect(execTicket.getByLabel("Hybrid margin in SOL")).toBeVisible({timeout:15000});
- await expect(execTicket.getByRole("button",{name:"100×"})).toBeEnabled({timeout:15000});
+ await expect(execTicket.getByRole("slider")).toBeEnabled({timeout:15000});
  await execTicket.getByLabel("Hybrid margin in SOL").fill("0.1");
  await execTicket.getByRole("button",{name:"Review Long"}).click();
  const submit=execTicket.getByRole("button",{name:"Sign & submit"});
