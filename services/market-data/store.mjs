@@ -11,6 +11,8 @@ const schema = `
   CREATE TABLE IF NOT EXISTS inventory_attempts (revision TEXT NOT NULL,mint TEXT NOT NULL,retry_at INTEGER NOT NULL,PRIMARY KEY(revision,mint));
   CREATE TABLE IF NOT EXISTS inventory_priority (mint TEXT PRIMARY KEY, rank INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS discovery_quarantine (mint TEXT PRIMARY KEY, revision TEXT NOT NULL, reason TEXT NOT NULL, checked INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS receipt_audit (mint TEXT NOT NULL,signature TEXT NOT NULL,slot INTEGER NOT NULL,time INTEGER,state TEXT NOT NULL,reason TEXT,PRIMARY KEY(mint,signature));
+  CREATE INDEX IF NOT EXISTS receipt_audit_window ON receipt_audit(mint,state,time);
   CREATE TABLE IF NOT EXISTS swaps (
     mint TEXT, signature TEXT, outer_ix INTEGER, inner_ix INTEGER, slot INTEGER, ordinal INTEGER, time INTEGER,
     price TEXT, quote TEXT, base TEXT, side TEXT, kind TEXT NOT NULL DEFAULT 'swap', PRIMARY KEY (mint, signature, outer_ix, inner_ix)
@@ -64,6 +66,9 @@ export function storeAt(path) {
   const quarantined = db.prepare("SELECT reason FROM discovery_quarantine WHERE mint=? AND revision=? AND checked>=?");
   const quarantine = db.prepare("INSERT OR REPLACE INTO discovery_quarantine VALUES(?,?,?,?)");
   const trimQuarantine = db.prepare("DELETE FROM discovery_quarantine WHERE mint IN (SELECT mint FROM discovery_quarantine ORDER BY checked DESC, mint LIMIT -1 OFFSET 128)");
+  const auditPut=db.prepare("INSERT OR REPLACE INTO receipt_audit VALUES(?,?,?,?,?,?)");
+  const auditCount=db.prepare("SELECT state,reason,count(*) AS n FROM receipt_audit WHERE mint=? GROUP BY state,reason");
+  const auditExcluded=db.prepare("SELECT signature,slot,time,reason FROM receipt_audit WHERE mint=? AND state='excluded' ORDER BY slot DESC LIMIT 30");
   const insert = db.prepare("INSERT OR IGNORE INTO swaps(mint,signature,outer_ix,inner_ix,slot,ordinal,time,price,quote,base,side,kind) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)");
   const getBucket = db.prepare("SELECT * FROM candles WHERE mint=? AND interval=? AND time=?");
   const writeBucket = db.prepare("INSERT OR REPLACE INTO candles VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
@@ -126,13 +131,18 @@ export function storeAt(path) {
     register(item) {
       saveMarket.run(item.mint, item.pool, item.symbol, item.name, JSON.stringify(item));
     },
-    apply(mint, events, coverage, sync, refreshed = null, historical = null) {
+    receiptAudit(mint){return {counts:auditCount.all(mint),excluded:auditExcluded.all(mint)};},
+    apply(mint, events, coverage, sync, refreshed = null, historical = null, audit = null) {
       db.exec("BEGIN IMMEDIATE");
       try {
         for (const event of events) {
           const row = insert.run(mint, event.signature, event.outer, event.inner, event.slot, event.order,
             event.time, event.price, event.quote, event.base, event.side, event.kind ?? "swap");
           if (row.changes) aggregate(mint, event);
+        }
+        if(audit){
+          for(const row of audit.rows)auditPut.run(mint,row.signature,row.slot,row.time??null,row.state,row.reason??null);
+          if(audit.checkpoint)set(`partial-audit-v2:${mint}`,audit.checkpoint);
         }
         set(`coverage:${mint}`, coverage);
         set(`sync:${mint}`, sync);
