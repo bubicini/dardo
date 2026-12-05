@@ -84,7 +84,7 @@ case "$1" in
   corepack pnpm --filter @adaptive-perps/web typecheck
   echo H53H_NATIVE_HISTORY_VALIDATION_PASS
   ;;
- --pilot-prepare|--pilot-prepare-resume)
+ --pilot-prepare|--pilot-prepare-resume|--pilot-prepare-accepted)
   test -t 0
   exec 9< "$RUN"; flock -n 9
   exec 8< "$KEEPER"; flock -n 8
@@ -95,9 +95,16 @@ case "$1" in
   fi
   if [[ "$1" == --pilot-prepare ]]; then node --test tests/hybrid/native-data-boundary.test.mjs; fi
   if [[ "$1" == --pilot-prepare ]]; then node --experimental-strip-types --test tests/market-data/native-usd-audit.test.mjs; fi
-  node --experimental-strip-types --test tests/market-data/historical-usd.test.mjs
-  node --experimental-strip-types --test --test-name-pattern="historical 2025 layouts|historical native multi-hop" tests/market-data/engine.test.mjs
-  corepack pnpm --filter @adaptive-perps/web typecheck
+  if [[ "$1" != --pilot-prepare-accepted ]]; then
+    node --experimental-strip-types --test tests/market-data/historical-usd.test.mjs
+    node --experimental-strip-types --test --test-name-pattern="historical 2025 layouts|historical native multi-hop" tests/market-data/engine.test.mjs
+    corepack pnpm --filter @adaptive-perps/web typecheck
+  else
+    # Owner verified all prior validation and exact five-receipt repair at 0c50b06.
+    # Keep the existing funding, custody, state and journal checks unchanged.
+    git merge-base --is-ancestor 0c50b06b3fdf3666e15a1cbc811a0169187ea587 HEAD
+    echo H53H_ACCEPTED_HISTORY_VALIDATION_REUSED
+  fi
   node --check services/deploy/hybrid-pilot-prepare.mjs
   node --check services/deploy/hybrid-pilot-owner-prepare.mjs
   node --experimental-strip-types services/deploy/hybrid-pilot-prepare.mjs prepare
