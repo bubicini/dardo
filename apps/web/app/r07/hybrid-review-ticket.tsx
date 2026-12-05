@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { hybridAutoTerms } from "./hybrid-auto-terms.mjs";
 import { PRICE_MAX, U64_MAX } from "@adaptive-perps/sdk/quote";
 import { amount, formatUnits, sol } from "./live/admission";
 import type { WalletSession } from "./live/wallet-provider";
@@ -11,12 +12,6 @@ import { createHybridWalletAdapter } from "./hybrid-wallet-adapter.mjs";
 
 type Adapter = ReturnType<typeof createHybridWalletAdapter>;
 type Client = ReturnType<typeof createHybridReviewClient>;
-const min=(a:bigint,b:bigint)=>a<b?a:b;
-function autoTerms(m:NonNullable<HybridInventory["market"]>,margin:bigint,leverage:number,side:"long"|"short"){
- const n=margin*BigInt(leverage),mark=BigInt(m.mark),cap=min(n/5n,BigInt(m.maxReserve)),bps=n>0n?cap*10000n/n:0n;
- const limit=side==="long"?(mark*10050n+9999n)/10000n:mark*9950n/10000n;
- return {limit,bps,cap:n*bps/10000n};
-}
 const showSol = (value: string) => sol(BigInt(value));
 export function HybridReviewTicket({ mint, session, assertCurrent, connect, disabled, allowExecution = false, active=true, onMarket }: {
   mint: string; session: WalletSession | null; assertCurrent: (s: WalletSession) => void;
@@ -91,7 +86,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
   const unresolved = allowExecution && (!receiptChecked || Boolean(receipt && !receipt.state.startsWith("FINALIZED_")));
   const expired = Boolean(activeReview && (activeReview.expiresAt <= clock || !authenticated));
   const requiresCoClose = lifecycleReview?.review.coClose === true || Boolean(review?.review.legs.some(l=>l.coClose));
-  const margin=amount(marginInput,"sol"),market=freshInventory?.market,terms=market?autoTerms(market,margin,leverage,side):null;
+  const margin=amount(marginInput,"sol"),market=freshInventory?.market,terms=market?hybridAutoTerms(margin,leverage,side,market):null;
   const notional=margin*BigInt(leverage),limitPrice=terms?.limit??0n,riskCap=market?.riskCap??0;
   const modalOpen=Boolean(activeReview||target||makerOpen);
   useEffect(()=>{const d=dialog.current;if(modalOpen&&active&&d&&!d.open)d.showModal();else if(d?.open&&(!modalOpen||!active))d.close();},[modalOpen,active]);
@@ -123,7 +118,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
         const prepare = instance.execution?.prepareExecution ?? instance.client.prepare;
         const fresh=await instance.client.inventory({owner:session.owner,mint});if(!live())return;acceptInventory(fresh);
         if(!fresh.market||leverage>fresh.market.riskCap||notional>BigInt(fresh.market.maxNotional))throw Error("Market risk changed");
-        const quote=autoTerms(fresh.market,margin,leverage,side);if(quote.bps<=0n||quote.cap<=0n||quote.limit<=0n||quote.limit>PRICE_MAX)throw Error("Capacity unavailable");
+        const quote=hybridAutoTerms(margin,leverage,side,fresh.market);if(quote.bps<=0n||quote.cap<=0n||quote.limit<=0n||quote.limit>PRICE_MAX)throw Error("Capacity unavailable");
         const result = await prepare({
           owner:session.owner,mint,side,margin:String(margin),leverage,limitPrice:String(quote.limit),
           allowPair:true,allowVault:true,vaultProfitBps:String(quote.bps),minProfitCap:"0",minMatchedNotional:"0",
