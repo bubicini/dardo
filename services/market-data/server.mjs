@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import { INTERVALS, TROLL, asAddress } from "./wire.mjs";
+import { displayCap } from "./native-usd.mjs";
 
 const json = (res, status, data) => res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify(data));
 const groupKey = (mint, timeframe) => `${mint}:${timeframe}`;
@@ -102,7 +103,7 @@ export function marketServer(store, { source, status = () => ({ open: false }), 
           }
           await pending;
         }
-        const markets = store.search(q, offset);
+        const markets = store.search(q, offset).map(m=>({...m,usdCap:displayCap(m,store.get("sol-usd"))}));
         const proof = asAddress(q) && store.proof?.(q);
         return json(res, 200, { markets, nextOffset: markets.length === 128 ? offset + 128 : null,
           ...(proof && { discovery: { ...proof, reservesRecorded: Boolean(store.market(q)) } }),
