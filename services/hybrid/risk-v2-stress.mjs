@@ -24,8 +24,8 @@ export function stressSensitivity({capital,reserved,protectedFloor,bucketReserve
    scenarios.push({assumedMarkErrorBps:error,assumedFreeCapitalLossBps:lossPct,roundTripErrorBps:roundTrip,
     assumedLossBudget:budget,grossOiCeiling:gross,existingGrossOi:oi,withinScenario:oi<=gross,
     vaultNotionalCeiling:vaultNotional,pairNotionalPerLegCeiling:pairNotional,
-    maxAdditionalGrossError:ceil(room*roundTrip,BPS),minMargin100xVaultFits:vaultNotional>=100n*MIN_MARGIN,
-    minMargin100xPairFits:pairNotional>=100n*MIN_MARGIN});
+    maxAdditionalGrossError:ceil(room*roundTrip,BPS),minMargin100xVaultNotionalFits:vaultNotional>=100n*MIN_MARGIN,
+    minMargin100xPairNotionalFits:pairNotional>=100n*MIN_MARGIN});
   }
  }
  const tiers=[1,5,10,25,50,100].map(leverage=>{
