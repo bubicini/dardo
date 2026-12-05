@@ -19,6 +19,10 @@ try{
  const swaps=db.prepare("SELECT slot,time,price FROM swaps WHERE mint=? AND time>=? AND time<? ORDER BY slot,ordinal,outer_ix,inner_ix LIMIT 50001");
  const exclusions=db.prepare("SELECT reason,count(*) AS n FROM receipt_audit WHERE mint=? AND state='excluded' GROUP BY reason ORDER BY n DESC").all(mint);
  const examples=db.prepare("SELECT signature,slot,reason FROM receipt_audit WHERE mint=? AND state='excluded' ORDER BY slot DESC LIMIT 5").all(mint);
+ const repair=get("h53h-amount-replay-status");
+ const audit=db.prepare("SELECT state,COUNT(*) AS n FROM receipt_audit WHERE mint=? GROUP BY state").all(mint);
+ const remaining=db.prepare("SELECT signature FROM receipt_audit WHERE mint=? AND state='excluded' AND reason='swap-cpi-amount-mismatch'").all(mint);
+ const unattempted=remaining.filter(x=>!get("h53h-amount-v2:"+x.signature)).length;
  const intervals={};
  for(const sec of [60,300,900,3600,14400,86400]){
   const rows=buckets.all(mint,sec),reasons={};let matched=0,remaining=50000;
@@ -41,7 +45,7 @@ try{
   }
   intervals[sec]={total:rows.length,matched,reasons};
  }
- console.log(JSON.stringify({kind:"H53H_USD_COVERAGE_DIAGNOSTIC",supply:a?{anchorSlot:a.slot,coveredFromSlot:a.coveredFromSlot,covered:a.covered,pages:a.pages}:null,fx:f?{oldestSlot:f.oldestSlot,oldestTime:f.oldestTime,throughSlot:f.throughSlot,pages:f.pages,headPending:!!f.headFlight}:null,intervals,exclusions,examples,executionAuthorized:false,rpcRequests:0}));
+ console.log(JSON.stringify({kind:"H53H_USD_COVERAGE_DIAGNOSTIC",supply:a?{anchorSlot:a.slot,coveredFromSlot:a.coveredFromSlot,covered:a.covered,pages:a.pages}:null,fx:f?{oldestSlot:f.oldestSlot,oldestTime:f.oldestTime,throughSlot:f.throughSlot,pages:f.pages,headPending:!!f.headFlight}:null,intervals,exclusions,examples,audit,repair,unattempted,executionAuthorized:false,rpcRequests:0}));
  db.exec("COMMIT");
 }catch(error){console.log(JSON.stringify({kind:"H53H_USD_COVERAGE_DIAGNOSTIC_BLOCKED",reason:error.message==="database-unavailable"?"database-unavailable":"local-read-failed",rpcRequests:0,executionAuthorized:false}));process.exitCode=1;}
 finally{db?.close();}

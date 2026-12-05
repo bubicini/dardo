@@ -277,15 +277,21 @@ async function main() {
         if(partialCandidate&&env.DARDO_PARTIAL_HISTORY==="1"&&now>=nextAmountRepair&&governor.status().open){
           nextAmountRepair=Date.now()+30000;
           const coverage=store.get(`coverage:${TROLL}`),state=store.get(`sync:${TROLL}`);
-          if(coverage?.partialCandidate&&state?.head&&!state.flight&&store.excludedAmountBatch(TROLL,1).length){
+          const pending=store.excludedAmountBatch(TROLL,1).length;
+          if(coverage?.partialCandidate&&state?.head&&pending){
             try{
               const result=await source.replayHistoricalArguments(TROLL,"amount-batch",2);
-              console.log(JSON.stringify({kind:"H53H_HISTORY_AMOUNT_AUTO_REPLAY",...result}));
+              const report={kind:"H53H_HISTORY_AMOUNT_AUTO_REPLAY",at:Date.now(),...result};
+              store.set("h53h-amount-replay-status",report);
+              console.log(JSON.stringify(report));
               if(result.results.some(row=>row.state==="indexed"))server.change(TROLL);
             }catch(error){
-              console.log(JSON.stringify({kind:"H53H_HISTORY_AMOUNT_AUTO_REPLAY_BLOCKED",reason:/^[a-z0-9_-]{1,100}$/.test(error.message)?error.message:"historical-replay-failed",executionAuthorized:false}));
+              const report={kind:"H53H_HISTORY_AMOUNT_AUTO_REPLAY_BLOCKED",at:Date.now(),reason:/^[a-z0-9_-]{1,100}$/.test(error.message)?error.message:"historical-replay-failed",executionAuthorized:false};
+              store.set("h53h-amount-replay-status",report);console.log(JSON.stringify(report));
               nextAmountRepair=Date.now()+60000;
             }
+          }else{
+            store.set("h53h-amount-replay-status",{kind:"H53H_HISTORY_AMOUNT_STATUS",at:Date.now(),reason:!coverage?.partialCandidate||!state?.head?"awaiting-verified-head":"no-unattempted-exclusions",executionAuthorized:false});
           }
         }
         if (!partialCandidate && now >= nextHistory && governor.status().open) {

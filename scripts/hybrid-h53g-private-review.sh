@@ -136,6 +136,7 @@ case "$1" in
   test "$(sha256sum "$REVIEW_IDL" | cut -d' ' -f1)" = 7fd1fbd75a58d0242017b70136778f0a7d4a49e2ef459997dca639172c9f8348
   export DARDO_HYBRID_IDL="$REVIEW_IDL"
   test -z "${VERCEL:-}" || { echo H53G_PRIVATE_CONFIG_BLOCKED:vercel_environment >&2; exit 1; }
+  NODE_USE_ENV_PROXY=1 node scripts/cache-troll-token-image.mjs
   node --test tests/hybrid/auto-terms.test.mjs
   corepack pnpm --filter @adaptive-perps/web typecheck
   printf 'Verify Codespaces Ports: port 3000 visibility PRIVATE, then type PRIVATE_PORT_3000: '

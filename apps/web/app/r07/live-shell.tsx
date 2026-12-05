@@ -78,7 +78,7 @@ export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnl
   const usdMode=validUsdCap(capBasis);
   const compactNumber=(n:number)=>Number.isFinite(n)&&n>=0?new Intl.NumberFormat("en-US",{notation:"compact",maximumFractionDigits:2}).format(n):"—";
   const elapsed=typeof nativeMarket?.time==="number"?Math.floor(Date.now()/1000-nativeMarket.time):NaN;
-  const age=Number.isFinite(elapsed)&&elapsed>=0?(elapsed>=365*86400?Math.floor(elapsed/(365*86400))+"Y":elapsed>=86400?Math.floor(elapsed/86400)+"D":elapsed>=3600?Math.floor(elapsed/3600)+"h":Math.floor(elapsed/60)+"m"):"—";
+  const age=Number.isFinite(elapsed)&&elapsed>=0?(elapsed>=365*86400?(Math.round(elapsed/(365*86400)*10)/10)+"Y":elapsed>=86400?Math.floor(elapsed/86400)+"D":elapsed>=3600?Math.floor(elapsed/3600)+"h":Math.floor(elapsed/60)+"m"):"—";
   const reference=nativeMarket?.reference;
   const freshReference=reference&&typeof reference.observedAt==="number"&&Math.abs(Date.now()-reference.observedAt)<=120000;
   const liquidity=freshReference&&reference?.base&&reference.quote&&typeof nativeMarket?.decimals==="number"?Number(reference.base)/10**nativeMarket.decimals*Number(reference.price)/1e18+Number(reference.quote)/1e9:NaN;
