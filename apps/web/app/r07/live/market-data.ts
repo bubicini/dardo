@@ -10,11 +10,14 @@ export type Token = {
   reference?: { price: string; depth: string; slot: number };
   usdCap?:NativeUsdCap|null;
 };
+export type UsdCandle = {time:number;open:number;high:number;low:number;close:number;quote:string;trades:number};
 export type Candle = { time: number; open: string; high: string; low: string; close: string; quote: string; trades: number };
 type Snapshot = {
   mint: string; timeframe: Interval; market?: Token; state: "live" | "partial" | "stale" | "empty";
-  candles: Candle[]; spot: { price: string; time: number } | null;
-  coverage: { since: number; through: number | null; gap: boolean; partialCandidate?: boolean; excluded?: number; audit?:{pages:number;done:boolean;headSeen:boolean;excluded:number;indexed:number;oldestSlot:number|null} } | null;
+  candles: Candle[];
+  usdCandles?:UsdCandle[];
+  usdHistory?:{basis:"historical-receiver-cpi-and-mint-supply";complete:boolean;matched:number;total:number;executionAuthorized:false}; spot: { price: string; time: number } | null;
+  coverage: { since: number; through: number | null; gap: boolean; partialCandidate?: boolean; excluded?: number; audit?:{pages:number;done:boolean;headSeen:boolean;excluded:number;indexed:number;oldestSlot:number|null;migrationSeen?:boolean;endReason?:string|null} } | null;
   metrics: { volume24h: string; change24hBps: string | null; from: number; through: number } | null;
 };
 export const intervals: Interval[] = ["1m", "5m", "15m", "1h", "4h", "1D"];
