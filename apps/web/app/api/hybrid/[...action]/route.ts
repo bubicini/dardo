@@ -1,6 +1,7 @@
 import { hybridConfig } from "../config";
 import { boundedJson, heliusTransport, isPrivateRequest } from "../../terminal/upstream";
 import { configuredGovernor } from "../../../../../../services/market-data/governor.mjs";
+import { openOwnerSubmission } from "../../../../../../services/hybrid/owner-submission.mjs";
 import { createHybridRuntime } from "../../../../../../services/hybrid/runtime.mjs";
 
 export const runtime = "nodejs";
@@ -15,8 +16,14 @@ function handler() {
   if (!config || !configuredGovernor()) return undefined;
   if (!handle) {
     const upstream = heliusTransport(config.rpc.endpoint, fetch, undefined, 3_200_000);
+    const ownerSubmission=config.execution ? openOwnerSubmission({path:config.execution.journalPath,approval:config.execution.approval,allowedOwners:config.manifest.allowedOwners,deploymentPin:config.manifest.deployment,assertArmed:config.execution.assertArmed,sendExact:async(wire:Uint8Array,options:{skipPreflight:boolean;preflightCommitment:string;maxRetries:number;minContextSlot:number},signal?:AbortSignal)=>{
+      signal?.throwIfAborted();
+      if(options.skipPreflight!==false||options.maxRetries!==0||options.preflightCommitment!=="confirmed"||!config.execution?.assertArmed())throw Error("Owner execution disarmed");
+      const reply=await upstream.call({method:"sendTransaction",params:[Buffer.from(wire).toString("base64"),{...options,encoding:"base64"}]},signal);
+      if(typeof reply.result!=="string")throw Error("Submission response unknown");return reply.result;
+    }}) : undefined;
     handle = createHybridRuntime({ manifest: config.manifest, origin: config.origin, idlBytes: config.idlBytes,
-      connectionFor: (signal: AbortSignal) => upstream.connection(signal) });
+      connectionFor: (signal: AbortSignal) => upstream.connection(signal), ownerSubmission });
   }
   return handle;
 }
@@ -24,7 +31,7 @@ const paths = new Set(["auth/challenge", "auth/verify", "auth/logout", "review/p
 export async function POST(request: Request, { params }: { params: Promise<{ action: string[] }> }) {
   if (!config || !isPrivateRequest(request, config.rpc.codespace)) return fail(403);
   const action = (await params).action.join("/");
-  if (!paths.has(action) || new URL(request.url).search) return fail(404);
+  if (!(paths.has(action) || (config.execution && ["review/prepare-execution","review/submit","review/receipt"].includes(action))) || new URL(request.url).search) return fail(404);
   if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") return fail(415);
   const now = Date.now();
   if (now - windowStart >= 1000) { requests = 0; windowStart = now; }
