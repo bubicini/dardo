@@ -1,6 +1,6 @@
 // Conservative projection over a verified snapshot. No broadcast.
-import {planHybridRoute,hybridPairAddress,finishHybridPosition,finishHybridPair,cancelHybridOrder} from "../../packages/sdk/hybrid.ts";
-import {HYBRID_TERMS,pairSettlement,splitPair} from "../../packages/sdk/hybrid-math.ts";
+import {planHybridRoute,hybridPairAddress,finishHybridPosition,finishHybridPair,cancelHybridOrder,placeHybridOrder,initializeHybridTrader,hybridOrderAddress} from "../../packages/sdk/hybrid.ts";
+import {HYBRID_TERMS,pairSettlement,splitPair,pairEconomics} from "../../packages/sdk/hybrid-math.ts";
 import {quote,U64_MAX,quoteSequenceAllowed} from "../../packages/sdk/quote.ts";
 const req=(x,m)=>{if(!x)throw Error(m)},abs=x=>x<0n?-x:x;
 const tiers=[[5,3600n,500n,3000],[10,21600n,300n,4000],[25,86400n,150n,5000],[50,604800n,75n,5500],[100,2592000n,25n,6000]];
@@ -58,4 +58,51 @@ export function keeperCandidates(s,actor){
   if(q.trigger)tasks.push({kind:"pair",address:p.address,instruction:finishHybridPair(s.market,s.mode,p.order,p.maker,p.taker,p.nonce,actor)});
  }
  return tasks.slice(0,8);
+}
+
+// H4.3a: owner-only lifecycle actions, using the same verified snapshot as
+// opening. All values here are quote terms, never a submission authorization.
+export function reviewHybridLifecycle(s,r,intent,{networkFeeBudget}){
+ const owner=s.owner,l=s.limits,action=r.action;
+ req(owner&&owner.equals(r.owner)&&s.walletSol>=networkFeeBudget&&typeof networkFeeBudget==="bigint"&&networkFeeBudget>0n,"Owner or fee budget unavailable");
+ const common={action,owner:owner.toBase58(),mint:r.mint.toBase58(),market:s.market.toBase58(),mode:s.mode,networkFeeBudget,executionAuthorized:false};
+ const plan=(instructions,terms)=>({instructions,description:{...common,...terms},executionAuthorized:false});
+ const address=r.address;
+ if(action==="cancel-order"){
+  const o=s.orders.find(x=>x.address.equals(address));
+  req(o&&o.maker.equals(owner),"Owner order unavailable");
+  const rent=s.rents.get(189);
+  req(typeof rent==="bigint"&&rent>0n&&o.escrow>=o.terms.makerMargin+o.fee,"Invalid order escrow");
+  return plan([cancelHybridOrder(o,owner)],{address:address.toBase58(),maker:owner.toBase58(),terms:o.terms,notional:o.notional,escrow:o.escrow,fee:o.fee,rent,minimumReviewedRefund:o.escrow+rent,maxWalletDebit:networkFeeBudget,coClose:false});
+ }
+ if(action==="place-order"){
+  req(s.active&&s.oracle.status==="Active"&&independent(s,owner)&&s.oracle.depth>=l.minDepth&&s.oracle.age>=l.minAge&&s.oracle.volatility<=BigInt(l.maxVolatilityBps),"RiskLimit: oracle or market");
+  req(intent.nonce===(s.traderNonce??0n)&&intent.expiresAtSlot>s.slot&&intent.expiresAtSlot-s.slot<=128n,"Stale maker intent");
+  const terms={nonce:intent.nonce,makerSide:r.side,makerMargin:r.makerMargin,makerLeverage:r.makerLeverage,takerMargin:r.takerMargin,takerLeverage:r.takerLeverage,makerCap:r.makerCap,takerCap:r.takerCap,limitPrice:r.limitPrice,expiresAtSlot:intent.expiresAtSlot,atomicCloseConsent:true};
+  tier(s,terms.makerLeverage);tier(s,terms.takerLeverage);
+  const {notional,fee}=pairEconomics(terms);
+  req(notional<=l.maxPositionNotional&&terms.makerCap<=l.maxPositionReserve&&terms.takerCap<=l.maxPositionReserve&&fee<=r.maxOpenFee,"RiskLimit: order terms");
+  const rent=s.rents.get(189),traderRent=s.traderNonce===null?s.rents.get(81):0n;
+  req(typeof rent==="bigint"&&rent>0n&&typeof traderRent==="bigint"&&traderRent>=0n,"Missing order rent");
+  const escrow=terms.makerMargin+fee,maxWalletDebit=escrow+rent+traderRent+networkFeeBudget;
+  req(maxWalletDebit<=U64_MAX&&s.walletSol>=maxWalletDebit,"Insufficient wallet balance");
+  const instructions=[...(s.traderNonce===null?[initializeHybridTrader(owner)]:[]),placeHybridOrder(s.market,s.mode,owner,terms)];
+  return plan(instructions,{address:hybridOrderAddress(owner,terms.nonce).toBase58(),terms,notional,openingFee:fee,escrow,rent,traderRent,maxWalletDebit,coClose:true});
+ }
+ req(["close-position","close-pair"].includes(action)&&["Active","Reduce only"].includes(s.oracle.status)&&independent(s,owner),"Close oracle unavailable");
+ req(quoteSequenceAllowed(intent.sequence,s.oracle.sequence)&&intent.expiresAtSlot>=s.slot&&intent.expiresAtSlot-s.slot<=128n,"Stale close intent");
+ const close={sequence:intent.sequence,expiresAtSlot:intent.expiresAtSlot,minPayout:r.minPayout};
+ if(action==="close-position"){
+  const p=s.positions.find(x=>x.address.equals(address));
+  req(p&&p.owner.equals(owner),"Owner position unavailable");
+  const q=quote({...p,leverage:BigInt(p.leverage),mark:s.oracle.mark,terms:HYBRID_TERMS,permissionless:false,profitReserve:p.reserve});
+  req(q.payout>=r.minPayout,"Minimum payout");
+  return plan([finishHybridPosition(s.market,s.mode,owner,p.nonce,owner,close)],{address:address.toBase58(),nonce:p.nonce,side:p.side,margin:p.margin,leverage:p.leverage,notional:p.notional,entry:p.entry,profitCap:p.reserve,mark:s.oracle.mark,pnl:q.pnl,closeFee:q.closeFee,payout:q.payout,reason:q.reason,minPayout:r.minPayout,sequence:close.sequence,expiresAtSlot:close.expiresAtSlot,maxWalletDebit:networkFeeBudget,coClose:false});
+ }
+ const p=s.pairs.find(x=>x.address.equals(address));
+ req(p&&(p.maker.equals(owner)||p.taker.equals(owner))&&independent(s,p.maker)&&independent(s,p.taker),"Owner pair unavailable");
+ req(r.acceptCoClose===true,"Explicit atomic co-close consent");
+ const q=pairSettlement(p.terms,p.entry,s.oracle.mark),isMaker=p.maker.equals(owner),payout=isMaker?q.makerPayout:q.takerPayout;
+ req(payout>=r.minPayout,"Minimum payout");
+ return plan([finishHybridPair(s.market,s.mode,p.order,p.maker,p.taker,p.nonce,owner,close)],{address:address.toBase58(),order:p.order.toBase58(),maker:p.maker.toBase58(),taker:p.taker.toBase58(),nonce:p.nonce,terms:p.terms,entry:p.entry,mark:s.oracle.mark,notional:p.notional,...q,payout,minPayout:r.minPayout,sequence:close.sequence,expiresAtSlot:close.expiresAtSlot,maxWalletDebit:networkFeeBudget,coClose:true});
 }
