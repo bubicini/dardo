@@ -14,6 +14,9 @@ export const RETIRED_MINTS=new Set([
  "F5tfztTnE4sYsMhZT5KrFpWvHmYSfJZoRjCuxKPbpump",
  "8oosbx7jJrZxm5m4ThKhBpvwwG4QpoAe6i4GiG19pump",
 ]);
+export const EXPLORATORY_MARKET_CAP_USD=50_000;
+// Discovery band only. Never used as an oracle/risk admission predicate.
+export function discoveryBand(cap,priority){return priority?"priority":typeof cap==="number"&&Number.isFinite(cap)&&cap>=EXPLORATORY_MARKET_CAP_USD?"exploratory":"unranked";}
 export const COMMERCIAL_FLOORS=Object.freeze({
  marketCapUsd:1_000_000, poolLiquidityUsd:100_000, volume24hUsd:250_000,
  volume6hUsd:25_000, trades6h:100, ageMs:86400000
@@ -46,7 +49,7 @@ export function screenCommercial(seeds,pairs,now=Date.now()){
       commercialPass:reasons.length===0,reasons,solQuoted:p.quoteToken.address===WSOL,executionAuthorized:false};
    }).sort((a,b)=>Number(b.commercialPass)-Number(a.commercialPass)||(b.poolLiquidityUsd??0)-(a.poolLiquidityUsd??0)||a.pair.localeCompare(b.pair));
   const best=pools[0]??null;
-  rows.push({...seed,best,pools:pools.slice(0,12),commercialPass:best?.commercialPass===true,executionAuthorized:false,
+  rows.push({...seed,best,pools:pools.slice(0,12),commercialPass:best?.commercialPass===true,discoveryBand:discoveryBand(best?.marketCapUsd,best?.commercialPass===true),executionAuthorized:false,
     nativeAdapter:seed.launchpad==="pump.fun"?"pumpswap-proof-required":"raydium-or-other-venue-proof-required"});
  }
  return rows.sort((a,b)=>Number(b.commercialPass)-Number(a.commercialPass)||(b.best?.marketCapUsd??0)-(a.best?.marketCapUsd??0)||a.mint.localeCompare(b.mint));
