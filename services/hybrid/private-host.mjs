@@ -13,14 +13,14 @@ function publicKey(owner){
  if(raw.length!==32||raw.every(x=>x===0))throw Error("owner");
  return createPublicKey({key:Buffer.concat([Buffer.from("302a300506032b6570032100","hex"),raw]),format:"der",type:"spki"});
 }
-const message=(origin,owner,nonce,expiresAt)=>"Dardo private Devnet review\nOrigin: "+origin+"\nWallet: "+owner+"\nNonce: "+nonce+"\nExpires: "+new Date(expiresAt).toISOString()+"\nSign in for transaction simulation only. No transaction, transfer, or spending authorization.";
+const message=(origin,owner,nonce,expiresAt,allowExecution)=>"Dardo private Devnet review\nOrigin: "+origin+"\nWallet: "+owner+"\nNonce: "+nonce+"\nExpires: "+new Date(expiresAt).toISOString()+(allowExecution?"\nSign in for private Devnet review and optional submission. Each transaction requires a separate explicit wallet signature. This login does not authorize spending.":"\nSign in for transaction simulation only. No transaction, transfer, or spending authorization.");
 function exact(body,keys){return Object.keys(body).length===keys.length&&keys.every(k=>Object.hasOwn(body,k));}
 function cookie(request,name){
  const matches=(request.headers.get("cookie")??"").split(";").map(x=>x.trim()).filter(x=>x.startsWith(name+"="));
  const v=matches.length===1?matches[0].slice(name.length+1):"";
  return TOKEN.test(v)?v:null;
 }
-export function createHybridPrivateHost({origin,allowedOwners,gateway,now=Date.now}){
+export function createHybridPrivateHost({origin,allowedOwners,gateway,now=Date.now,allowExecution=false}){
  const url=new URL(origin),secure=url.protocol==="https:";
  if(url.origin!==origin||(!secure&&!(url.protocol==="http:"&&["localhost","127.0.0.1","[::1]"].includes(url.hostname))))throw Error("Private origin required");
  if(!Array.isArray(allowedOwners)||allowedOwners.length===0||allowedOwners.length>MAX)throw Error("Explicit wallet allowlist required");
@@ -63,7 +63,7 @@ export function createHybridPrivateHost({origin,allowedOwners,gateway,now=Date.n
     challenges.delete(browser);
     if(challenges.size>=MAX)return fail(429,"BUSY");
     const nonce=token(),expiresAt=now()+CHALLENGE_TTL;
-    const text=message(origin,body.owner,nonce,expiresAt);
+    const text=message(origin,body.owner,nonce,expiresAt,allowExecution);
     challenges.set(nonce,{owner:body.owner,expiresAt,text});
     return reply(200,{ok:true,result:{owner:body.owner,nonce,expiresAt,message:text}},[setCookie(challengeName,nonce,60)]);
    }
