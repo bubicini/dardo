@@ -314,10 +314,19 @@ export function useTerminal(initialHybridMint?: string) {
           // Use the existing private registered-market read path when browsing
           // an unregistered mint; never forward a watch-only mint to the RPC.
           if (owner) {
-            const fresh = await readState(owner, 0, DEFAULT_MINT, controller.signal);
-            if (!current()) return;
-            setWatchBalance(fresh.owner === owner && fresh.walletSol !== null ?
-              { owner, version: wallet.version, lamports: fresh.walletSol, at: Date.now() } : null);
+            if(initialHybridMint){
+              const response=await fetch("/api/hybrid/balance?owner="+encodeURIComponent(owner),{cache:"no-store",signal:AbortSignal.any([controller.signal,AbortSignal.timeout(8000)])});
+              if(!response.ok)throw new SnapshotUnavailable(response.status);
+              const fresh=await response.json();
+              if(!current())return;
+              if(fresh?.ok!==true||fresh.owner!==owner||fresh.executionAuthorized!==false||!Number.isSafeInteger(fresh.context)||fresh.context<=0||typeof fresh.lamports!=="string"||!/^\d{1,20}$/.test(fresh.lamports)||BigInt(fresh.lamports)>(1n<<64n)-1n)throw Error("Invalid hybrid wallet balance");
+              setWatchBalance({owner,version:wallet.version,lamports:BigInt(fresh.lamports),at:Date.now()});
+            }else{
+              const fresh = await readState(owner, 0, DEFAULT_MINT, controller.signal);
+              if (!current()) return;
+              setWatchBalance(fresh.owner === owner && fresh.walletSol !== null ?
+                { owner, version: wallet.version, lamports: fresh.walletSol, at: Date.now() } : null);
+            }
             failures = 0;
           }
           return;
@@ -368,7 +377,7 @@ export function useTerminal(initialHybridMint?: string) {
       window.removeEventListener("online", wake);
       window.removeEventListener("offline", onOffline);
     };
-  }, [owner, wallet.version, mint, enabled, rpc]);
+  }, [owner, wallet.version, mint, enabled, rpc, initialHybridMint]);
 
   async function startReview(action: Action) {
     const session = wallet.sessionRef.current;
