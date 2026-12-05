@@ -19,19 +19,29 @@ function localFile(path: string | undefined, limit: number) {
     return bytes;
   } finally { closeSync(fd); }
 }
+let reason = "not_loaded";
 function load() {
-  if (process.env.DARDO_PRIVATE_HYBRID !== "1" || !process.env.DARDO_HELIUS_BUDGET_DB) return null;
+  reason = "private_hybrid_disabled";
+  if (process.env.DARDO_PRIVATE_HYBRID !== "1") return null;
+  reason = "shared_budget_missing";
+  if (!process.env.DARDO_HELIUS_BUDGET_DB) return null;
+  reason = "private_rpc_configuration";
   const rpc = privateRpcConfig(process.env);
   if (!rpc) return null;
+  reason = "private_origin_configuration";
   const origin = process.env.DARDO_HYBRID_ORIGIN;
   if (!origin || !(origin === rpc.codespace || origin === "http://localhost:3000" || origin === "http://127.0.0.1:3000")) return null;
   try {
+    reason = "manifest_artifact";
     const manifestBytes = localFile(process.env.DARDO_HYBRID_MANIFEST, 32768);
     const manifest = parseHybridManifest(JSON.parse(manifestBytes.toString("utf8")));
+    reason = "idl_artifact";
     const idlBytes = localFile(process.env.DARDO_HYBRID_IDL, 1_048_576);
+    reason = "idl_hash";
     if (createHash("sha256").update(idlBytes).digest("hex") !== "7fd1fbd75a58d0242017b70136778f0a7d4a49e2ef459997dca639172c9f8348") return null;
     let execution: { approval: {id:string;expiresAt:number;maxAttempts:number}; journalPath:string; assertArmed:()=>boolean } | undefined;
     if(process.env.DARDO_HYBRID_EXECUTION === "1"){
+      reason = "execution_artifacts";
       const path=process.env.DARDO_HYBRID_EXECUTION_APPROVAL,journalPath=process.env.DARDO_HYBRID_OWNER_JOURNAL;
       const approvalBytes=localFile(path,4096),raw=JSON.parse(approvalBytes.toString("utf8"));
       const sha=(bytes:Buffer)=>createHash("sha256").update(bytes).digest("hex");
@@ -47,6 +57,7 @@ function load() {
         try{return Date.now()<approval.expiresAt&&sha(localFile(path,4096))===digest;}catch{return false;}
       }};
     }
+    reason = "ready";
     return { rpc, origin, manifest, idlBytes, execution };
   } catch { return null; }
 }
@@ -57,3 +68,4 @@ export function hybridMarketMints(): string[] {
 }
 
 export function hybridExecutionEnabled():boolean { return Boolean(hybridConfig()?.execution); }
+export function hybridConfigStatus():string { hybridConfig(); return reason; }
