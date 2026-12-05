@@ -243,6 +243,10 @@ pub mod adaptive_perps {
         instructions::hybrid_trade::activate_hybrid_risk_v2(ctx)
     }
 
+    pub fn renew_hybrid_risk_v2(ctx: Context<ActivateHybridRiskV2>) -> Result<()> {
+        instructions::hybrid_trade::renew_hybrid_risk_v2(ctx)
+    }
+
     pub fn activate_hybrid_bucket(ctx: Context<ActivateHybridBucket>, limits: ProfitLimits) -> Result<()> {
         instructions::hybrid_trade::activate_hybrid_bucket(ctx, limits)
     }
