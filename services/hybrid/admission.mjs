@@ -43,10 +43,11 @@ export function reviewHybridOpening(s,request,{networkFeeBudget}){
 }
 // Bounded instructions only, no signer or live worker. Caller must re-read,
 // simulate, verify deployment hash and enforce fees/budgets before submission.
-export function keeperCandidates(s,actor){
+export function keeperCandidates(s,actor,maxCandidates=8){
+ req(Number.isInteger(maxCandidates)&&maxCandidates>=1&&maxCandidates<=72,"Keeper candidate bound");
  const tasks=[];
  for(const o of s.orders)if(s.slot>=o.terms.expiresAtSlot)tasks.push({kind:"expire",address:o.address,instruction:cancelHybridOrder(o,actor)});
- if(!["Active","Reduce only"].includes(s.oracle.status)||!independent(s,actor))return tasks.slice(0,8);
+ if(!["Active","Reduce only"].includes(s.oracle.status)||!independent(s,actor))return tasks.slice(0,maxCandidates);
  for(const p of s.positions){
   if(!independent(s,p.owner))continue;
   const q=quote({...p,leverage:BigInt(p.leverage),mark:s.oracle.mark,terms:HYBRID_TERMS,permissionless:false,profitReserve:p.reserve});
@@ -57,7 +58,7 @@ export function keeperCandidates(s,actor){
   const q=pairSettlement(p.terms,p.entry,s.oracle.mark);
   if(q.trigger)tasks.push({kind:"pair",address:p.address,instruction:finishHybridPair(s.market,s.mode,p.order,p.maker,p.taker,p.nonce,actor)});
  }
- return tasks.slice(0,8);
+ return tasks.slice(0,maxCandidates);
 }
 
 // H4.3a: owner-only lifecycle actions, using the same verified snapshot as
