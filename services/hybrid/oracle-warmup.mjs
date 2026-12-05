@@ -17,6 +17,7 @@ import {TOKEN,AMM} from "../live/pumpswap.mjs";
 import {verifyHybridDeployment,HYBRID_ELF_SHA} from "./review-gateway.mjs";
 import {candidateCoder,assessHybridFeed} from "./snapshot.mjs";
 import {readCoherentOracleBatch} from "./oracle-clock.mjs";
+import {waitOracleReceipt} from "./oracle-receipt.mjs";
 import {HYBRID_PROGRAM_ID,hybridMarketAccounts} from "../../packages/sdk/hybrid.ts";
 const pin={slot:529699715,authority:APPROVED.upgrade,elfLength:1133984,capacity:1133984,elfSha:HYBRID_ELF_SHA};
 const market=new PublicKey("6tHufjgeaZdhTvDqSv1aMGBEVz69isf1aEavZqfY8WgB"),mint=new PublicKey(CANDIDATE.mint),publisher=new PublicKey(APPROVED.oracle);
@@ -54,15 +55,19 @@ async function main(){
   }
  }
  const pending=()=>[...intents.values()].filter(r=>!receipts.has(r.signature));
+ class ReceiptReadUnavailable extends Error{}
+ async function receiptRead(fn){try{return await fn();}catch{throw new ReceiptReadUnavailable("Oracle receipt RPC unavailable");}}
  async function receipt(row,finalized=false){
-  const r=await c.getSignatureStatuses([row.signature],{searchTransactionHistory:true});
-  assert.ok(safe(r.context.slot)&&r.context.slot>=row.context&&r.value.length===1,"Status context");
+  const r=await receiptRead(()=>c.getSignatureStatuses([row.signature],{searchTransactionHistory:true}));
+  assert.ok(safe(r.context.slot)&&Array.isArray(r.value)&&r.value.length===1,"Status context");
+  if(r.context.slot<row.context)return false;
   const s=r.value[0];if(!s)return false;
   assert.equal(s.err,null,"Oracle transaction rejected; reconcile manually");
   if((s.confirmationStatus==="finalized"&&s.confirmations===null)||(!finalized&&s.confirmationStatus==="confirmed")){
    assert.ok(safe(s.slot)&&s.slot>=row.context,"Receipt slot");
    if(s.confirmationStatus==="finalized"){
-    const tx=await c.getTransaction(row.signature,{commitment:"finalized",maxSupportedTransactionVersion:0});
+    const tx=await receiptRead(()=>c.getTransaction(row.signature,{commitment:"finalized",maxSupportedTransactionVersion:0}));
+    if(tx===null)return false;
     assert.ok(tx?.meta&&tx.meta.err===null&&tx.slot===s.slot&&tx.transaction.signatures[0]===row.signature&&tx.meta.fee===row.fee,"Finalized oracle receipt mismatch");
     assert.equal(hash(Buffer.from(tx.transaction.message.serialize())),row.messageSha,"Finalized oracle message mismatch");
    }
@@ -71,10 +76,13 @@ async function main(){
   }
   return false;
  }
+ async function waitReceipt(row,finalized=false){
+  return waitOracleReceipt({read:()=>receipt(row,finalized),sleep:pause,timeoutMs:90000,intervalMs:1000,retryable:e=>e instanceof ReceiptReadUnavailable,onWait:x=>log("H53E1_RECEIPT_WAIT",{sequence:row.sequence,finalized,...x})});
+ }
  if(mode==="reconcile"||mode==="resume"){
   assert.ok(intents.size>0,"No oracle intent");
   for(const row of intents.values())if(receipts.get(row.signature)?.kind!=="finalized"){
-   if(!await receipt(row,true)){log("H53E1_UNRESOLVED",{signature:row.signature});process.exitCode=2;return;}
+   if(!await waitReceipt(row,true)){log("H53E1_UNRESOLVED",{signature:row.signature,sequence:row.sequence});process.exitCode=2;return;}
   }
   log("H53E1_ORACLE_JOURNAL_FINALIZED",{intents:intents.size});if(mode==="reconcile")return;
  }
@@ -143,9 +151,13 @@ async function main(){
     if(halt.signal.aborted||Date.now()>=deadline)return;
     const signature=utils.bytes.bs58.encode(tx.signature),row={kind:"intent",signature,context:sim.context.slot,sequence:String(obs.sequence),sourceSlot:String(obs.sourceSlot),fee:fee.value,lastValidBlockHeight:block.value.lastValidBlockHeight,messageSha:hash(tx.serializeMessage())};
     append(row);intents.set(signature,row);count++;
-    assert.equal(await c.sendRawTransaction(wire,{skipPreflight:false,maxRetries:0,preflightCommitment:"confirmed",minContextSlot:sim.context.slot}),signature,"Oracle send uncertain");
-    let ok=false;for(let i=0;i<10&&!ok;i++){ok=await receipt(row);if(!ok)await pause(300);}
-    assert.ok(ok,"Oracle receipt pending; stop and reconcile");
+    // A lost/mismatched transport response is not evidence of failure.
+    // Reconcile the precomputed exact signature, never retransmit the packet.
+    try{
+     const returned=await c.sendRawTransaction(wire,{skipPreflight:false,maxRetries:0,preflightCommitment:"confirmed",minContextSlot:sim.context.slot});
+     if(returned!==signature)log("H53E1_SEND_RESPONSE_UNCERTAIN",{sequence:row.sequence});
+    }catch{log("H53E1_SEND_RESPONSE_UNCERTAIN",{sequence:row.sequence});}
+    assert.ok(await waitReceipt(row),"Oracle receipt pending after bounded reconciliation; stop and reconcile");
     stateFloor=Math.max(stateFloor,receipts.get(signature).slot);
     lastConfirmed={sequence:obs.sequence,sourceSlot:obs.sourceSlot};
    }});
