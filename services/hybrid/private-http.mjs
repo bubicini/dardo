@@ -34,6 +34,7 @@ export function createPrivateHybridHttp({gateway,authenticate,origin,now=Date.no
  return async function handle(request){
   const path=new URL(request.url).pathname;
   if(!["/api/hybrid/review/prepare","/api/hybrid/review/validate","/api/hybrid/review/inventory","/api/hybrid/review/prepare-execution","/api/hybrid/review/submit","/api/hybrid/review/receipt"].includes(path))return fail(404,"NOT_FOUND");
+  if((path.endsWith("/prepare-execution")&&typeof gateway.prepareExecution!=="function")||(path.endsWith("/submit")&&typeof gateway.submit!=="function")||(path.endsWith("/receipt")&&typeof gateway.receipt!=="function"))return fail(404,"NOT_FOUND");
   if(request.method!=="POST")return fail(405,"METHOD_NOT_ALLOWED");
   if(request.headers.get("origin")!==origin||new URL(request.url).origin!==origin)return fail(403,"ORIGIN_REJECTED");
   if(request.headers.get("content-type")?.split(";")[0].trim().toLowerCase()!=="application/json")return fail(415,"JSON_REQUIRED");
@@ -70,15 +71,16 @@ export function createPrivateHybridHttp({gateway,authenticate,origin,now=Date.no
     clean();
     if(result?.executionAuthorized!==false||result.review?.owner!==identity.owner||!ID.test(result.id)||!Number.isSafeInteger(result.expiresAt)||result.expiresAt<=now()||pending.has(result.id)||pending.size>=MAX_PENDING)return fail(409,"REVIEW_UNAVAILABLE");
     if(execute!==(result.submissionRequested===true))return fail(409,"REVIEW_UNAVAILABLE");
-    pending.set(result.id,{...identity,expiresAt:result.expiresAt,execute});
+    pending.set(result.id,{...identity,expiresAt:result.expiresAt,execute,coClose:result.review?.coClose===true||result.review?.legs?.some(l=>l.coClose===true)===true});
     return ok(result);
    }
    const execute=path.endsWith("/submit");
    if(execute&&typeof gateway.submit!=="function")return fail(404,"NOT_FOUND");
-   if(execute&&(body.acceptExecution!==true||Object.keys(body).length!==4))return fail(400,"EXECUTION_CONSENT_REQUIRED");
+   if(execute&&(body.acceptExecution!==true||typeof body.acceptCoClose!=="boolean"||Object.keys(body).length!==5))return fail(400,"EXECUTION_CONSENT_REQUIRED");
    if(typeof body.id!=="string"||!ID.test(body.id))return fail(400,"INVALID_BODY");
    const entry=pending.get(body.id);
    if(!entry||entry.id!==identity.id||entry.owner!==identity.owner||entry.execute!==execute)return fail(404,"REVIEW_NOT_FOUND");
+   if(execute&&entry.coClose&&body.acceptCoClose!==true)return fail(400,"CO_CLOSE_CONSENT_REQUIRED");
    // Consume the HTTP capability before the asynchronous core validation.
    // A failed or concurrent request never gets a second signing attempt.
    pending.delete(body.id);
