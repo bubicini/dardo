@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { INTERVALS, assert } from "./wire.mjs";
+import { displayCap } from "./native-usd.mjs";
 
 const schema = `
   CREATE TABLE IF NOT EXISTS markets (mint TEXT PRIMARY KEY, pool TEXT UNIQUE, symbol TEXT, name TEXT, data TEXT);
@@ -156,7 +157,7 @@ export function storeAt(path) {
       const full = !stale && !coverage?.gap && Number.isSafeInteger(coverage?.since) && coverage.since <= start;
       const reference = full && previous.get(mint, start - 1);
       const completedPrice = full && previous.get(mint, end - 1);
-      return { mint, timeframe, market: item, readiness: {
+      return { mint, timeframe, market: {...item,usdCap:displayCap(item,get("sol-usd"),now)}, readiness: {
           discovered: true, dataAvailable: !stale && !coverage?.gap && Boolean(spot),
           complete24h: full, eligibility: "unassessed", execution: "requires-devnet-verification",
         }, state: stale ? "stale" : coverage.gap ? "partial" : spot ? "live" : "empty",
