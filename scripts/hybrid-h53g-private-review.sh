@@ -50,6 +50,7 @@ case "$1" in
   exec 8< "$KEEPER"; flock -n 8
   test ! -e "$HOME/.dardo-custody/hybrid-owner-runtime-v1" && test ! -L "$HOME/.dardo-custody/hybrid-owner-runtime-v1"
   node --test tests/hybrid/pilot-health.test.mjs
+  node --test --test-name-pattern="pilot journal cumulative limit" tests/hybrid/activation-oracle-prefix.test.mjs
   corepack pnpm --filter @adaptive-perps/web typecheck
   node --check services/deploy/hybrid-pilot-prepare.mjs
   node --check services/deploy/hybrid-pilot-owner-prepare.mjs
