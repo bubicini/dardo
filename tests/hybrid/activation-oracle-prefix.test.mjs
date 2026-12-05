@@ -37,3 +37,11 @@ test("finalized anchor before local receipt append requires exact chain proof",a
  await assert.rejects(verifyOraclePrefix({prefix:p,anchor,connection:{...c,getTransaction:async()=>null},finalContext:642}),/receipt mismatch/);
  await assert.rejects(verifyOraclePrefix({prefix:p,anchor,connection:{...c,getSignatureStatuses:async()=>({context:{slot:1000},value:[null]})},finalContext:642}),/not finalized/);
 });
+
+test("recovery journal cumulative limit preserves all 720 original attempts and caps at 960",()=>{
+ const before=parseOraclePrefix(raw(history(720)));
+ const recovered=parseOraclePrefix(raw(history(960)));
+ assert.equal(recovered.ordered.length,960);
+ assert.deepEqual(recovered.ordered.slice(0,720),before.ordered);
+ assert.throws(()=>parseOraclePrefix(raw(history(961))),/cumulative attempt bound/);
+});
