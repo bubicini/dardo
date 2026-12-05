@@ -4753,3 +4753,8 @@ body:has(> .r07) {
 .r07-live .native-chart-header .native-scale-controls {margin-left:auto;min-height:0;padding:0;gap:6px;}
 .r07-live .native-chart-header .native-denomination {margin-left:10px;}
 @media(max-width:600px){.r07-live .native-chart-header {flex-wrap:wrap;row-gap:5px;}.r07-live .native-chart-header .native-scale-controls {margin-left:auto;}}
+
+/* Scale controls belong in the blank intersection of right price axis and time axis. */
+.r07-live .native-chart-header .native-denomination {margin-left:auto;}
+.r07-live .native-chart-body .native-scale-corner {position:absolute;right:0;bottom:0;width:82px;height:25px;min-height:0;box-sizing:border-box;padding:0 3px;gap:4px;align-items:center;justify-content:center;background:#060607;z-index:2;}
+.r07-live .native-scale-corner button {padding:1px 4px;min-height:20px;line-height:16px;font-size:10px;}

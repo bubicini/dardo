@@ -67,7 +67,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
     const chart = createChart(mount.current, {
       autoSize: true, layout: { background: { type: ColorType.Solid, color: "#060607" }, textColor: "#a5aca8", attributionLogo: true, panes:{separatorColor:"#202224",separatorHoverColor:"#202224",enableResize:false} },
       grid: { vertLines: { color: "#151719" }, horzLines: { color: "#151719" } },
-      rightPriceScale: { borderColor: "#242426", autoScale:scaleRef.current.autoScale, mode:scaleRef.current.logScale?PriceScaleMode.Logarithmic:PriceScaleMode.Normal, scaleMargins:{top:0.14,bottom:0.14} }, timeScale: { timeVisible: true, borderColor: "#242426", rightOffset: 4, barSpacing:7, minBarSpacing:2, shiftVisibleRangeOnNewBar:false },
+      rightPriceScale: { minimumWidth:84, borderColor: "#242426", autoScale:scaleRef.current.autoScale, mode:scaleRef.current.logScale?PriceScaleMode.Logarithmic:PriceScaleMode.Normal, scaleMargins:{top:0.14,bottom:0.14} }, timeScale: { minimumHeight:26, timeVisible: true, borderColor: "#242426", rightOffset: 4, barSpacing:7, minBarSpacing:2, shiftVisibleRangeOnNewBar:false },
       localization: { locale: "en-GB", timeFormatter: (time: Time) => typeof time === "number" ? timeFormat.format(time * 1000) + " UTC" : String(time) },
     });
     const trades = chart.addSeries(CandlestickSeries, {
@@ -156,12 +156,12 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
           {intervals.map(value => <button key={value} type="button" aria-pressed={timeframe === value}
             className={timeframe === value ? "active" : undefined} onClick={() => setTimeframe(value)}>{value}</button>)}
         </div>
-        {hasData&&<div className="row native-scale-controls"><button type="button" aria-pressed={logScale} onClick={()=>setLogScale(v=>!v)}>Log</button><button type="button" aria-pressed={autoScale} onClick={toggleAuto}>Auto</button></div>}
         <div className="row native-denomination"><button type="button" aria-pressed={denomination==="USD"} onClick={()=>setDenomination("USD")}>USD</button><button type="button" aria-pressed={denomination==="SOL"} onClick={()=>setDenomination("SOL")}>SOL</button></div>
       </div>
       {hasData ? <>
         <output className="native-ohlc" ref={hover}/><div className="native-chart-body">
           <div ref={mount} className="native-chart-surface" data-interval={timeframe} data-usd-matched={historical.length} data-candle-count={snapshot?.candles.length??0} onPointerUp={()=>{const scale=current.current?.trades.priceScale();if(scale)setAutoScale(scale.options().autoScale);}}/>
+          <div className="row native-scale-controls native-scale-corner"><button type="button" aria-pressed={logScale} onClick={()=>setLogScale(v=>!v)}>Log</button><button type="button" aria-pressed={autoScale} onClick={toggleAuto}>Auto</button></div>
           {usd&&!historical.length&&<p className="native-usd-empty muted">USD history unavailable. Select SOL.</p>}
         </div>
       </> :

@@ -31,10 +31,11 @@ export function TokenIcon({market,id}:{market:PreviewMarket;id?:string}){
  const [resolved,setResolved]=useState<{uri:string;url:string|null}|null>(null);
  const uri=market.metadataUri;
  useEffect(()=>{let active=true;if(uri)void resolveImage(uri).then(url=>{if(active)setResolved({uri,url});});return()=>{active=false;};},[uri]);
- const [failed,setFailed]=useState<string|null>(null);
- const candidate=(resolved?.uri===uri?resolved?.url:null)??(market.mint?pinned[market.mint]:null);
- const image=market.icon?"/r07/"+market.icon+".svg":candidate!==failed?candidate:null;
+ const [failed,setFailed]=useState<string[]>([]);
+ const candidates=[resolved?.uri===uri?resolved?.url:null,market.mint?pinned[market.mint]:null,
+  market.mint==="5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2"?"https://ipfs.io/ipfs/QmWV8QgmH1gSw41yapzsFwkC8yPbzoSreAcJbzqfvo2sVq":null];
+ const image=(market.icon?["/r07/"+market.icon+".svg",...candidates]:candidates).find((value):value is string=>!!value&&!failed.includes(value))??null;
  return <span id={id} className={`token ${market.color}`}>
-  {image?<img key={image} src={image} alt="" width={34} height={34} referrerPolicy="no-referrer" onError={()=>{setFailed(image);if(uri)setResolved({uri,url:null});}}/>:<span aria-hidden="true">{market.symbol[0]}</span>}
+  {image?<img key={image} src={image} alt="" width={34} height={34} referrerPolicy="no-referrer" onError={()=>{setFailed(old=>[...old,image]);}}/>:<span aria-hidden="true">{market.symbol[0]}</span>}
  </span>;
 }
