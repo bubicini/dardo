@@ -128,7 +128,10 @@ export function useNativeSeries(mint: string, timeframe: Interval, active: boole
     }
     source.onerror = () => { received = false; setConnection({ key, state: "disconnected" }); };
     initial();
-    return () => { controller.abort(); source.close(); cancelAnimationFrame(frame); };
+    // A 404 before the first indexed swap can permanently close EventSource.
+    // Poll snapshots until actual receipts arrive; no synthetic candles.
+    const recovery=setInterval(()=>{if(!received&&!document.hidden)initial();},12000);
+    return () => { clearInterval(recovery);controller.abort(); source.close(); cancelAnimationFrame(frame); };
   }, [mint, timeframe, active, key]);
   return { snapshot: series?.mint === mint && series.timeframe === timeframe ? series : null,
     connection: connection?.key === key ? connection.state : "loading" };
