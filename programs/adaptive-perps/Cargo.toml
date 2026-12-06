@@ -23,6 +23,8 @@ hybrid-risk-v2-execution-candidate = ["hybrid-risk-v2-candidate"]
 hybrid-release-scaling-candidate = ["hybrid-risk-v2-execution-candidate"]
 # Experimental single-source Hybrid authorization; Devnet only.
 hybrid-single-source-candidate = ["hybrid-release-scaling-candidate"]
+# Explicitly pinned STONK DLMM experiment; never deploy on Mainnet.
+hybrid-multivenue-candidate = ["hybrid-single-source-candidate"]
 cpi = ["no-entrypoint"]
 no-entrypoint = []
 no-idl = []
