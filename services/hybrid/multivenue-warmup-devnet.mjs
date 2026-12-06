@@ -72,8 +72,9 @@ async function main(){
  await pumpGuard.check();
  const transport=await createKeeperDevnetTransport(c,{assertArmed:armed});
  const journalPath=join(root,"oracle.sqlite"),createJournal=!existsSync(journalPath);
+ req(!resume||!createJournal,"Existing oracle journal required for resume");
  phase="warmup";
- const worker=createMultivenueOracle({manifest,idlBytes:idl,manifestSha,ownerApprovalId:id,approval,actor,connection:c,readSources:()=>readReleaseSourceBatch({rpc,pumpGuard,mints:rows.map(r=>r.mint)}),sendExact:transport.sendExact,assertArmed:armed,journalPath,createJournal,warmupOnly:true});
+ const worker=createMultivenueOracle({manifest,idlBytes:idl,manifestSha,ownerApprovalId:id,approval,actor,connection:c,readSources:()=>readReleaseSourceBatch({rpc,pumpGuard,mints:rows.map(r=>r.mint)}),sendExact:transport.sendExact,assertArmed:armed,journalPath,createJournal,warmupOnly:true,recoverNonexecuted:true});
  let announced=false,ticks=0,allReady=false;
  try{
   while(armed()&&worker.status().attempts+3<=approval.maxWrites){

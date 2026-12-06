@@ -21,7 +21,7 @@ function privateJournal(path,create){
  const s=lstatSync(path);req(s.isFile()&&(s.mode&0o077)===0&&(uid===undefined||s.uid===uid),"Private oracle journal required");
  return new DatabaseSync(path);
 }
-export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerApprovalId,approval:raw,actor,connection,readSources,sendExact,assertArmed,journalPath,createJournal=false,warmupOnly=false,now=Date.now}){
+export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerApprovalId,approval:raw,actor,connection,readSources,sendExact,assertArmed,journalPath,createJournal=false,warmupOnly=false,recoverNonexecuted=false,now=Date.now}){
  req(isHybridMultivenueManifest(manifest)&&actor?.publicKey instanceof PublicKey&&manifest.markets.every(m=>m.primary.publisher.equals(actor.publicKey))&&!manifest.allowedOwners.includes(String(actor.publicKey))&&manifest.deployment.authority!==String(actor.publicKey)&&typeof readSources==="function"&&typeof sendExact==="function"&&typeof assertArmed==="function","Explicit oracle dependencies required");
  const approval=parseMultivenueOracleApproval(raw,manifest,manifestSha,ownerApprovalId,now()),coder=candidateMultivenueCoder(idlBytes),program=new Program(JSON.parse(idlBytes.toString()),{});
  const arm=()=>req(now()<approval.expiresAt&&assertArmed()===true,"Oracle disarmed");
@@ -31,14 +31,16 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
   db.exec("PRAGMA busy_timeout=1000; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;");
   if(createJournal){db.exec("CREATE TABLE config(hash TEXT NOT NULL); CREATE TABLE attempts(signature TEXT PRIMARY KEY,mint TEXT NOT NULL,sequence TEXT NOT NULL,sourceSlot TEXT NOT NULL,context INTEGER NOT NULL,height INTEGER NOT NULL,fee INTEGER NOT NULL,state TEXT NOT NULL CHECK(state IN ('PENDING','CONFIRMED','FINALIZED','FAILED'))); CREATE UNIQUE INDEX one_pending_mint ON attempts(mint) WHERE state='PENDING';");db.prepare("INSERT INTO config VALUES(?)").run(policy);}
   req(db.prepare("SELECT hash FROM config").get()?.hash===policy,"Oracle journal approval mismatch");
+  db.exec("CREATE TABLE IF NOT EXISTS nonexecuted(signature TEXT PRIMARY KEY, reason TEXT NOT NULL CHECK(reason IN ('expired','finalized-error')), finalized_slot INTEGER NOT NULL, finalized_height INTEGER NOT NULL);");
  }catch(e){db.close();throw e;}
  const atomic=fn=>{db.exec("BEGIN IMMEDIATE");try{const v=fn();db.exec("COMMIT");return v;}catch(e){db.exec("ROLLBACK");throw e;}};
  const stats=()=>db.prepare("SELECT count(*) AS attempts,coalesce(sum(fee),0) AS fees FROM attempts").get();
- const latest=m=>db.prepare("SELECT * FROM attempts WHERE mint=? ORDER BY rowid DESC LIMIT 1").get(m);
+ const latest=m=>db.prepare("SELECT * FROM attempts WHERE mint=? AND signature NOT IN (SELECT signature FROM nonexecuted) ORDER BY rowid DESC LIMIT 1").get(m);
+ const failures=()=>db.prepare("SELECT 1 FROM attempts WHERE state='FAILED' AND signature NOT IN (SELECT signature FROM nonexecuted) LIMIT 1").get();
  let busy=false;
- async function state(m,floor){
+ async function state(m,floor,commitment="confirmed"){
   const market=pd("market",m.mint,WSOL,Buffer.from([1,0])),source=pd("source-config",market),a=hybridMarketAccounts(market,"live"),publisher=actor.publicKey;
-  const {context,value}=await connection.getMultipleAccountsInfoAndContext([source,a.feed,SYSVAR_CLOCK_PUBKEY,publisher],{commitment:"confirmed",minContextSlot:floor});
+  const {context,value}=await connection.getMultipleAccountsInfoAndContext([source,a.feed,SYSVAR_CLOCK_PUBKEY,publisher],{commitment,minContextSlot:floor});
   req(safe(context.slot)&&context.slot>=floor&&value.length===4,"Oracle state context");
   const decode=(name,i,size)=>{const x=value[i];req(x&&x.owner.equals(HYBRID_PROGRAM_ID)&&!x.executable&&x.data.length===size,"Oracle account identity");return coder.decode(name,Buffer.from(x.data));};
   const src=decode("sourceConfig",0,147),feed=decode("priceFeed",1,2256),clock=value[2],wallet=value[3];
@@ -48,16 +50,50 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
   req(slot<=BigInt(context.slot)&&BigInt(context.slot)-slot<=32n&&unix>0n,"Oracle clock context");
   return {context:context.slot,now:unix,feed,createdAt:m.primary.createdAt,pool:src.pool,program:src.sourceProgram,source,feedKey:a.feed,publisher,balance:wallet.lamports};
  }
+ // Release only the latest intent after a finalized proof of no execution.
+ // Preserve every attempt and its pessimistically reserved fee.
+ async function resolveNonexecuted(r){
+  req(recoverNonexecuted&&["PENDING","FAILED"].includes(r.state)&&safe(r.context)&&safe(r.height),"Unresolved oracle intent");
+  const m=manifest.markets.find(x=>String(x.mint)===r.mint);req(m&&latest(r.mint)?.signature===r.signature,"Nonlatest oracle intent");
+  const root=await connection.getSlot({commitment:"finalized",minContextSlot:r.context});
+  req(safe(root)&&root>=r.context,"Oracle finality fence");
+  const height=await connection.getBlockHeight({commitment:"finalized",minContextSlot:root});
+  req(safe(height),"Oracle expiry height");
+  const rr=await connection.getSignatureStatuses([r.signature],{searchTransactionHistory:true});
+  req(safe(rr?.context?.slot)&&rr.context.slot>=root&&rr.value.length===1,"Oracle reconciliation context");
+  const status=rr.value[0];let reason;
+  if(status===null&&height>r.height)reason="expired";
+  else if(status?.confirmationStatus==="finalized"&&status.confirmations===null&&status.err!==null&&safe(status.slot)&&status.slot>=r.context&&root>=status.slot){
+   const receipt=await connection.getTransaction(r.signature,{commitment:"finalized",maxSupportedTransactionVersion:0});
+   req(receipt?.meta?.err!=null&&receipt.slot===status.slot&&receipt.transaction.signatures[0]===r.signature&&safe(receipt.meta.fee)&&receipt.meta.fee<=r.fee,"Oracle failed receipt mismatch");
+   reason="finalized-error";
+  }else return false;
+  const before=db.prepare("SELECT * FROM attempts WHERE mint=? AND state='FINALIZED' AND signature NOT IN (SELECT signature FROM nonexecuted) ORDER BY rowid DESC LIMIT 1").get(r.mint);
+  const seq=BigInt(r.sequence),s=await state(m,root,"finalized");
+  req(seq>0n&&b(s.feed.latest.sequence)===seq-1n&&(before?BigInt(before.sequence)===seq-1n&&b(s.feed.sourceSlot)===BigInt(before.sourceSlot):seq===1n&&b(s.feed.sourceSlot)===0n),"Cannot prove oracle intent had no state effect");
+  atomic(()=>{
+   req(latest(r.mint)?.signature===r.signature,"Oracle intent changed");
+   db.prepare("INSERT INTO nonexecuted VALUES(?,?,?,?)").run(r.signature,reason,root,height);
+   db.prepare("UPDATE attempts SET state='FAILED' WHERE signature=?").run(r.signature);
+  });
+  return true;
+ }
  async function reconcile(){
-  const rows=db.prepare("SELECT * FROM attempts WHERE state IN ('PENDING','CONFIRMED') ORDER BY rowid LIMIT 65").all();
+  const rows=db.prepare("SELECT * FROM attempts WHERE state IN ('PENDING','CONFIRMED','FAILED') AND signature NOT IN (SELECT signature FROM nonexecuted) ORDER BY rowid LIMIT 65").all();
   req(rows.length<=64,"Oracle finality backlog");
   if(!rows.length)return;
   const result=await connection.getSignatureStatuses(rows.map(x=>x.signature),{searchTransactionHistory:true});
   req(safe(result?.context?.slot)&&result.value.length===rows.length,"Oracle receipt context");
   for(const [i,r] of rows.entries()){
-   const x=result.value[i];if(!x||result.context.slot<r.context)continue;
+   const x=result.value[i];if(result.context.slot<r.context)continue;
+   if(!x){if(recoverNonexecuted&&["PENDING","FAILED"].includes(r.state)&&await connection.getBlockHeight("confirmed")>r.height)await resolveNonexecuted(r);continue;}
    req(safe(x.slot)&&x.slot>=r.context&&Object.hasOwn(x,"err"),"Oracle receipt mismatch");
-   if(x.err!==null){db.prepare("UPDATE attempts SET state='FAILED' WHERE signature=?").run(r.signature);throw Error("Oracle transaction rejected");}
+   if(x.err!==null){
+    if(x.confirmationStatus!=="finalized"||x.confirmations!==null){if(!recoverNonexecuted)throw Error("Oracle transaction rejected");continue;}
+    db.prepare("UPDATE attempts SET state='FAILED' WHERE signature=?").run(r.signature);
+    if(recoverNonexecuted&&await resolveNonexecuted({...r,state:"FAILED"}))continue;
+    throw Error("Oracle transaction rejected");
+   }
    if(x.confirmationStatus==="finalized"&&x.confirmations===null)db.prepare("UPDATE attempts SET state='FINALIZED' WHERE signature=?").run(r.signature);
    else if(x.confirmationStatus==="confirmed")db.prepare("UPDATE attempts SET state='CONFIRMED' WHERE signature=? AND state='PENDING'").run(r.signature);
   }
@@ -98,9 +134,9 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
  return Object.freeze({status:stats,async tick({signal=AbortSignal.timeout(18000)}={}){
   req(!busy,"Oracle already running");busy=true;
   try{
-   signal.throwIfAborted();arm();req(!db.prepare("SELECT 1 FROM attempts WHERE state='FAILED' LIMIT 1").get(),"Oracle failed receipt");
+   signal.throwIfAborted();arm();if(!recoverNonexecuted)req(!failures(),"Oracle failed receipt");
    const pin=await verifyHybridMultivenueDeployment(connection,manifest.deployment);
-   await reconcile();const batch=await readSources();
+   await reconcile();req(!failures(),"Oracle failed receipt unresolved");const batch=await readSources();
    req(batch?.sourceRevisionMatched===true&&batch.executionAuthorized===false&&Array.isArray(batch.rows)&&batch.rows.length<=4&&new Set(batch.rows.map(r=>r.mint)).size===batch.rows.length&&batch.rows.every(r=>r.sourceSlot===batch.slot&&r.timestamp===batch.time),"Unverified source batch");
    const settled=await Promise.allSettled(manifest.markets.map(m=>publish(m,batch.rows.find(r=>r.mint===String(m.mint)),pin,signal)));
    const results=settled.map((x,i)=>x.status==="fulfilled"?x.value:{mint:String(manifest.markets[i].mint),state:"blocked",reason:/^[A-Za-z0-9 :_-]{1,100}$/.test(x.reason?.message??"")?x.reason.message:"rpc-or-observation-unavailable"});
