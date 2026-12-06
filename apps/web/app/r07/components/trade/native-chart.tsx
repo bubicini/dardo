@@ -117,7 +117,9 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
     if(!sameScope){
       const lastVerified=usd?series.reduce((last,bar,i)=>"close" in bar?i:last,-1):rows.length-1;
       const end=lastVerified>=0?lastVerified+5:rows.length+4;
-      timeScale.setVisibleLogicalRange({from:Math.max(0,end-69),to:end});
+      // Preserve the predefined 69-bar viewport even with sparse verified history.
+      // Negative logical indices are empty space, not fabricated candles.
+      timeScale.setVisibleLogicalRange({from:end-69,to:end});
     }
     else if(range&&(changed||volumeChanged)&&previous){
       // Preserve the user's logical zoom and pan even if older candles
