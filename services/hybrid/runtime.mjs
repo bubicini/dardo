@@ -43,7 +43,7 @@ function runtime({manifest,origin,idlBytes,connectionFor,ownerSubmission,pilotOp
   const discovered=await discoverHybridCandidates({connection,coder,registry:market,minContextSlot});
   return readHybridSnapshot({connection,coder,rents,registry:market,owner,...discovered,minContextSlot:Math.max(minContextSlot??0,discovered.minContextSlot)});
  }});
- const host=createHybridPrivateHost({origin,allowedOwners:manifest.allowedOwners,now,allowExecution:Boolean(ownerSubmission),...(release===4&&ownerSubmission?{sessionTtl:1800000}:{}),gateway:ownerSubmission?{...gateway,prepareExecution:b=>{ownerSubmission.assertReady(b.owner);return gateway.prepareExecution(b);},receipt:(owner,id)=>id===null?ownerSubmission.pending(owner):ownerSubmission.receipt(owner,id,connection)}:gateway});
+ const host=createHybridPrivateHost({origin,allowedOwners:manifest.allowedOwners,now,allowExecution:Boolean(ownerSubmission),...(release===4&&ownerSubmission?{sessionTtl:3600000}:{}),gateway:ownerSubmission?{...gateway,prepareExecution:b=>{ownerSubmission.assertReady(b.owner);return gateway.prepareExecution(b);},receipt:(owner,id)=>id===null?ownerSubmission.pending(owner):ownerSubmission.receipt(owner,id,connection)}:gateway});
  return async request=>{
   const signal=AbortSignal.any([request.signal,AbortSignal.timeout(18_000)]);
   return scope.run({signal,connection:connectionFor(signal)},()=>host(request));
