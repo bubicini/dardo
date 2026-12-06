@@ -283,8 +283,10 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
     try {
       const revision = checked.revisions[1];
       const observationReviewed = revision.program === String(AMM) && revision.idl === IDL_REVISION &&
-        revision.slot === 471854493 &&
-        revision.payloadSha === "c75b6c042e6111965915ebafaba02fd4b241ff508326f6d7c83873910bba1722";
+        ((revision.slot === 471854493 &&
+        revision.payloadSha === "c75b6c042e6111965915ebafaba02fd4b241ff508326f6d7c83873910bba1722") ||
+        (partialCandidate && revision.slot === 477469907 &&
+        revision.payloadSha === "f805e0e4f4af4113e4b131b845de63d4c3562c0c7dc26a7d92b1717253e2f47e"));
       snapshotValues = observationReviewed ? decodeObservationSnapshot(expected, values) : decodeSnapshot(expected, values);
     }
     catch (error) {
