@@ -1,5 +1,6 @@
 // Explicit bounded publisher. Mainnet reads only; signer/transport exclusively Devnet.
 import {readClockBatch} from "./clock-batch.mjs";
+import {oracleMarketScope,scopeOracleHealth} from "./v4-single-market-scope.mjs";
 import {DatabaseSync} from "node:sqlite";
 import {lstatSync,openSync,closeSync,constants} from "node:fs";
 import {dirname,isAbsolute} from "node:path";
@@ -25,6 +26,7 @@ function privateJournal(path,create){
 export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerApprovalId,approval:raw,actor,connection,readSources,sendExact,assertArmed,journalPath,createJournal=false,warmupOnly=false,recoverNonexecuted=false,now=Date.now}){
  req(isHybridMultivenueManifest(manifest)&&actor?.publicKey instanceof PublicKey&&manifest.markets.every(m=>m.primary.publisher.equals(actor.publicKey))&&!manifest.allowedOwners.includes(String(actor.publicKey))&&manifest.deployment.authority!==String(actor.publicKey)&&typeof readSources==="function"&&typeof sendExact==="function"&&typeof assertArmed==="function","Explicit oracle dependencies required");
  const approval=parseMultivenueOracleApproval(raw,manifest,manifestSha,ownerApprovalId,now()),coder=candidateMultivenueCoder(idlBytes),program=new Program(JSON.parse(idlBytes.toString()),{});
+ const activeMarkets=oracleMarketScope(manifest,approval);
  const arm=()=>req(now()<approval.expiresAt&&assertArmed()===true,"Oracle disarmed");
  if(createJournal)arm();
  const db=privateJournal(journalPath,createJournal),policy=sha256(JSON.stringify({approval,actor:String(actor.publicKey),deployment:manifest.deployment}));
@@ -107,7 +109,7 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
   if(prior)req(b(s.feed.latest.sequence)===BigInt(prior.sequence)&&b(s.feed.sourceSlot)===BigInt(prior.sourceSlot),"Oracle journal/feed divergence");
   const obs=approvedObservation(row,s,policyRow,Math.floor(now()/1000));
   if(!obs)return {mint,state:"cadence"};
-  req(obs.mark<=PRICE_MAX&&s.balance>=20000000+MAX_FEE*manifest.markets.length,"Oracle balance/mark");
+  req(obs.mark<=PRICE_MAX&&s.balance>=20000000+MAX_FEE*activeMarkets.length,"Oracle balance/mark");
   const ix=await program.methods.updatePrice({...obs,sourceSlot:bn(obs.sourceSlot),timestamp:bn(obs.timestamp),sequence:bn(obs.sequence),mark:bn(obs.mark),depth:bn(obs.depth)}).accountsStrict({feed:s.feedKey,source:s.source,publisher:s.publisher}).instruction();
   req(ix.programId.equals(HYBRID_PROGRAM_ID)&&ix.keys.filter(k=>k.isWritable).length===1&&ix.keys.some(k=>k.isWritable&&k.pubkey.equals(s.feedKey)),"Unexpected price instruction");
   const block=validateOracleBlock(await connection.getLatestBlockhashAndContext({commitment:"confirmed",minContextSlot:s.context}),s.context),tx=new Transaction({feePayer:s.publisher,recentBlockhash:block.value.blockhash}).add(ix);
@@ -126,10 +128,10 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
  async function readiness(pin,results){
   if(!rentCache||now()-rentCache.at>=60000){const values=await Promise.all(hybridRentSizes.map(async n=>[n,BigInt(await connection.getMinimumBalanceForRentExemption(n,"confirmed"))]));rentCache={at:now(),rents:new Map(values)};}
   const rents=rentCache.rents;
-  return Promise.all(manifest.markets.map(async m=>{const mint=String(m.mint),p=approval.markets.find(x=>x.mint===mint);let ready=false,diagnostic={status:"Unavailable"};
+  return Promise.all(activeMarkets.map(async m=>{const mint=String(m.mint),p=approval.markets.find(x=>x.mint===mint);let ready=false,diagnostic={status:"Unavailable"};
    try{const s=await readHybridSnapshot({connection,coder,rents,registry:m,minContextSlot:pin.context});const last=latest(mint);
     diagnostic={status:s.oracle.status,sourceCap:s.sourceCap,sequence:String(s.oracle.sequence),spotFast:String(s.oracle.spotFast),fastSlow:String(s.oracle.fastSlow),depth:String(s.oracle.depth),lastIntent:last?.state??null,feedHistory:s.feedHistory??null};
-    ready=!!last&&["CONFIRMED","FINALIZED"].includes(last.state)&&s.oracle.sequence===BigInt(last.sequence)&&results.some(r=>r.mint===mint&&["cadence","submitted"].includes(r.state))&&s.active&&s.oracle.status==="Active"&&s.oracle.depth>=s.limits.minDepth&&s.riskV2.entryAllowed===true&&s.riskV2.evidenceHash===p.evidenceHash&&stats().attempts+manifest.markets.length*3<=approval.maxWrites&&stats().fees+manifest.markets.length*3*MAX_FEE<=approval.budgetLamports;
+    ready=!!last&&["CONFIRMED","FINALIZED"].includes(last.state)&&s.oracle.sequence===BigInt(last.sequence)&&results.some(r=>r.mint===mint&&["cadence","submitted"].includes(r.state))&&s.active&&s.oracle.status==="Active"&&s.oracle.depth>=s.limits.minDepth&&s.riskV2.entryAllowed===true&&s.riskV2.evidenceHash===p.evidenceHash&&stats().attempts+activeMarkets.length*3<=approval.maxWrites&&stats().fees+activeMarkets.length*3*MAX_FEE<=approval.budgetLamports;
    }catch{/* pre-activation or unavailable: not ready */}
    return {mint,evidenceHash:p.evidenceHash,ready,...diagnostic};
   }));
@@ -147,8 +149,8 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
    req(!failures(),"Oracle failed receipt unresolved");
    const sourceMillis=now()-started;
    req(batch?.sourceRevisionMatched===true&&batch.executionAuthorized===false&&Array.isArray(batch.rows)&&batch.rows.length<=4&&new Set(batch.rows.map(r=>r.mint)).size===batch.rows.length&&batch.rows.every(r=>r.sourceSlot===batch.slot&&r.timestamp===batch.time),"Unverified source batch");
-   const settled=await Promise.allSettled(manifest.markets.map(m=>publish(m,batch.rows.find(r=>r.mint===String(m.mint)),pin,signal)));
-   const results=settled.map((x,i)=>x.status==="fulfilled"?x.value:{mint:String(manifest.markets[i].mint),state:"blocked",reason:/^[A-Za-z0-9 :_-]{1,100}$/.test(x.reason?.message??"")?x.reason.message:"rpc-or-observation-unavailable"});
+   const settled=await Promise.allSettled(activeMarkets.map(m=>publish(m,batch.rows.find(r=>r.mint===String(m.mint)),pin,signal)));
+   const results=settled.map((x,i)=>x.status==="fulfilled"?x.value:{mint:String(activeMarkets[i].mint),state:"blocked",reason:/^[A-Za-z0-9 :_-]{1,100}$/.test(x.reason?.message??"")?x.reason.message:"rpc-or-observation-unavailable"});
    // Poll the same signatures only; confirmation may arrive immediately or in a later tick.
    if(results.some(r=>r.state==="submitted")){
     for(let i=0;i<3;i++){
@@ -158,12 +160,12 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
     }
    }
    if(warmupOnly){
-    const feeds=await Promise.all(manifest.markets.map(async m=>{
+    const feeds=await Promise.all(activeMarkets.map(async m=>{
       const mint=String(m.mint);try{const s=await state(m,pin.context),a=assessHybridFeed(s.feed,s.now);return {mint,...a,samples:s.feed.len,historySeconds:s.feed.len?Number(b(s.feed.latest.timestamp)-b(s.feed.history[(s.feed.head+64-s.feed.len)%64].timestamp)):0,readyForTrading:false};}catch{return {mint,status:"Unavailable",readyForTrading:false};}
     }));
     return {results,feeds,markets:manifest.markets.map(m=>({mint:String(m.mint),evidenceHash:approval.markets.find(p=>p.mint===String(m.mint)).evidenceHash,ready:false})),journal:stats(),executionAuthorized:false};
    }
-   const publishedMillis=now()-started,markets=await readiness(pin,results);
+   const publishedMillis=now()-started,markets=scopeOracleHealth(manifest,approval,await readiness(pin,results));
    return {results,markets,journal:stats(),timing:{sourceMillis,publishedMillis,readinessMillis:now()-started-publishedMillis},executionAuthorized:false};
   }finally{busy=false;}
  },close(){req(!busy,"Oracle busy");db.close();}});

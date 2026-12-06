@@ -21,7 +21,7 @@ export function createMultivenueReadiness({root,manifestSha,approvalId,deploymen
    const t=now();
    return ["oracle","keeper"].every(role=>{
     const x=read(root,role);
-    if(!x||x.role!==role||x.manifestSha!==manifestSha||x.approvalId!==approvalId||x.deploymentSha!==deploymentSha||!safe(x.at)||x.at>t||t-x.at>15000||!safe(x.expiresAt)||x.expiresAt<=t||!Array.isArray(x.markets)||x.markets.length>256)return false;
+    if(!x||x.role!==role||x.manifestSha!==manifestSha||x.approvalId!==approvalId||x.deploymentSha!==deploymentSha||!safe(x.at)||x.at>t||t-x.at>15000||!safe(x.expiresAt)||x.expiresAt<=t+180000||!Array.isArray(x.markets)||x.markets.length>256)return false;
     const rows=x.markets.filter(m=>m?.mint===mint);
     return rows.length===1&&rows[0].evidenceHash===evidenceHash&&rows[0].ready===true;
    });

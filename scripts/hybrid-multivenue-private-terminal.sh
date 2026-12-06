@@ -3,7 +3,7 @@ set -euo pipefail
 set +x
 umask 077
 cd "$(git rev-parse --show-toplevel)"
-[[ $# -eq 0 || ( $# -eq 1 && ( "${1:-}" == --renew || "${1:-}" == --review || "${1:-}" == --replace-stopped ) ) ]]
+[[ $# -eq 0 || ( $# -eq 1 && ( "${1:-}" == --renew || "${1:-}" == --review || "${1:-}" == --replace-stopped || "${1:-}" == --single-market ) ) ]]
 test "${CODESPACES:-}" = true
 [[ "${CODESPACE_NAME:-}" =~ ^[a-z0-9-]+$ ]]
 test "${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-}" = app.github.dev
@@ -31,9 +31,11 @@ export DARDO_HYBRID_EXECUTION_APPROVAL="$ROOT/owner-approval.json" DARDO_HYBRID_
 export DARDO_MARKET_DATA_PORT=3180 DARDO_SOURCE_PINS="$PWD/services/market-data/census-observed-pins.json" DARDO_PARTIAL_RECEIPT_CHART=1
 if [[ "${1:-}" == --review ]]; then
  unset DARDO_HYBRID_EXECUTION DARDO_HYBRID_EXECUTION_APPROVAL DARDO_HYBRID_OWNER_JOURNAL
-elif [[ "${1:-}" == --renew || "${1:-}" == --replace-stopped ]]; then
+elif [[ "${1:-}" == --renew || "${1:-}" == --replace-stopped || "${1:-}" == --single-market ]]; then
  export DARDO_V4_RPC_PACING=1
- if [[ "${1:-}" == --replace-stopped ]]; then
+ if [[ "${1:-}" == --single-market ]]; then
+  node --experimental-strip-types services/hybrid/multivenue-operational-renew.mjs --single-market
+ elif [[ "${1:-}" == --replace-stopped ]]; then
   node --experimental-strip-types services/hybrid/multivenue-operational-renew.mjs --replace-stopped
  else
   node --experimental-strip-types services/hybrid/multivenue-operational-renew.mjs

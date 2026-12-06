@@ -19,6 +19,7 @@ import {candidateMultivenueCoder,readHybridSnapshot,hybridRentSizes} from "./sna
 import {verifyHybridMultivenueDeployment} from "./review-gateway.mjs";
 import {writeMultivenueHealth} from "./multivenue-health-writer.mjs";
 import {createMultivenueReadiness} from "./multivenue-readiness.mjs";
+import {oracleMarketScope,scopeOracleHealth} from "./v4-single-market-scope.mjs";
 const req=(x,m)=>{if(!x)throw Error(m)},safe=x=>Number.isSafeInteger(x)&&x>0,hex=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x)&&!/^0+$/.test(x);
 const exact=(x,fields)=>x&&Object.keys(x).sort().join(",")===fields.split(",").sort().join(",");
 const log=(kind,data={})=>console.log(JSON.stringify({kind,...data},(_,v)=>typeof v==="bigint"?String(v):v));
@@ -38,6 +39,7 @@ async function main(){
  const owner=JSON.parse(files.owner),rawOracle=JSON.parse(files.oracle),rawKeeper=JSON.parse(files.keeper),now=Date.now();
  req(exact(owner,"mode,manifestSha,id,expiresAt,maxAttempts,journalPath,origin")&&owner.mode==="devnet-multivenue-owner-execution"&&owner.manifestSha===hashes.manifest&&hex(owner.id)&&safe(owner.expiresAt)&&owner.expiresAt>now&&owner.expiresAt<=now+3600000&&safe(owner.maxAttempts)&&owner.maxAttempts<=64&&owner.journalPath===join(root,"owner.sqlite"),"Owner lease mismatch");
  const oracleApproval=parseMultivenueOracleApproval(rawOracle,manifest,hashes.manifest,owner.id,now);
+ const activeMarkets=oracleMarketScope(manifest,oracleApproval);
  req(exact(rawKeeper,"mode,manifestSha,ownerApprovalId,id,expiresAt,budgetLamports")&&rawKeeper.mode==="devnet-multivenue-keeper-execution"&&rawKeeper.manifestSha===hashes.manifest&&rawKeeper.ownerApprovalId===owner.id&&hex(rawKeeper.id)&&safe(rawKeeper.expiresAt)&&rawKeeper.expiresAt>now&&rawKeeper.expiresAt<=now+3600000&&safe(rawKeeper.budgetLamports)&&rawKeeper.budgetLamports>=40000&&rawKeeper.budgetLamports<=10000000,"Keeper lease mismatch");
  const approval={id:rawKeeper.id,mode:rawKeeper.mode,expiresAt:rawKeeper.expiresAt,budgetLamports:rawKeeper.budgetLamports},deadline=Math.min(owner.expiresAt,oracleApproval.expiresAt,approval.expiresAt);
  const armed=()=>{try{return !abort.signal.aborted&&Date.now()<deadline&&Object.entries(paths).every(([k,p])=>sha256(privateFile(p,limits[k]))===hashes[k]);}catch{return false;}};
@@ -58,7 +60,7 @@ async function main(){
  const op=join(root,"oracle.sqlite"),kp=join(root,"keeper.sqlite"),wp=join(root,"owner.sqlite"),create=mode==="--init-journals";
  if(create)req(!existsSync(op)&&!existsSync(kp)&&!existsSync(wp),"Existing journals must not be reset");
  else req(existsSync(op)&&existsSync(kp)&&existsSync(wp),"Initialize journals explicitly first");
- log("DARDO_MULTIVENUE_WORKER_PLAN",{mode,markets:manifest.markets.map(m=>String(m.mint)),oracleMaxWrites:oracleApproval.maxWrites,oracleFeeBudget:oracleApproval.budgetLamports,keeperFeeBudget:approval.budgetLamports,expiresAt:deadline,devnetOnly:true,unverifiedEconomicsAcknowledged:true});
+ log("DARDO_MULTIVENUE_WORKER_PLAN",{mode,markets:manifest.markets.map(m=>String(m.mint)),oracleMints:activeMarkets.map(m=>String(m.mint)),oracleMaxWrites:oracleApproval.maxWrites,oracleFeeBudget:oracleApproval.budgetLamports,keeperFeeBudget:approval.budgetLamports,expiresAt:deadline,devnetOnly:true,unverifiedEconomicsAcknowledged:true});
  if(mode==="--run-prepared"){
   const plan=JSON.parse(privateFile(join(root,"operational-plan.json"),32768));
   req(plan.owner.id===owner.id&&sha256(Buffer.from(JSON.stringify(plan.owner)))===hashes.owner&&sha256(Buffer.from(JSON.stringify(plan.oracle)))===hashes.oracle&&sha256(Buffer.from(JSON.stringify(plan.keeper)))===hashes.keeper,"Prepared operator approval mismatch");
@@ -68,7 +70,7 @@ async function main(){
   try{req(await rl.question("Type "+word+": ")===word,"Approval declined");}finally{rl.close();}
  }
  phase="journals";
- const oracle=createMultivenueOracle({manifest,idlBytes:files.idl,manifestSha:hashes.manifest,ownerApprovalId:owner.id,approval:rawOracle,actor:oracleKey,connection,readSources:()=>readReleaseSourceBatch({rpc,pumpGuard,dlmmCapture:{fingerprint:()=>dlmmGuard.check()},mints:manifest.markets.map(m=>String(m.mint))}),sendExact:t.sendExact,assertArmed:armed,journalPath:op,createJournal:create,recoverNonexecuted:mode==="--run-prepared"});
+ const oracle=createMultivenueOracle({manifest,idlBytes:files.idl,manifestSha:hashes.manifest,ownerApprovalId:owner.id,approval:rawOracle,actor:oracleKey,connection,readSources:()=>readReleaseSourceBatch({rpc,pumpGuard,dlmmCapture:{fingerprint:()=>dlmmGuard.check()},mints:activeMarkets.map(m=>String(m.mint))}),sendExact:t.sendExact,assertArmed:armed,journalPath:op,createJournal:create,recoverNonexecuted:mode==="--run-prepared"});
  let keeper;
  try{
   const remaining=oracleApproval.budgetLamports-oracle.status().fees;req(remaining>=0&&balances.value[0]?.lamports>=20000000+remaining,"Oracle remaining budget exceeds wallet headroom");
@@ -78,7 +80,8 @@ async function main(){
   const common={root,manifestSha:hashes.manifest,approvalId:owner.id,deploymentSha:manifest.deployment.elfSha,expiresAt:deadline},empty=oracleApproval.markets.map(m=>({mint:m.mint,evidenceHash:m.evidenceHash,ready:false}));
   const ready=createMultivenueReadiness(common);let previousReady="";
   const write=(role,markets)=>{
-   writeMultivenueHealth({...common,role,markets:Date.now()+180000<deadline?markets:markets.map(m=>({...m,ready:false}))});
+   const scoped=role==="oracle"?scopeOracleHealth(manifest,oracleApproval,markets):markets;
+   writeMultivenueHealth({...common,role,markets:Date.now()+180000<deadline?scoped:scoped.map(m=>({...m,ready:false}))});
    const mints=empty.filter(m=>ready(m.mint,m.evidenceHash)).map(m=>m.mint),key=mints.join(",");
    if(key!==previousReady){previousReady=key;log("DARDO_V4_RUNTIME_READINESS",{readyMints:mints,expiresAt:deadline,openingsReady:mints.length>0,devnetOnly:true});}
   };

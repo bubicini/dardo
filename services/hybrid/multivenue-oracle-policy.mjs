@@ -1,5 +1,6 @@
 // Private Devnet-only risk authorization; never infer approval from an observed source.
 import {createHash} from "node:crypto";
+import {oracleMarketScope} from "./v4-single-market-scope.mjs";
 import {DLMM_REVISION,PUMP_TARGETS} from "../live/release-source-batch.mjs";
 import {STONK,STONK_POOL,DLMM} from "../live/meteora-observation.mjs";
 import {AMM} from "../live/pumpswap.mjs";
@@ -10,7 +11,7 @@ export const sha256=bytes=>createHash("sha256").update(bytes).digest("hex");
 export const candidateScope=Object.freeze([{mint:String(STONK),pool:String(STONK_POOL),program:String(DLMM),payloadSha:DLMM_REVISION.payloadSha},...PUMP_TARGETS.map(m=>({...m,program:String(AMM),payloadSha:"f805e0e4f4af4113e4b131b845de63d4c3562c0c7dc26a7d92b1717253e2f47e"}))].map(Object.freeze));
 const exact=(x,keys)=>x&&Object.keys(x).sort().join(",")===keys.split(",").sort().join(",");
 export function parseMultivenueOracleApproval(raw,manifest,manifestSha,ownerApprovalId,now=Date.now()){
- req(exact(raw,"mode,manifestSha,ownerApprovalId,expiresAt,maxWrites,budgetLamports,acknowledgesUnverifiedEconomics,markets")&&raw.mode==="devnet-test-sol-only"&&raw.acknowledgesUnverifiedEconomics===true&&hex(manifestSha)&&hex(ownerApprovalId)&&raw.manifestSha===manifestSha&&raw.ownerApprovalId===ownerApprovalId,"Explicit Devnet source policy required");
+ req(exact(raw,"mode,manifestSha,ownerApprovalId,expiresAt,maxWrites,budgetLamports,acknowledgesUnverifiedEconomics,markets"+(raw&&Object.hasOwn(raw,"pilotMint")?",pilotMint":""))&&raw.mode==="devnet-test-sol-only"&&raw.acknowledgesUnverifiedEconomics===true&&hex(manifestSha)&&hex(ownerApprovalId)&&raw.manifestSha===manifestSha&&raw.ownerApprovalId===ownerApprovalId,"Explicit Devnet source policy required");
  req(safe(raw.expiresAt)&&raw.expiresAt>now&&raw.expiresAt<=now+3600000&&safe(raw.maxWrites)&&raw.maxWrites<=4000&&safe(raw.budgetLamports)&&raw.budgetLamports>=raw.maxWrites*10000&&raw.budgetLamports<=40000000,"Bounded oracle approval required");
  req(Array.isArray(raw.markets)&&raw.markets.length>0&&raw.markets.length<=4&&raw.markets.length===manifest.markets.length,"Explicit source scope required");
  const rows=raw.markets.map(m=>{
@@ -20,6 +21,7 @@ export function parseMultivenueOracleApproval(raw,manifest,manifestSha,ownerAppr
   return Object.freeze({...m});
  });
  req(new Set(rows.map(x=>x.mint)).size===rows.length,"Duplicate oracle authorization");
+ oracleMarketScope(manifest,raw);
  return Object.freeze({...raw,markets:Object.freeze(rows)});
 }
 export function approvedObservation(row,state,approved,nowSeconds){

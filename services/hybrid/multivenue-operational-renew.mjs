@@ -15,6 +15,8 @@ import {candidateMultivenueCoder,readHybridSnapshot,hybridRentSizes,discoverHybr
 import {helius,requireCluster} from "../live/runtime.mjs";
 import {configuredGovernor} from "../market-data/governor.mjs";
 import {APPROVED} from "../deploy/manifest.mjs";
+import {CLAUDIA_PILOT_MINT,oracleMarketScope} from "./v4-single-market-scope.mjs";
+import {planV4SingleMarket} from "../market-data/v4-pilot-budget.mjs";
 const req=(v,m)=>{if(!v)throw Error(m)},safe=v=>Number.isSafeInteger(v)&&v>=0;
 const json=v=>JSON.stringify(v,(_,x)=>typeof x==="bigint"?String(x):x);
 const emit=(kind,v)=>console.log(json({kind,...v}));
@@ -40,7 +42,8 @@ function hashes(plan,manifest,manifestSha){
 let governor,db,phase="preflight";
 async function main(){
  const replaceStopped=process.argv.length===3&&process.argv[2]==="--replace-stopped";
- req((process.argv.length===2||replaceStopped)&&process.stdin.isTTY&&process.env.DARDO_HYBRID_MULTIVENUE_HEALTH===root,"Interactive private renewal required");
+ const singleMarket=process.argv.length===3&&process.argv[2]==="--single-market";
+ req((process.argv.length===2||replaceStopped||singleMarket)&&process.stdin.isTTY&&process.env.DARDO_HYBRID_MULTIVENUE_HEALTH===root,"Interactive private renewal required");
  priv(root,true);
  const origin=process.env.DARDO_HYBRID_ORIGIN;
  req(process.env.CODESPACES==="true"&&/^[a-z0-9-]+$/.test(process.env.CODESPACE_NAME??"")&&origin==="https://"+process.env.CODESPACE_NAME+"-3000.app.github.dev","Private Codespaces origin required");
@@ -49,6 +52,8 @@ async function main(){
  req(old.version===1&&Object.entries(names).every(([role,n])=>bytes(n).equals(Buffer.from(json(old[role])))),"Prior approval mismatch; inspect preserved renewal record");
  req(old.owner.origin===origin&&old.owner.mode==="devnet-multivenue-owner-execution"&&old.owner.manifestSha===manifestSha&&old.owner.journalPath===join(root,"owner.sqlite")&&old.owner.maxAttempts===16&&old.keeper.mode==="devnet-multivenue-keeper-execution"&&old.keeper.manifestSha===manifestSha&&old.keeper.ownerApprovalId===old.owner.id&&old.keeper.budgetLamports===2000000&&old.oracle.expiresAt===old.owner.expiresAt&&old.owner.expiresAt===old.keeper.expiresAt&&(replaceStopped||old.owner.expiresAt<=Date.now()),"Expired or explicitly stopped matching V4 approval required");
  req(manifest.markets.length===3&&manifest.markets.every(m=>String(m.primary.publisher)===APPROVED.oracle),"Approved worker scope required");
+ req(singleMarket||!Object.hasOwn(old.oracle,"pilotMint"),"Scoped lease requires explicit single-market renewal");
+ if(singleMarket)oracleMarketScope(manifest,{pilotMint:CLAUDIA_PILOT_MINT});
  const record="renewal-"+old.owner.id+".json";
  req(!existsSync(join(root,record)),"Existing renewal record; manual recovery required, do not reset");
  const previous=hashes(old,manifest,manifestSha);
@@ -82,7 +87,7 @@ async function main(){
   const found=await discoverHybridCandidates({connection:c,coder,registry:m,minContextSlot:pin.context});
   const s=await readHybridSnapshot({connection:c,coder,rents,registry:m,...found,minContextSlot:Math.max(pin.context,found.minContextSlot??0)});
   const p=old.oracle.markets.find(x=>x.mint===String(m.mint));
-  req(s.active&&s.riskV2.entryAllowed===true&&s.riskV2.evidenceHash===p.evidenceHash&&s.riskV2.expiresAtSlot>s.slot+5000n&&s.bookCap===100&&s.capital===51000000000n&&[s.reserved,s.locked,s.longOi,s.shortOi,s.paired,s.bucketReserved].every(x=>x===0n)&&!s.orders.length&&!s.positions.length&&!s.pairs.length,"Current flat market and policy required");
+  req(s.active&&s.riskV2.entryAllowed===true&&s.riskV2.evidenceHash===p.evidenceHash&&s.riskV2.expiresAtSlot>s.slot+(singleMarket?12000n:5000n)&&s.bookCap===100&&s.capital===51000000000n&&[s.reserved,s.locked,s.longOi,s.shortOi,s.paired,s.bucketReserved].every(x=>x===0n)&&!s.orders.length&&!s.positions.length&&!s.pairs.length,"Current flat market and policy required");
   markets.push({mint:String(m.mint),status:s.oracle.status,sourceCap:s.sourceCap,slot:s.slot});
  }
  const balances=await c.getMultipleAccountsInfoAndContext([new PublicKey(APPROVED.oracle),new PublicKey(APPROVED.keeper)],{commitment:"finalized",minContextSlot:pin.context});
@@ -90,19 +95,22 @@ async function main(){
  const [oracleBalance,keeperBalance]=balances.value.map(x=>x.lamports);
  // Retain all historical charges and the already established cumulative Devnet ceiling.
  const extra=Math.min(4000-baseline.oracle.attempts,Math.floor((oracleBalance-20100000)/10000));
- const duration=Math.min(2700000,Math.floor(extra/3)*5000-60000);
- const minimumWrites=3*Math.ceil((1800000+60000)/5000),targetWrites=3*Math.ceil((2700000+60000)/5000);
+ const scopedBudget=singleMarket?planV4SingleMarket({attempts:baseline.oracle.attempts,fees:baseline.oracle.fees,oracleBalance,keeperBalance,budget:governor.status()}):null;
+ if(scopedBudget)req(scopedBudget.creditGate&&scopedBudget.minimumFeasible,"Single-market budget unavailable");
+ const duration=scopedBudget?scopedBudget.durationSeconds*1000:Math.min(2700000,Math.floor(extra/3)*5000-60000);
+ const marketCount=singleMarket?1:3;
+ const minimumWrites=marketCount*Math.ceil((1800000+60000)/5000),targetWrites=marketCount*Math.ceil((2700000+60000)/5000);
  emit("DARDO_V4_LONG_WINDOW_PREFLIGHT",{historicalAttempts:baseline.oracle.attempts,oracleBalance,keeperBalance,availableWrites:extra,minimumWrites,targetWrites,minimumAdditionalLamports:Math.max(0,20100000+minimumWrites*10000-oracleBalance),targetAdditionalLamports:Math.max(0,20100000+targetWrites*10000-oracleBalance),cumulativeCap:4000,chainWrites:0});
- req(4000-baseline.oracle.attempts>=minimumWrites,"Cumulative budget insufficient for 30 minutes");
+ req(4000-baseline.oracle.attempts>=minimumWrites,"Cumulative budget insufficient for scoped 30 minutes");
  req(duration>=1800000&&keeperBalance>=12000000,"Insufficient 30 minute window; inspect preflight");
  const offeredAt=Date.now();
- emit("DARDO_V4_RENEWAL_OFFER",{markets,baseline,oracleBalance,keeperBalance,replaceStopped,previousExpiresAt:old.owner.expiresAt,additionalWrites:extra,cumulativeWrites:baseline.oracle.attempts+extra,cumulativeFeeBudget:baseline.oracle.fees+extra*10000,durationSeconds:duration/1000,openingCutoffSeconds:duration/1000-180,ownerAttempts:16,keeperBudgetLamports:2000000,chainWrites:0,devnetOnly:true});
+ emit("DARDO_V4_RENEWAL_OFFER",{markets,oracleMints:singleMarket?[CLAUDIA_PILOT_MINT]:manifest.markets.map(m=>String(m.mint)),baseline,oracleBalance,keeperBalance,replaceStopped,previousExpiresAt:old.owner.expiresAt,additionalWrites:extra,cumulativeWrites:baseline.oracle.attempts+extra,cumulativeFeeBudget:baseline.oracle.fees+extra*10000,durationSeconds:duration/1000,openingCutoffSeconds:duration/1000-180,ownerAttempts:16,keeperBudgetLamports:2000000,chainWrites:0,devnetOnly:true});
  const rl=createInterface({input:process.stdin,output:process.stdout});
- const word=replaceStopped?"REPLACE_STOPPED_V4_DEVNET":"RENEW_V4_LONG_DEVNET";
+ const word=singleMarket?"RENEW_V4_CLAUDIA_DEVNET":replaceStopped?"REPLACE_STOPPED_V4_DEVNET":"RENEW_V4_LONG_DEVNET";
  try{req(await rl.question("Verify port 3000 PRIVATE. Type "+word+": ")===word,"Approval declined");}finally{rl.close();}
- req(Date.now()-offeredAt<60000,"Offer expired; rerun inspection");
+ req(Date.now()-offeredAt<60000&&governor.status().open,"Offer expired or Helius forecast closed");
  const expiresAt=Date.now()+duration,id=randomBytes(32).toString("hex");
- const plan={version:1,previous:old.oracle,oracle:{...old.oracle,ownerApprovalId:id,expiresAt,maxWrites:baseline.oracle.attempts+extra,budgetLamports:baseline.oracle.fees+extra*10000},owner:{...old.owner,id,expiresAt},keeper:{...old.keeper,ownerApprovalId:id,id:randomBytes(32).toString("hex"),expiresAt},baseline:baseline.oracle};
+ const plan={version:1,previous:old.oracle,oracle:{...old.oracle,...(singleMarket?{pilotMint:CLAUDIA_PILOT_MINT}:{}),ownerApprovalId:id,expiresAt,maxWrites:baseline.oracle.attempts+extra,budgetLamports:baseline.oracle.fees+extra*10000},owner:{...old.owner,id,expiresAt},keeper:{...old.keeper,ownerApprovalId:id,id:randomBytes(32).toString("hex"),expiresAt},baseline:baseline.oracle};
  const next=hashes(plan,manifest,manifestSha);
  parseMultivenueOracleApproval(plan.oracle,manifest,manifestSha,id);
  phase="durable-renewal";
