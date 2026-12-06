@@ -18,6 +18,7 @@ import {createKeeperDevnetTransport} from "./keeper-devnet-transport.mjs";
 import {candidateMultivenueCoder,readHybridSnapshot,hybridRentSizes} from "./snapshot.mjs";
 import {verifyHybridMultivenueDeployment} from "./review-gateway.mjs";
 import {writeMultivenueHealth} from "./multivenue-health-writer.mjs";
+import {createMultivenueReadiness} from "./multivenue-readiness.mjs";
 const req=(x,m)=>{if(!x)throw Error(m)},safe=x=>Number.isSafeInteger(x)&&x>0,hex=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x)&&!/^0+$/.test(x);
 const exact=(x,fields)=>x&&Object.keys(x).sort().join(",")===fields.split(",").sort().join(",");
 const log=(kind,data={})=>console.log(JSON.stringify({kind,...data},(_,v)=>typeof v==="bigint"?String(v):v));
@@ -75,7 +76,12 @@ async function main(){
   if(create){const ownerJournal=openMultivenueOwnerSubmission({manifest,path:wp,create:true,approval:{id:owner.id,expiresAt:owner.expiresAt,maxAttempts:owner.maxAttempts},assertArmed:armed,assertOpeningReady:()=>false,sendExact:async()=>{throw Error("Initialization cannot send");}});ownerJournal.close();log("DARDO_MULTIVENUE_WORKER_JOURNALS_READY",{chainWrites:0});return;}
   phase="workers";
   const common={root,manifestSha:hashes.manifest,approvalId:owner.id,deploymentSha:manifest.deployment.elfSha,expiresAt:deadline},empty=oracleApproval.markets.map(m=>({mint:m.mint,evidenceHash:m.evidenceHash,ready:false}));
-  const write=(role,markets)=>writeMultivenueHealth({...common,role,markets:Date.now()+180000<deadline?markets:markets.map(m=>({...m,ready:false}))});
+  const ready=createMultivenueReadiness(common);let previousReady="";
+  const write=(role,markets)=>{
+   writeMultivenueHealth({...common,role,markets:Date.now()+180000<deadline?markets:markets.map(m=>({...m,ready:false}))});
+   const mints=empty.filter(m=>ready(m.mint,m.evidenceHash)).map(m=>m.mint),key=mints.join(",");
+   if(key!==previousReady){previousReady=key;log("DARDO_V4_RUNTIME_READINESS",{readyMints:mints,expiresAt:deadline,openingsReady:mints.length>0,devnetOnly:true});}
+  };
   const keeperHealth=new Map(),rents=new Map(await Promise.all(hybridRentSizes.map(async n=>[n,BigInt(await connection.getMinimumBalanceForRentExemption(n,"confirmed"))])));
   write("oracle",empty);write("keeper",empty);
   const runOracle=async()=>{while(armed()){
