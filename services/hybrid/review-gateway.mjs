@@ -205,7 +205,9 @@ function gateway({connection,readSnapshot,deploymentPin,now=Date.now,submitRevie
  }
  async function prepare(body,execute=false){
   req(!execute||submitReviewed,"Submission disabled");
-  const r=body&&Object.hasOwn(body,"action")?normalizeLifecycle(body):normalize(body,release);clean();req(reviews.size<MAX_REVIEWS,"Review capacity");
+  const r=body&&Object.hasOwn(body,"action")?normalizeLifecycle(body):normalize(body,release);
+  if(release===4&&execute)req(r.action?r.action==="close-position":r.allowPair===false&&r.allowVault===true&&r.vaultProfitReserve!==null,"V4 terminal supports independent Long, Short and Close only");
+  clean();req(reviews.size<MAX_REVIEWS,"Review capacity");
   const deployment=await verifyPin(connection,pin);
   const s=await snapshot(r,deployment.context);
   checkOpening(s,r,execute);
@@ -240,7 +242,13 @@ function gateway({connection,readSnapshot,deploymentPin,now=Date.now,submitRevie
   req(safeSlot(height)&&height<=x.lastValidBlockHeight&&now()<x.deadline,"Review expired");
   const plan=planFor(s,x.r,x.intent,v2);
   const rebuilt=compile(x.r.owner,x.blockhash,plan);
-  req(rebuilt.bytes.equals(x.bytes)&&json(descriptionFor(s,x.r,plan,x.intent,v2,release))===x.description,"Route changed: review again");
+  const freshDescription=descriptionFor(s,x.r,plan,x.intent,v2,release);
+  // A V4 independent close authorizes an exact minimum payout and signed
+  // instruction, not a frozen indicative PnL. Re-admission above still checks
+  // oracle, sequence, price-dependent minimum payout and owner.
+  const settlementEstimate=({mark,pnl,closeFee,payout,reason,...fixed})=>fixed;
+  const sameDescription=release===4&&execute&&x.r.action==="close-position"?json(settlementEstimate(freshDescription))===json(settlementEstimate(JSON.parse(x.description))):json(freshDescription)===x.description;
+  req(rebuilt.bytes.equals(x.bytes)&&sameDescription,"Route changed: review again");
   req(await fee(connection,rebuilt.message,s.context)===x.networkFee,"Network fee changed");
   const sim=await connection.simulateTransaction(tx,{sigVerify:true,replaceRecentBlockhash:false,commitment:"confirmed",minContextSlot:s.context});
   req(safeSlot(sim.context.slot)&&sim.context.slot>=s.context&&sim.value.err===null&&safeSlot(sim.value.unitsConsumed)&&sim.value.unitsConsumed>0&&sim.value.unitsConsumed<=COMPUTE_UNITS,"Signed simulation rejected");
