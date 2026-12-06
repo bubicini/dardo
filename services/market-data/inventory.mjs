@@ -79,12 +79,22 @@ export function reviewedInventoryRevision(checked) {
 }
 // Persist progress only after an entire page has been read and ranked.
 // Cursor is opaque. Short/empty pages with a cursor are not completion.
-export async function inventoryStep(rpc,store,guard,{pages=3,limit=500,retain=200}={}){
+// R3D uses the accepted partial-observation revision for discovery hints only.
+ // Does not change the old inventory default or authorize execution.
+export function releaseInventoryRevision(checked){
+ const revision=checked?.revisions?.[1];
+ assert(revision?.program===String(AMM)&&revision.idl==="e244b35ba70864c029411e81ed1bbd4dee4d2926"&&
+    revision.slot===477469907&&revision.payloadSha==="f805e0e4f4af4113e4b131b845de63d4c3562c0c7dc26a7d92b1717253e2f47e",
+    "release-inventory-unreviewed-revision");
+ return checked.revisions.map(x=>x.payloadSha).join(":");
+}
+export async function inventoryStep(rpc,store,guard,{pages=3,limit=500,retain=200,releaseDiscovery=false}={}){
   assert(Number.isInteger(pages)&&pages>=1&&pages<=20&&Number.isInteger(limit)&&limit>=1&&limit<=1000&&
     Number.isInteger(retain)&&retain>=20&&retain<=500,"inventory-bounds");
   const checked=await guard.check();
-  const revision=reviewedInventoryRevision(checked);
-  const id="inventory:v2:"+revision+":"+limit;
+  const verifyRevision=releaseDiscovery===true?releaseInventoryRevision:reviewedInventoryRevision;
+  const revision=verifyRevision(checked);
+  const id=(releaseDiscovery===true?"release-inventory:v1:":"inventory:v2:")+revision+":"+limit;
   let state=store.get(id)??{cursor:null,done:false,pages:0,scanned:0,canonical:0,measured:0,rejected:{},top:[],recentCursors:[]};
   for(let i=0;i<pages&&!state.done;i++){
     const response=await rpc("getProgramAccountsV2",[String(AMM),{...final,withContext:true,
@@ -114,7 +124,7 @@ export async function inventoryStep(rpc,store,guard,{pages=3,limit=500,retain=20
       else{top.delete(x.mint);reject(x.reason);}
     }
     const end=await guard.check();
-    assert(reviewedInventoryRevision(end)===revision,"inventory-revision-changed");
+    assert(verifyRevision(end)===revision,"inventory-revision-changed");
     state={cursor:page.paginationKey??null,done:page.paginationKey==null,pages:state.pages+1,
       scanned:state.scanned+page.accounts.length,canonical:state.canonical+candidates.length,
       measured:state.measured+measured.filter(x=>x.ok).length,rejected,
