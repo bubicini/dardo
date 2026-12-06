@@ -8,7 +8,7 @@ import { privateRpcConfig } from "../terminal/upstream";
 import { parseHybridManifest, parseHybridMultivenueManifest } from "../../../../../services/hybrid/manifest.mjs";
 
 import { createMultivenueReadiness } from "../../../../../services/hybrid/multivenue-readiness.mjs";
-import { MULTIVENUE_IDL_SHA } from "@adaptive-perps/sdk/hybrid-risk-v2";
+import { MULTIVENUE_IDL_SHA } from "../../../../../packages/sdk/hybrid-risk-v2.ts";
 
 function localFile(path: string | undefined, limit: number) {
   if (!path || !isAbsolute(path)) throw new Error("Private artifact path required");
