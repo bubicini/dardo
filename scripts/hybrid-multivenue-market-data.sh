@@ -7,7 +7,7 @@ umask 077
 cd "$(git rev-parse --show-toplevel)"
 [[ $# -eq 0 && "${CODESPACES:-}" == true ]]
 test -z "${VERCEL:-}"
-export NODE_USE_ENV_PROXY=1 DARDO_PRIVATE_RPC=1 DARDO_PARTIAL_RECEIPT_CHART=1
+export NODE_USE_ENV_PROXY=1 DARDO_PRIVATE_RPC=1 DARDO_PARTIAL_RECEIPT_CHART=1 DARDO_V4_READONLY_DATA=1
 export DARDO_HELIUS_BUDGET_DB="/workspaces/dardo-gate5e/.dardo-data/helius.sqlite"
 export DARDO_MARKET_DATA_PORT=3180 DARDO_SOURCE_PINS="$PWD/services/market-data/census-observed-pins.json"
 test -f "$DARDO_HELIUS_BUDGET_DB" && test -f "$DARDO_SOURCE_PINS"
