@@ -32,14 +32,17 @@ function runtime({manifest,origin,idlBytes,connectionFor,ownerSubmission,pilotOp
   return s.connection[name](...args);
  }])));
  const registry=new Map(manifest.markets.map(m=>[m.mint.toBase58(),m]));
+ let rentCache=null;
  const gateway=(release===4?(ownerSubmission?createHybridMultivenueExecutionGateway:createHybridMultivenueReviewGateway):release===3?createHybridSingleSourceReviewGateway:release?createHybridReleaseReviewGateway:createHybridReviewGateway)({connection,deploymentPin:manifest.deployment,now,pilotOpeningReady,executionOpeningReady,...(ownerSubmission?{submitReviewed:e=>{scope.getStore().signal.throwIfAborted();return ownerSubmission.submitReviewed({...e,signal:scope.getStore().signal});}}:{}),readSnapshot:async({mint,owner,minContextSlot})=>{
   const market=registry.get(mint.toBase58());if(!market)throw Error("Unreviewed market");
   const s=scope.getStore();if(!s)throw Error("RPC outside request");
+  if(release===4&&rentCache&&now()-rentCache.at<60000)s.rents??=Promise.resolve(rentCache.rents);
   s.rents??=Promise.all(hybridRentSizes.map(async size=>{
    const rent=await connection.getMinimumBalanceForRentExemption(size,"confirmed");
    if(!Number.isSafeInteger(rent)||rent<=0)throw Error("Rent unavailable");return [size,BigInt(rent)];
   })).then(entries=>new Map(entries));
   const rents=await s.rents;
+  if(release===4&&(!rentCache||now()-rentCache.at>=60000))rentCache={at:now(),rents};
   const discovered=await discoverHybridCandidates({connection,coder,registry:market,minContextSlot});
   return readHybridSnapshot({connection,coder,rents,registry:market,owner,...discovered,minContextSlot:Math.max(minContextSlot??0,discovered.minContextSlot)});
  }});
