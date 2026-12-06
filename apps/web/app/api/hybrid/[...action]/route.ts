@@ -40,7 +40,7 @@ function handler() {
   }
   return handle;
 }
-const paths = new Set(["auth/challenge", "auth/verify", "auth/logout", "review/prepare", "review/validate", "review/inventory"]);
+const paths = new Set(["auth/challenge", "auth/verify", "auth/logout", "auth/resume", "review/prepare", "review/validate", "review/inventory"]);
 export async function POST(request: Request, { params }: { params: Promise<{ action: string[] }> }) {
   if (!config || !isPrivateRequest(request, config.rpc.codespace)) return fail(403);
   const action = (await params).action.join("/");
