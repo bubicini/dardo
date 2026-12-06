@@ -81,3 +81,18 @@ test("unanswered login prompt times out without allowing a duplicate signature",
   assert.equal((await f.post("resume",{owner})).status,401);
  }finally{t.mock.timers.reset();}
 });
+
+test("stalled transaction signature releases UI but never requests a duplicate prompt or sends",async t=>{
+ const f=setup(),owner=f.a.owner;await f.make(f.a).authenticate();
+ let prompts=0,settle,started;const pending=new Promise(resolve=>{settle=resolve;});const opened=new Promise(resolve=>{started=resolve;});
+ const session={owner,account:{address:owner,chains:["solana:devnet"],features:["solana:signTransaction"]},wallet:{features:{"solana:signTransaction":{supportedTransactionVersions:["legacy"],signTransaction:()=>{prompts++;started();return pending;}}}}};
+ const make=()=>createHybridWalletAdapter({session,assertCurrent:()=>{},origin:"https://pilot.example.test",fetcher:f.fetcher,now:()=>1700000000000,allowExecution:true,resumeSession:true});
+ const one=make();await one.authenticate();t.mock.timers.enable({apis:["setTimeout"]});
+ try{
+  const request=one.signWire("AQ=="),rejected=assert.rejects(request,/No transaction sent/);
+  await opened;t.mock.timers.tick(20000);await rejected;
+  one.invalidate();const two=make();await two.authenticate();
+  await assert.rejects(two.signWire("AQ=="),/previous wallet prompt/);assert.equal(prompts,1);
+  settle([{signedTransaction:new Uint8Array([1])}]);await pending;await Promise.resolve();
+ }finally{t.mock.timers.reset();}
+});
