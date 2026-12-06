@@ -21,6 +21,7 @@ import {finitePilotAdmission,FINITE_OPENING_CREDITS,FINITE_ADMISSION_HEADROOM,FI
 import {readGovernanceIntent,reconcileGovernanceIntent} from "./v4-governance-intent.mjs";
 import {verifiedPolicyReader} from "./v4-mac-governance.mjs";
 import {stageFence} from "./v4-mac-warmup.mjs";
+import {assertGovernanceTransitionMarket} from "./v4-governance-transition.mjs";
 const req=(v,m)=>{if(!v)throw Error(m)},safe=v=>Number.isSafeInteger(v)&&v>=0;
 const json=v=>JSON.stringify(v,(_,x)=>typeof x==="bigint"?String(x):x);
 const emit=(kind,v)=>console.log(json({kind,...v}));
@@ -110,8 +111,7 @@ async function main(){
   const flat=s.active&&s.bookCap===100&&s.capital===51000000000n&&[s.reserved,s.locked,s.longOi,s.shortOi,s.paired,s.bucketReserved].every(x=>x===0n)&&!s.orders.length&&!s.positions.length&&!s.pairs.length;
   req(flat&&p,"Exact flat market required");
   if(afterGovernance){
-   if(pilot)req(s.riskV2.entryAllowed===true&&s.riskV2.evidenceHash===governance.digest&&s.riskV2.expiresAtSlot===BigInt(governance.expiresAtSlot)&&s.riskV2.expiresAtSlot>s.slot+12000n,"Renewed CLAUDIA policy mismatch");
-   else req(s.riskV2.evidenceHash===p.evidenceHash&&s.riskV2.expiresAtSlot<=s.slot&&s.riskV2.entryAllowed===false,"Nonpilot must remain expired and fenced");
+   assertGovernanceTransitionMarket({mint,pilotMint:CLAUDIA_PILOT_MINT,policy:s.riskV2,prior:p,receipt:governance,slot:s.slot});
   }else req(s.riskV2.entryAllowed===true&&s.riskV2.evidenceHash===p.evidenceHash&&s.riskV2.expiresAtSlot>s.slot+(singleMarket?12000n:5000n),"Current flat market and policy required");
   markets.push({mint,status:s.oracle.status,sourceCap:s.sourceCap,slot:s.slot,openingScope:!singleMarket||pilot});
  }
