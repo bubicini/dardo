@@ -32,8 +32,10 @@ export DARDO_MARKET_DATA_PORT=3180 DARDO_SOURCE_PINS="$PWD/services/market-data/
 if [[ "${1:-}" == --review ]]; then
  unset DARDO_HYBRID_EXECUTION DARDO_HYBRID_EXECUTION_APPROVAL DARDO_HYBRID_OWNER_JOURNAL
 elif [[ "${1:-}" == --renew ]]; then
+ export DARDO_V4_RPC_PACING=1
  node --experimental-strip-types services/hybrid/multivenue-operational-renew.mjs
 else
+ export DARDO_V4_RPC_PACING=1
  node --experimental-strip-types services/hybrid/multivenue-operational-prepare.mjs
 fi
 # Services share the governor. A chart/frontend failure must not stop the
