@@ -1,5 +1,5 @@
 // Mac V4 staged warmup. No owner/keeper execution, no frontend, no catalog.
-// The publishing path is callable only by a future explicit governance orchestrator.
+// The publishing path requires the explicit governance orchestrator.
 import {DatabaseSync} from 'node:sqlite';
 import {lstatSync,fstatSync,readFileSync} from 'node:fs';
 import {dirname,join,isAbsolute} from 'node:path';
@@ -26,7 +26,7 @@ const json=v=>JSON.stringify(v,(_,x)=>typeof x==='bigint'?String(x):x);
 const emit=(kind,v)=>console.log(json({kind,...v}));
 const names={owner:'owner-approval.json',oracle:'oracle-approval.json',keeper:'keeper-approval.json'};
 function priv(p,dir=false){const s=lstatSync(p);req((dir?s.isDirectory():s.isFile())&&s.uid===process.getuid()&&(s.mode&511)===(dir?448:384),'Private Mac stage required');return p;}
-function stageFence(root){
+export function stageFence(root){
  req(process.platform==='darwin'&&isAbsolute(root)&&!process.env.CODESPACES&&!process.env.VERCEL,'Local Mac stage required');
  const stage=dirname(dirname(dirname(root)));
  req(root===join(stage,'.dardo-custody','hybrid-multivenue-release-v1','runtime-v4')&&/^stage\.[A-Za-z0-9]{8}$/.test(stage.split('/').at(-1))&&dirname(stage)===join(process.env.HOME,'.dardo-v4-migration'),'Invalid stage path');
@@ -90,7 +90,7 @@ export async function runLocalWarmup(p,{consent,onActive,signal}){
  const keyBytes=readFileSync(priv(join(p.stage,'.dardo-custody','dardo-oracle-keypair.json'))),actor=Keypair.fromSecretKey(Uint8Array.from(JSON.parse(keyBytes)));
  req(String(actor.publicKey)===APPROVED.oracle,'Wrong oracle signer');
  const permit=warmupPermit({previous:p.previous,priorHash:p.priorHash,baseline:p.baseline,issuedAt:Date.now(),oracleBalance:p.oracleBalance,creditBaseline:budget.consumed,id:randomBytes(32).toString('hex')});
- let running=true,mainnetCalls=0,action=null,actionError=null,actionResult,actionDone=false;
+ let running=true,mainnetCalls=0,action=null,actionError=null,actionResult,actionDone=false,stopReceipts=null;
  const armed=()=>running&&!signal.aborted&&Date.now()<permit.approval.expiresAt&&p.unchanged()&&finitePilotOpeningReady(p.governor.status(),permit.creditBaseline);
  const rpc=mainnetRead(process.env.HELIUS_API_KEY,{take(method,params){if(!armed()||mainnetCalls>=6000)return 'credit_budget';const d=p.governor.take(method,params,1);if(!d)mainnetCalls++;return d;}});
  await rpc('getGenesisHash');
@@ -119,11 +119,12 @@ export async function runLocalWarmup(p,{consent,onActive,signal}){
   if(action)await action;
   let receipts=null;
   // Bounded reconciliation, never retransmit. Any unresolved row is preserved.
-  for(let i=0;i<5;i++){try{receipts=await oracle.reconcileLocalWarmup();if(!receipts.unresolved)break;}catch{break;}if(i<4)await pause(1500);}
+  for(let i=0;i<20;i++){try{receipts=await oracle.reconcileLocalWarmup();if(!receipts.unresolved)break;}catch{/* bounded read-only reconciliation; preserve unknown rows */}if(i<19)await pause(1500);}
   emit('DARDO_V4_MAC_WARMUP_STOPPED',{journal:oracle.status(),receipts,mainnetCalls,governanceCompleted:actionDone&&!actionError,executionAuthorized:false});
-  oracle.close();
+  stopReceipts=receipts;oracle.close();
  }
  if(actionError)throw actionError;
  req(actionDone,'Warmup ended without governance completion');
+ req(stopReceipts?.unresolved===0,'Oracle receipts unresolved; reconcile only');
  return actionResult;
 }
