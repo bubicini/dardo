@@ -21,7 +21,7 @@ function cookie(request,name){
  return TOKEN.test(v)?v:null;
 }
 export function createHybridPrivateHost({origin,allowedOwners,gateway,now=Date.now,allowExecution=false,sessionTtl=SESSION_TTL}){
- if(![SESSION_TTL,1800000].includes(sessionTtl))throw Error("Invalid session TTL");
+ if(![SESSION_TTL,1800000,3600000].includes(sessionTtl))throw Error("Invalid session TTL");
  const url=new URL(origin),secure=url.protocol==="https:";
  if(url.origin!==origin||(!secure&&!(url.protocol==="http:"&&["localhost","127.0.0.1","[::1]"].includes(url.hostname))))throw Error("Private origin required");
  if(!Array.isArray(allowedOwners)||allowedOwners.length===0||allowedOwners.length>MAX)throw Error("Explicit wallet allowlist required");
