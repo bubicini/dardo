@@ -27,7 +27,7 @@ function privateFile(path,limit=262144){const fd=openSync(path,constants.O_RDONL
 let phase="startup",governor;
 async function main(){
  const mode=process.argv[2],root=process.env.DARDO_HYBRID_MULTIVENUE_HEALTH;
- req(process.argv.length===3&&["--init-journals","--run"].includes(mode)&&root,"Explicit worker mode and directory required");
+ req(process.argv.length===3&&["--init-journals","--run","--run-prepared"].includes(mode)&&root,"Explicit worker mode and directory required");
  privateDir(root);privateDir(join(homedir(),".dardo-custody"));
  const paths={manifest:join(root,"manifest.json"),owner:join(root,"owner-approval.json"),oracle:join(root,"oracle-approval.json"),keeper:join(root,"keeper-approval.json"),idl:join(root,"adaptive_perps.json")};
  const limits={manifest:262144,owner:4096,oracle:32768,keeper:4096,idl:1048576};
@@ -48,7 +48,7 @@ async function main(){
  const oracleKey=await signer("oracle"),keeperKey=await signer("keeper");
  req(!oracleKey.publicKey.equals(keeperKey.publicKey)&&manifest.markets.every(m=>m.primary.publisher.equals(oracleKey.publicKey)),"Worker signer mismatch");
  const balances=await connection.getMultipleAccountsInfoAndContext([oracleKey.publicKey,keeperKey.publicKey],{commitment:"confirmed",minContextSlot:verified.context});
- req(balances.value[0]?.lamports>=20000000+oracleApproval.budgetLamports&&balances.value[1]?.lamports>=10000000+approval.budgetLamports,"Insufficient worker fee headroom");
+ req(balances.value[0]?.lamports>=20030000&&balances.value[1]?.lamports>=10000000+approval.budgetLamports,"Insufficient worker fee headroom");
  phase="mainnet";let calls=0;
  const rpc=mainnetRead(process.env.HELIUS_API_KEY,{take(method,params){if(calls>=15000||!armed())return "credit_budget";const deny=governor.take(method,params,1);if(!deny)calls++;return deny;}});
  await rpc("getGenesisHash");
@@ -58,24 +58,31 @@ async function main(){
  if(create)req(!existsSync(op)&&!existsSync(kp)&&!existsSync(wp),"Existing journals must not be reset");
  else req(existsSync(op)&&existsSync(kp)&&existsSync(wp),"Initialize journals explicitly first");
  log("DARDO_MULTIVENUE_WORKER_PLAN",{mode,markets:manifest.markets.map(m=>String(m.mint)),oracleMaxWrites:oracleApproval.maxWrites,oracleFeeBudget:oracleApproval.budgetLamports,keeperFeeBudget:approval.budgetLamports,expiresAt:deadline,devnetOnly:true,unverifiedEconomicsAcknowledged:true});
- req(process.stdin.isTTY,"Interactive operator approval required");const rl=createInterface({input:process.stdin,output:process.stdout});
- const word=create?"INITIALIZE_V4_WORKER_JOURNALS":"RUN_V4_DEVNET_WORKERS";
- try{req(await rl.question("Type "+word+": ")===word,"Approval declined");}finally{rl.close();}
+ if(mode==="--run-prepared"){
+  const plan=JSON.parse(privateFile(join(root,"operational-plan.json"),32768));
+  req(plan.owner.id===owner.id&&sha256(Buffer.from(JSON.stringify(plan.owner)))===hashes.owner&&sha256(Buffer.from(JSON.stringify(plan.oracle)))===hashes.oracle&&sha256(Buffer.from(JSON.stringify(plan.keeper)))===hashes.keeper,"Prepared operator approval mismatch");
+ }else{
+  req(process.stdin.isTTY,"Interactive operator approval required");const rl=createInterface({input:process.stdin,output:process.stdout});
+  const word=create?"INITIALIZE_V4_WORKER_JOURNALS":"RUN_V4_DEVNET_WORKERS";
+  try{req(await rl.question("Type "+word+": ")===word,"Approval declined");}finally{rl.close();}
+ }
  phase="journals";
- const oracle=createMultivenueOracle({manifest,idlBytes:files.idl,manifestSha:hashes.manifest,ownerApprovalId:owner.id,approval:rawOracle,actor:oracleKey,connection,readSources:()=>readReleaseSourceBatch({rpc,pumpGuard,dlmmCapture:{fingerprint:()=>dlmmGuard.check()},mints:manifest.markets.map(m=>String(m.mint))}),sendExact:t.sendExact,assertArmed:armed,journalPath:op,createJournal:create});
+ const oracle=createMultivenueOracle({manifest,idlBytes:files.idl,manifestSha:hashes.manifest,ownerApprovalId:owner.id,approval:rawOracle,actor:oracleKey,connection,readSources:()=>readReleaseSourceBatch({rpc,pumpGuard,dlmmCapture:{fingerprint:()=>dlmmGuard.check()},mints:manifest.markets.map(m=>String(m.mint))}),sendExact:t.sendExact,assertArmed:armed,journalPath:op,createJournal:create,recoverNonexecuted:mode==="--run-prepared"});
  let keeper;
  try{
+  const remaining=oracleApproval.budgetLamports-oracle.status().fees;req(remaining>=0&&balances.value[0]?.lamports>=20000000+remaining,"Oracle remaining budget exceeds wallet headroom");
   keeper=createHybridMultivenueKeeperExecution({manifest,idlBytes:files.idl,actor:keeperKey.publicKey,signWire:async wire=>{req(armed(),"Keeper disarmed");const tx=VersionedTransaction.deserialize(wire);tx.sign([keeperKey]);return tx.serialize();},connectionFor:t.connectionFor,sendExact:t.sendExact,assertArmed:armed,approval,journalPath:kp,createJournal:create});
   if(create){const ownerJournal=openMultivenueOwnerSubmission({manifest,path:wp,create:true,approval:{id:owner.id,expiresAt:owner.expiresAt,maxAttempts:owner.maxAttempts},assertArmed:armed,assertOpeningReady:()=>false,sendExact:async()=>{throw Error("Initialization cannot send");}});ownerJournal.close();log("DARDO_MULTIVENUE_WORKER_JOURNALS_READY",{chainWrites:0});return;}
   phase="workers";
   const common={root,manifestSha:hashes.manifest,approvalId:owner.id,deploymentSha:manifest.deployment.elfSha,expiresAt:deadline},empty=oracleApproval.markets.map(m=>({mint:m.mint,evidenceHash:m.evidenceHash,ready:false}));
-  const write=(role,markets)=>writeMultivenueHealth({...common,role,markets});
+  const write=(role,markets)=>writeMultivenueHealth({...common,role,markets:Date.now()+180000<deadline?markets:markets.map(m=>({...m,ready:false}))});
   const keeperHealth=new Map(),rents=new Map(await Promise.all(hybridRentSizes.map(async n=>[n,BigInt(await connection.getMinimumBalanceForRentExemption(n,"confirmed"))])));
   write("oracle",empty);write("keeper",empty);
   const runOracle=async()=>{while(armed()){
+   const start=Date.now();
    try{const r=await oracle.tick({signal:AbortSignal.any([abort.signal,AbortSignal.timeout(18000)])});write("oracle",r.markets);log("DARDO_V4_ORACLE_TICK",r);}
    catch(e){write("oracle",empty);log("DARDO_V4_ORACLE_BLOCKED",{reason:"source-or-publish-unavailable"});if(!armed())break;}
-   if(armed())await pause(1000);
+   if(armed())await pause(Math.max(250,5000-(Date.now()-start)));
   }};
   const runKeeper=async()=>{while(armed()){
    try{
@@ -91,11 +98,11 @@ async function main(){
     const rows=empty.map(p=>{const x=keeperHealth.get(p.mint);return {...p,ready:!!x&&x.ready&&Date.now()-x.at<=12000&&!j.pending&&j.budgetLamports-j.reserved>=40000};});
     write("keeper",rows);log("DARDO_V4_KEEPER_TICK",{report,journal:j});
    }catch{keeperHealth.clear();write("keeper",empty);log("DARDO_V4_KEEPER_BLOCKED",{reason:"keeper-unavailable"});}
-   if(armed())await pause(1000);
+   if(armed())await pause(2000);
   }};
   try{await Promise.all([runOracle(),runKeeper()]);}
   finally{write("oracle",empty);write("keeper",empty);}
   log("DARDO_MULTIVENUE_WORKERS_STOPPED",{oracle:oracle.status(),keeper:keeper.status(),mainnetCalls:calls});
  }finally{keeper?.close();oracle.close();}
 }
-main().catch(()=>{log("DARDO_MULTIVENUE_WORKERS_BLOCKED",{phase,executionAuthorized:false});process.exitCode=1;}).finally(()=>governor?.close());
+main().catch(e=>{log("DARDO_MULTIVENUE_WORKERS_BLOCKED",{phase,reason:/^[A-Za-z0-9 :_-]{1,120}$/.test(e?.message??"")?e.message:"worker-or-custody-unavailable",executionAuthorized:false});process.exitCode=1;}).finally(()=>governor?.close());

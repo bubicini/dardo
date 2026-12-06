@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+set +x
+umask 077
+cd "$(git rev-parse --show-toplevel)"
+[[ $# -eq 0 ]]
+test "${CODESPACES:-}" = true
+[[ "${CODESPACE_NAME:-}" =~ ^[a-z0-9-]+$ ]]
+test "${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-}" = app.github.dev
+test -z "${VERCEL:-}"
+export NODE_USE_ENV_PROXY=1 DARDO_HELIUS_BUDGET_DB="/workspaces/dardo-gate5e/.dardo-data/helius.sqlite"
+test -f "$DARDO_HELIUS_BUDGET_DB"
+: "${HELIUS_API_KEY:?Existing Helius configuration required}"
+CUSTODY="$HOME/.dardo-custody"
+RELEASE="$CUSTODY/hybrid-multivenue-release-v1"
+ROOT="$RELEASE/runtime-v4"
+for d in "$CUSTODY/hybrid-candidate-stage-v1" "$CUSTODY/hybrid-keeper-runtime-v1" "$CUSTODY/hybrid-owner-runtime-v1" "$RELEASE" "$ROOT"; do
+ test -d "$d" && test ! -L "$d"
+ test "$(stat -c '%a:%u' "$d")" = "700:$(id -u)"
+done
+exec 9< "$CUSTODY/hybrid-candidate-stage-v1"; flock -n 9
+exec 8< "$CUSTODY/hybrid-keeper-runtime-v1"; flock -n 8
+exec 6< "$CUSTODY/hybrid-owner-runtime-v1"; flock -n 6
+exec 7< "$RELEASE"; flock -n 7
+exec 5< "$ROOT"; flock -n 5
+unset DARDO_UPGRADE_RPC DARDO_HYBRID_PILOT_EXECUTION DARDO_WALLET_CLOSE_CANDIDATE DARDO_EXECUTION_MINTS DARDO_DEVNET_TCG_PILOT DARDO_DEVNET_100X_PILOT DARDO_EXPLICIT_PROFIT_REVIEW DARDO_LOCAL_READS
+export DARDO_PRIVATE_RPC=1 DARDO_PRIVATE_HYBRID=1 DARDO_HYBRID_ONLY=1 DARDO_HYBRID_EXECUTION=1
+export DARDO_HYBRID_ORIGIN="https://${CODESPACE_NAME}-3000.app.github.dev"
+export DARDO_HYBRID_MULTIVENUE_HEALTH="$ROOT" DARDO_HYBRID_MANIFEST="$ROOT/manifest.json" DARDO_HYBRID_IDL="$ROOT/adaptive_perps.json"
+export DARDO_HYBRID_EXECUTION_APPROVAL="$ROOT/owner-approval.json" DARDO_HYBRID_OWNER_JOURNAL="$ROOT/owner.sqlite"
+export DARDO_MARKET_DATA_PORT=3180 DARDO_SOURCE_PINS="$PWD/services/market-data/census-observed-pins.json" DARDO_PARTIAL_RECEIPT_CHART=1
+node --experimental-strip-types services/hybrid/multivenue-operational-prepare.mjs
+# Both services share the same private configuration and governor. Stop both
+# on supervisor exit; no detached background processes or restart loops.
+worker="" web=""
+cleanup(){ trap - EXIT INT TERM; for p in "$worker" "$web"; do if [[ -n "$p" ]]; then kill -TERM -- "-$p" 2>/dev/null || true; fi; done; for p in "$worker" "$web"; do if [[ -n "$p" ]]; then wait "$p" 2>/dev/null || true; fi; done; }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+setsid node --experimental-strip-types services/hybrid/multivenue-workers-devnet.mjs --run-prepared & worker=$!
+setsid corepack pnpm --filter @adaptive-perps/web dev --hostname 127.0.0.1 --port 3000 & web=$!
+printf 'DARDO_V4_PRIVATE_TERMINAL origin=%s\n' "$DARDO_HYBRID_ORIGIN"
+wait -n "$worker" "$web"
