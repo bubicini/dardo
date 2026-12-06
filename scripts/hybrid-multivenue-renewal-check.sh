@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Post-expiry inspection only. No signers, chain writes or journal changes.
+# Stopped-runtime inspection only (exclusive custody locks required).
+# No signers, chain writes, journal changes or renewal authorization.
 set -euo pipefail
 set +x
 umask 077
@@ -42,7 +43,7 @@ try{
  const mb=bytes("manifest.json"),manifest=parseHybridMultivenueManifest(JSON.parse(mb)),manifestSha=sha256(mb),coder=candidateMultivenueCoder(bytes("adaptive_perps.json"));
  const plan=read("operational-plan.json"),oracle=read("oracle-approval.json"),owner=read("owner-approval.json"),keeper=read("keeper-approval.json");
  req(plan.version===1&&[["oracle-approval.json",plan.oracle],["owner-approval.json",plan.owner],["keeper-approval.json",plan.keeper]].every(([n,v])=>bytes(n).equals(Buffer.from(JSON.stringify(v)))),"Prior plan mismatch");
- req(oracle.expiresAt===owner.expiresAt&&owner.expiresAt===keeper.expiresAt&&owner.expiresAt<=Date.now()&&owner.manifestSha===manifestSha&&keeper.manifestSha===manifestSha&&keeper.ownerApprovalId===owner.id,"Expired matching lease required");
+ req(oracle.expiresAt===owner.expiresAt&&owner.expiresAt===keeper.expiresAt&&owner.manifestSha===manifestSha&&keeper.manifestSha===manifestSha&&keeper.ownerApprovalId===owner.id,"Matching lease required");
  parseMultivenueOracleApproval(oracle,manifest,manifestSha,owner.id,oracle.expiresAt-1);
  phase="journals";
  const o=db("oracle.sqlite"),w=db("owner.sqlite"),k=db("keeper.sqlite");
@@ -55,7 +56,7 @@ try{
   {role:"owner",rows:w.prepare("SELECT signature,context,height,state FROM receipts WHERE state='PENDING'").all()},
   {role:"keeper",rows:k.prepare("SELECT signature,context,height,state FROM attempts WHERE state='PENDING'").all()}
  ];
- emit("DARDO_V4_RENEWAL_JOURNALS",{expiredAt:owner.expiresAt,oracle:oracleStats,owner:ownerStats,keeper:keeperStats,unresolved:Object.fromEntries(groups.map(g=>[g.role,g.rows.length])),chainWrites:0,journalWrites:0});
+ emit("DARDO_V4_RENEWAL_JOURNALS",{expiredAt:owner.expiresAt,leaseExpired:owner.expiresAt<=Date.now(),oracle:oracleStats,owner:ownerStats,keeper:keeperStats,unresolved:Object.fromEntries(groups.map(g=>[g.role,g.rows.length])),chainWrites:0,journalWrites:0});
  phase="devnet";
  governor=configuredGovernor();req(governor?.status().open,"Shared Helius budget required");
  const rpc=helius("devnet");await requireCluster(rpc);const c=rpc.connection;
@@ -66,7 +67,7 @@ try{
   const candidates=await discoverHybridCandidates({connection:c,coder,registry:m,minContextSlot:pin.context});
   const s=await readHybridSnapshot({connection:c,coder,rents,registry:m,...candidates,minContextSlot:Math.max(pin.context,candidates.minContextSlot??0)});
   const p=oracle.markets.find(x=>x.mint===String(m.mint));
-  markets.push({mint:String(m.mint),context:s.context,slot:s.slot,status:s.oracle.status,sourceCap:s.sourceCap,entryAllowed:s.riskV2.entryAllowed,policyMatches:s.riskV2.evidenceHash===p.evidenceHash,policyExpiresAtSlot:s.riskV2.expiresAtSlot,capital:s.capital,reserved:s.reserved,locked:s.locked,longOi:s.longOi,shortOi:s.shortOi,orders:s.orders.length,positions:s.positions.length,pairs:s.pairs.length,flat:[s.reserved,s.locked,s.longOi,s.shortOi].every(x=>x===0n)&&!s.orders.length&&!s.positions.length&&!s.pairs.length});
+  markets.push({mint:String(m.mint),context:s.context,slot:s.slot,status:s.oracle.status,feedHistory:s.feedHistory??null,sourceCap:s.sourceCap,entryAllowed:s.riskV2.entryAllowed,policyMatches:s.riskV2.evidenceHash===p.evidenceHash,policyExpiresAtSlot:s.riskV2.expiresAtSlot,capital:s.capital,reserved:s.reserved,locked:s.locked,longOi:s.longOi,shortOi:s.shortOi,orders:s.orders.length,positions:s.positions.length,pairs:s.pairs.length,flat:[s.reserved,s.locked,s.longOi,s.shortOi].every(x=>x===0n)&&!s.orders.length&&!s.positions.length&&!s.pairs.length});
  }
  const balances=await c.getMultipleAccountsInfoAndContext([new PublicKey(APPROVED.oracle),new PublicKey(APPROVED.keeper)],{commitment:"finalized",minContextSlot:pin.context});
  req(balances.context.slot>=pin.context&&balances.value.length===2&&balances.value.every(x=>Number.isSafeInteger(x?.lamports)),"Worker balances unavailable");
