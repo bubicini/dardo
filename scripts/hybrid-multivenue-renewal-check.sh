@@ -5,7 +5,8 @@ set -euo pipefail
 set +x
 umask 077
 cd "$(git rev-parse --show-toplevel)"
-[[ $# -eq 0 && "${CODESPACES:-}" == true ]]
+[[ "${CODESPACES:-}" == true && ( $# -eq 0 || ( $# -eq 1 && "${1:-}" == --recovery-read-only ) ) ]]
+RECOVERY_ONLY="${1:-}"
 test -z "${VERCEL:-}"
 export NODE_USE_ENV_PROXY=1 DARDO_HELIUS_BUDGET_DB="/workspaces/dardo-gate5e/.dardo-data/helius.sqlite"
 test -f "$DARDO_HELIUS_BUDGET_DB"
@@ -22,7 +23,7 @@ exec 8< "$CUSTODY/hybrid-keeper-runtime-v1"; flock -n 8
 exec 6< "$CUSTODY/hybrid-owner-runtime-v1"; flock -n 6
 exec 7< "$RELEASE"; flock -n 7
 exec 5< "$ROOT"; flock -n 5
-node --experimental-strip-types --input-type=module - "$ROOT" <<'NODE'
+node --experimental-strip-types --input-type=module - "$ROOT" "$RECOVERY_ONLY" <<'NODE'
 import {DatabaseSync} from "node:sqlite";
 import {lstatSync,readFileSync} from "node:fs";
 import {join} from "node:path";
@@ -58,8 +59,20 @@ try{
  ];
  emit("DARDO_V4_RENEWAL_JOURNALS",{expiredAt:owner.expiresAt,leaseExpired:owner.expiresAt<=Date.now(),oracle:oracleStats,owner:ownerStats,keeper:keeperStats,unresolved:Object.fromEntries(groups.map(g=>[g.role,g.rows.length])),chainWrites:0,journalWrites:0});
  phase="devnet";
- governor=configuredGovernor();req(governor?.status().open,"Shared Helius budget required");
- const rpc=helius("devnet");await requireCluster(rpc);const c=rpc.connection;
+ governor=configuredGovernor();const budget=governor?.status();
+ req(budget,"Shared Helius governor unavailable");
+ const recovery=process.argv[3]==="--recovery-read-only";
+ emit("DARDO_V4_HELIUS_BUDGET",{...budget,recoveryReadOnly:recovery,executionAuthorized:false});
+ // A forecast block must not prevent bounded critical safety reads when
+ // actual credits remain. Keep the ordinary execution/renewal gate intact.
+ req(budget.open||(recovery&&budget.active&&budget.remaining>=110000),"Shared Helius budget required");
+ const rpc=helius("devnet");await requireCluster(rpc);
+ const methods=new Set(["getAccountInfoAndContext","getAccountInfo","getMultipleAccountsInfoAndContext","getProgramAccounts","getMinimumBalanceForRentExemption","getSlot","getBlockHeight","getSignatureStatuses","getTransaction","getGenesisHash"]);
+ let calls=0;
+ const c=recovery?new Proxy(rpc.connection,{get(target,key){
+  if(typeof key!=="string"||!methods.has(key))throw Error("Recovery read method not allowed");
+  return (...args)=>{req(++calls<=128&&governor.status().remaining>=101000,"Recovery read budget exhausted");return target[key](...args);};
+ }}):rpc.connection;
  const pin=await verifyHybridMultivenueDeployment(c,manifest.deployment);
  const rents=new Map();for(const n of hybridRentSizes)rents.set(n,BigInt(await c.getMinimumBalanceForRentExemption(n,"confirmed")));
  const markets=[];
@@ -84,9 +97,11 @@ try{
    req(r.value.length===g.rows.length,"Receipt count mismatch");
    for(const [i,row] of g.rows.entries()){
     const x=r.value[i];req(r.context.slot>=row.context,"Receipt context unavailable");
-    if(x?.confirmationStatus==="finalized"&&x.confirmations===null&&x.slot>=row.context&&Object.hasOwn(x,"err"))counts[x.err===null?"finalizedOK":"finalizedError"]++;
-    else if(x===null&&height>row.height)counts.expiredUnresolved++;
-    else counts.pending++;
+    let outcome="pending";
+    if(x?.confirmationStatus==="finalized"&&x.confirmations===null&&x.slot>=row.context&&Object.hasOwn(x,"err"))outcome=x.err===null?"finalizedOK":"finalizedError";
+    else if(x===null&&height>row.height)outcome="expiredUnresolved";
+    counts[outcome]++;
+    if(recovery)emit("DARDO_V4_RECOVERY_RECEIPT_DETAIL",{role:g.role,signature:row.signature,journalState:row.state,outcome,receiptSlot:x?.slot??null,context:r.context.slot,lastValidBlockHeight:row.height,finalizedHeight:height,readOnly:true});
    }
   }
   emit("DARDO_V4_RENEWAL_RECEIPTS",{role:g.role,...counts,readOnly:true});
