@@ -192,7 +192,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
         if(instance.execution&&quote.absolute&&result.review.legs.length===1&&result.review.legs[0].kind==="vault"&&!result.review.legs[0].coClose){
           setStatus("Approve in your wallet · maximum debit "+showSol(result.review.maxWalletDebit)+". Includes rent and network fee.");
           const sent=await instance.execution.signAndSubmit({review:result,acceptedDigest:result.digest,acceptCoClose:false,acceptExecution:true,signWire:instance.adapter.signWire});
-          if(live()){setReceipt(sent.receipt);setReceiptChecked(true);inventoryAtRef.current=0;setInventoryAt(0);setStatus("Checking transaction confirmation…");setNotice({text:sent.receipt.state==="PENDING_UNKNOWN"?"Submission uncertain · checking receipt":"Checking transaction confirmation…",error:sent.receipt.state==="PENDING_UNKNOWN",signature:sent.receipt.signature});}
+          if(live()){setReceipt(sent.receipt);setReceiptChecked(true);inventoryAtRef.current=0;setInventoryAt(0);setStatus(sent.receipt.state==="PENDING_UNKNOWN"?"Submission status uncertain · checking receipt.":"Checking transaction confirmation…");setNotice({text:sent.receipt.state==="PENDING_UNKNOWN"?"Submission uncertain · checking receipt":"Checking transaction confirmation…",error:sent.receipt.state==="PENDING_UNKNOWN",signature:sent.receipt.signature});}
         }else setReview(result);
       } else if (action === "inventory") {
         if (!authenticated) return;
@@ -203,7 +203,12 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
         if (!authenticated || !request || unresolved) return;
         clearReview();
         const result = await (instance.execution?.prepareExecution ?? instance.client.prepare)(request);
-        if (live()) {setMakerOpen(false);setTarget(null);setLifecycleReview(result);}
+        if(!live())return;
+        if(instance.execution&&request.action==="close-position"&&result.review.action==="close-position"&&!result.review.coClose){
+          setTarget(null);setStatus("Approve close in your wallet · minimum payout "+showSol(request.minPayout)+".");
+          const sent=await instance.execution.signAndSubmit({review:result,acceptedDigest:result.digest,acceptCoClose:false,acceptExecution:true,signWire:instance.adapter.signWire});
+          if(live()){setReceipt(sent.receipt);setReceiptChecked(true);inventoryAtRef.current=0;setInventoryAt(0);setNotice({text:sent.receipt.state==="PENDING_UNKNOWN"?"Submission uncertain · checking receipt":"Checking close confirmation…",error:sent.receipt.state==="PENDING_UNKNOWN",signature:sent.receipt.signature});}
+        }else {setMakerOpen(false);setTarget(null);setLifecycleReview(result);}
       } else if (action === "sign") {
         if (!activeReview || expired || !accepted || (requiresCoClose && !coClose) || unresolved || (allowExecution && !executionConsent)) return;
         const input = { review:activeReview, acceptedDigest: activeReview.digest, acceptCoClose: coClose, signWire: instance.adapter.signWire };
@@ -218,7 +223,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
         clearReview(); setInventory(null); setTarget(null); setSessionExpiry(0); setReceiptChecked(false); setReceipt(null); await instance.adapter.logout();
       }
     } catch (error) {
-      if (live()) { clearReview(); if(instance.execution?.pendingReview() || (allowExecution && action==="receipt")){setReceiptChecked(false);setStatus("Submission status unresolved. Check receipt before continuing; do not resend.");setNotice({text:"Checking previous transaction · do not resend",error:true});}else if(action==="prepare"){inventoryAtRef.current=0;setInventoryAt(0);const message=error instanceof Error&&error.message==="Market or review changed. No transaction sent."?error.message:"Trade not sent · market or wallet review unavailable.";setStatus(message);setNotice({text:message,error:true});}else setStatus("Private review unavailable. Check the wallet, deployment and market eligibility, then review again."); }
+      if (live()) { clearReview(); if(instance.execution?.pendingReview() || (allowExecution && action==="receipt")){setReceiptChecked(false);setStatus("Submission status unresolved. Check receipt before continuing; do not resend.");setNotice({text:"Checking previous transaction · do not resend",error:true});}else if(action==="prepare"||action==="lifecycle"){inventoryAtRef.current=0;setInventoryAt(0);const message=error instanceof Error&&error.message==="Market or review changed. No transaction sent."?error.message:"Trade not sent · market or wallet review unavailable.";setStatus(message);setNotice({text:message,error:true});}else setStatus("Private review unavailable. Check the wallet, deployment and market eligibility, then review again."); }
     } finally { actionInFlight.current=false;if (live()) setBusy(false); }
   }
   const frozen = busy || disabled;
@@ -279,7 +284,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
             <p className="detail-note">{target.side.toUpperCase()} · {target.leverage}× · {showSol(target.notional)}</p>
             {target.kind!=="order"&&<label className="field">Minimum payout · SOL<input inputMode="decimal" placeholder="Enter minimum (0 allowed)" value={minimumPayout} disabled={frozen} onChange={e=>{clearReview();setMinimumPayout(e.target.value);}}/></label>}
             {target.kind==="pair"&&<label className="hybrid-consent"><input type="checkbox" checked={initialConsent} disabled={frozen} onChange={e=>{clearReview();setInitialConsent(e.target.checked);}}/>I understand this closes both legs.</label>}
-            <button type="button" disabled={tradeFrozen||(target.kind!=="order"&&!validDecimal(minimumPayout,payout))||(target.kind==="pair"&&!initialConsent)} onClick={reviewTarget}>Review selected action</button>
+            <button type="button" disabled={tradeFrozen||(target.kind!=="order"&&!validDecimal(minimumPayout,payout))||(target.kind==="pair"&&!initialConsent)} onClick={reviewTarget}>{allowExecution&&target.kind==="position"?"Close position":"Review selected action"}</button>
           </div>}
           {lifecycleReview&&<div className="quote hybrid-reviewed" aria-label="Exact lifecycle review">
             <span className="muted tiny">{expired?"Expired":Math.max(0,Math.ceil((lifecycleReview.expiresAt-clock)/1000))+"s"}</span>
