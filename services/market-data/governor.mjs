@@ -88,7 +88,8 @@ export function governorAt(path, cycle = cycleDefault, clock = Date.now) {
   }
 
   return {
-    take(method, params, priority = 1) {
+    take(method, params, priority = 1, rateCeiling = limits.rpc) {
+      if (!Number.isSafeInteger(rateCeiling) || rateCeiling < 1 || rateCeiling > limits.rpc) throw new Error("Invalid RPC rate ceiling");
       const now = clock();
       return atomic(() => {
         const [kind, credits] = charge(method, params);
@@ -98,7 +99,7 @@ export function governorAt(path, cycle = cycleDefault, clock = Date.now) {
         expire.run(now - 1000);
         const byCategory = Object.fromEntries(counts.all().map(row => [row.category, row.n]));
         const all = Object.values(byCategory).reduce((total, n) => total + n, 0);
-        if (all >= (priority >= 2 ? 32 : limits.rpc) || (kind !== "rpc" && (byCategory[kind] ?? 0) >= limits[kind])) return "rate_budget";
+        if (all >= Math.min(rateCeiling, priority >= 2 ? 32 : limits.rpc) || (kind !== "rpc" && (byCategory[kind] ?? 0) >= limits[kind])) return "rate_budget";
         reserve.run(now, kind);
         add.run(cycle.start, Math.floor(now / minute) * minute, priority, 1, credits, 0);
         return null;
