@@ -92,7 +92,7 @@ export function createPrivateHybridHttp({gateway,authenticate,origin,now=Date.no
    if(typeof body.id!=="string"||!ID.test(body.id))return fail(400,"INVALID_BODY");
    const entry=pending.get(body.id);
    if(!entry||entry.id!==identity.id||entry.owner!==identity.owner||entry.execute!==execute){
-    if(execute&&recoverable&&issued.get(body.id)?.owner===identity.owner&&!ownerSubmitting(identity.owner)&&!gateway.hasReceipt(identity.owner,body.id))return fail(409,"PRE_SEND_REJECTED");
+    if(execute&&recoverable&&issued.get(body.id)?.owner===identity.owner&&!ownerSubmitting(identity.owner)&&!gateway.hasReceipt(identity.owner,body.id)){pending.delete(body.id);return fail(409,"PRE_SEND_REJECTED");}
     return fail(404,"REVIEW_NOT_FOUND");
    }
    if(execute&&recoverable&&ownerSubmitting(identity.owner))return fail(409,"SUBMISSION_IN_PROGRESS");
