@@ -1,0 +1,122 @@
+// One explicit expired V4 lease transition. No signer, chain writes, budget reset,
+// or automatic extension. Caller holds all private supervisor custody locks.
+import {DatabaseSync} from "node:sqlite";
+import {lstatSync,readFileSync,openSync,closeSync,writeFileSync,fsyncSync,renameSync,existsSync} from "node:fs";
+import {join} from "node:path";
+import {homedir} from "node:os";
+import {randomBytes} from "node:crypto";
+import {createInterface} from "node:readline/promises";
+import {PublicKey} from "@solana/web3.js";
+import {parseHybridMultivenueManifest} from "./manifest.mjs";
+import {parseMultivenueOracleApproval,sha256} from "./multivenue-oracle-policy.mjs";
+import {configHash} from "./keeper-execution.mjs";
+import {verifyHybridMultivenueDeployment} from "./review-gateway.mjs";
+import {candidateMultivenueCoder,readHybridSnapshot,hybridRentSizes,discoverHybridCandidates} from "./snapshot.mjs";
+import {helius,requireCluster} from "../live/runtime.mjs";
+import {configuredGovernor} from "../market-data/governor.mjs";
+import {APPROVED} from "../deploy/manifest.mjs";
+const req=(v,m)=>{if(!v)throw Error(m)},safe=v=>Number.isSafeInteger(v)&&v>=0;
+const json=v=>JSON.stringify(v,(_,x)=>typeof x==="bigint"?String(x):x);
+const emit=(kind,v)=>console.log(json({kind,...v}));
+const root=join(homedir(),".dardo-custody","hybrid-multivenue-release-v1","runtime-v4");
+const names={oracle:"oracle-approval.json",owner:"owner-approval.json",keeper:"keeper-approval.json"};
+function priv(p,dir=false){const s=lstatSync(p);req((dir?s.isDirectory():s.isFile())&&s.uid===process.getuid()&&(s.mode&511)===(dir?448:384),"Private custody permissions");return p;}
+const bytes=n=>readFileSync(priv(join(root,n))),read=n=>JSON.parse(bytes(n));
+function syncDir(){const fd=openSync(root,"r");try{fsyncSync(fd);}finally{closeSync(fd);}}
+function save(n,v){const fd=openSync(join(root,n),"wx",0o600);try{writeFileSync(fd,json(v));fsyncSync(fd);}finally{closeSync(fd);}syncDir();}
+function replace(n,v){const tmp=n+"-"+randomBytes(8).toString("hex")+".tmp";save(tmp,v);renameSync(join(root,tmp),join(root,n));syncDir();}
+const lease=x=>({id:x.id,expiresAt:x.expiresAt,maxAttempts:x.maxAttempts});
+const keeperLease=x=>({id:x.id,mode:x.mode,expiresAt:x.expiresAt,budgetLamports:x.budgetLamports});
+function hashes(plan,manifest,manifestSha){
+ const a=parseMultivenueOracleApproval(plan.oracle,manifest,manifestSha,plan.owner.id,plan.oracle.expiresAt-1);
+ const o=lease(plan.owner),k=keeperLease(plan.keeper);
+ const marketPins=manifest.markets.map(m=>json(m)).sort();
+ return {
+  oracle:sha256(json({approval:a,actor:APPROVED.oracle,deployment:manifest.deployment})),
+  owner:sha256(json({id:o.id,expiresAt:o.expiresAt,maxAttempts:o.maxAttempts,owners:[...manifest.allowedOwners].sort(),pin:{...manifest.deployment},revision:4,markets:manifest.markets.map(m=>String(m.mint)).sort(),marketPins})),
+  keeper:configHash(manifest,new PublicKey(APPROVED.keeper),k)
+ };
+}
+let governor,db,phase="preflight";
+async function main(){
+ req(process.argv.length===2&&process.stdin.isTTY&&process.env.DARDO_HYBRID_MULTIVENUE_HEALTH===root,"Interactive private renewal required");
+ priv(root,true);
+ const origin=process.env.DARDO_HYBRID_ORIGIN;
+ req(process.env.CODESPACES==="true"&&/^[a-z0-9-]+$/.test(process.env.CODESPACE_NAME??"")&&origin==="https://"+process.env.CODESPACE_NAME+"-3000.app.github.dev","Private Codespaces origin required");
+ const mb=bytes("manifest.json"),manifestSha=sha256(mb),manifest=parseHybridMultivenueManifest(JSON.parse(mb)),coder=candidateMultivenueCoder(bytes("adaptive_perps.json"));
+ const old=read("operational-plan.json");
+ req(old.version===1&&Object.entries(names).every(([role,n])=>bytes(n).equals(Buffer.from(json(old[role])))),"Prior approval mismatch; inspect preserved renewal record");
+ req(old.owner.origin===origin&&old.owner.mode==="devnet-multivenue-owner-execution"&&old.owner.manifestSha===manifestSha&&old.owner.journalPath===join(root,"owner.sqlite")&&old.owner.maxAttempts===16&&old.keeper.mode==="devnet-multivenue-keeper-execution"&&old.keeper.manifestSha===manifestSha&&old.keeper.ownerApprovalId===old.owner.id&&old.keeper.budgetLamports===2000000&&old.oracle.expiresAt===old.owner.expiresAt&&old.owner.expiresAt===old.keeper.expiresAt&&old.owner.expiresAt<=Date.now(),"Expired matching V4 approval required");
+ req(manifest.markets.length===3&&manifest.markets.every(m=>String(m.primary.publisher)===APPROVED.oracle),"Approved worker scope required");
+ const record="renewal-"+old.owner.id+".json";
+ req(!existsSync(join(root,record)),"Existing renewal record; manual recovery required, do not reset");
+ const previous=hashes(old,manifest,manifestSha);
+ phase="journals";
+ db=new DatabaseSync(priv(join(root,"oracle.sqlite")));
+ db.prepare("ATTACH DATABASE ? AS ownerdb").run(priv(join(root,"owner.sqlite")));
+ db.prepare("ATTACH DATABASE ? AS keeperdb").run(priv(join(root,"keeper.sqlite")));
+ db.exec("PRAGMA busy_timeout=1000;");
+ for(const schema of ["main","ownerdb","keeperdb"]){
+  req(db.prepare("PRAGMA "+schema+".journal_mode").get().journal_mode==="delete","Rollback journal mode required");
+  db.exec("PRAGMA "+schema+".synchronous=FULL");
+ }
+ function stats(){
+  const o=db.prepare("SELECT count(*) attempts,coalesce(sum(fee),0) fees FROM main.attempts").get(),w=db.prepare("SELECT count(*) attempts FROM ownerdb.receipts").get(),k=db.prepare("SELECT count(*) attempts,coalesce(sum(reserved),0) reserved FROM keeperdb.attempts").get();
+  req(!db.prepare("SELECT 1 FROM main.attempts WHERE state IN ('PENDING','CONFIRMED','FAILED') AND signature NOT IN (SELECT signature FROM main.nonexecuted) LIMIT 1").get()&&!db.prepare("SELECT 1 FROM ownerdb.receipts WHERE state='PENDING' LIMIT 1").get()&&!db.prepare("SELECT 1 FROM keeperdb.attempts WHERE state='PENDING' LIMIT 1").get(),"Unresolved journal rows");
+  req(safe(o.attempts)&&o.fees===o.attempts*10000&&o.attempts<=old.oracle.maxWrites&&o.fees<=old.oracle.budgetLamports&&w.attempts===0&&k.attempts===0&&k.reserved===0,"Initial no-trade renewal only");
+  return {oracle:o,owner:w,keeper:k};
+ }
+ function verifyPrevious(){
+  req(db.prepare("SELECT hash FROM main.config").get()?.hash===previous.oracle&&db.prepare("SELECT hash FROM ownerdb.policy").get()?.hash===previous.owner,"Prior journal hash mismatch");
+  const k=db.prepare("SELECT hash,budget FROM keeperdb.approval WHERE id=1").get();
+  req(k?.hash===previous.keeper&&k.budget===old.keeper.budgetLamports,"Prior keeper hash mismatch");
+ }
+ verifyPrevious();const baseline=stats();
+ phase="devnet";
+ governor=configuredGovernor();req(governor?.status().open,"Shared Helius budget required");
+ const rpc=helius("devnet");await requireCluster(rpc);const c=rpc.connection,pin=await verifyHybridMultivenueDeployment(c,manifest.deployment);
+ const rents=new Map();for(const n of hybridRentSizes)rents.set(n,BigInt(await c.getMinimumBalanceForRentExemption(n,"confirmed")));
+ const markets=[];
+ for(const m of manifest.markets){
+  const found=await discoverHybridCandidates({connection:c,coder,registry:m,minContextSlot:pin.context});
+  const s=await readHybridSnapshot({connection:c,coder,rents,registry:m,...found,minContextSlot:Math.max(pin.context,found.minContextSlot??0)});
+  const p=old.oracle.markets.find(x=>x.mint===String(m.mint));
+  req(s.active&&s.riskV2.entryAllowed===true&&s.riskV2.evidenceHash===p.evidenceHash&&s.riskV2.expiresAtSlot>s.slot+5000n&&s.bookCap===100&&s.capital===51000000000n&&[s.reserved,s.locked,s.longOi,s.shortOi,s.paired,s.bucketReserved].every(x=>x===0n)&&!s.orders.length&&!s.positions.length&&!s.pairs.length,"Current flat market and policy required");
+  markets.push({mint:String(m.mint),status:s.oracle.status,sourceCap:s.sourceCap,slot:s.slot});
+ }
+ const balances=await c.getMultipleAccountsInfoAndContext([new PublicKey(APPROVED.oracle),new PublicKey(APPROVED.keeper)],{commitment:"finalized",minContextSlot:pin.context});
+ req(balances.context.slot>=pin.context&&balances.value.length===2&&balances.value.every(x=>safe(x?.lamports)),"Worker balances unavailable");
+ const [oracleBalance,keeperBalance]=balances.value.map(x=>x.lamports);
+ // Keep 0.0001 SOL extra for balance/context variation. Absolute historical cap unchanged.
+ const extra=Math.min(2400-baseline.oracle.attempts,Math.floor((oracleBalance-20100000)/10000));
+ const duration=Math.min(1800000,Math.floor(extra/3)*5000-60000);
+ req(extra>=240&&duration>=600000&&keeperBalance>=12000000,"Insufficient warmup and exit window");
+ const offeredAt=Date.now();
+ emit("DARDO_V4_RENEWAL_OFFER",{markets,baseline,oracleBalance,keeperBalance,additionalWrites:extra,durationSeconds:duration/1000,openingCutoffSeconds:duration/1000-180,ownerAttempts:16,keeperBudgetLamports:2000000,chainWrites:0,devnetOnly:true});
+ const rl=createInterface({input:process.stdin,output:process.stdout});
+ try{req(await rl.question("Verify port 3000 PRIVATE. Type RENEW_V4_PRIVATE_DEVNET: ")==="RENEW_V4_PRIVATE_DEVNET","Approval declined");}finally{rl.close();}
+ req(Date.now()-offeredAt<60000,"Offer expired; rerun inspection");
+ const expiresAt=Date.now()+duration,id=randomBytes(32).toString("hex");
+ const plan={version:1,previous:old.oracle,oracle:{...old.oracle,ownerApprovalId:id,expiresAt,maxWrites:baseline.oracle.attempts+extra,budgetLamports:baseline.oracle.fees+extra*10000},owner:{...old.owner,id,expiresAt},keeper:{...old.keeper,ownerApprovalId:id,id:randomBytes(32).toString("hex"),expiresAt},baseline:baseline.oracle};
+ const next=hashes(plan,manifest,manifestSha);
+ parseMultivenueOracleApproval(plan.oracle,manifest,manifestSha,id);
+ phase="durable-renewal";
+ // Save both plans first. If interrupted, fail closed rather than issue a new lease.
+ save(record,{version:1,old,plan,previous,next,baseline});
+ db.exec("BEGIN IMMEDIATE");
+ try{
+  verifyPrevious();req(json(stats())===json(baseline),"Journal changed");
+  db.exec("CREATE TABLE IF NOT EXISTS main.lease_transitions(previous_hash TEXT PRIMARY KEY,next_hash TEXT NOT NULL,plan_sha TEXT NOT NULL)");
+  db.prepare("INSERT INTO main.lease_transitions VALUES(?,?,?)").run(previous.oracle,next.oracle,sha256(json(plan)));
+  req(db.prepare("UPDATE main.config SET hash=? WHERE hash=?").run(next.oracle,previous.oracle).changes===1,"Oracle transition");
+  req(db.prepare("UPDATE ownerdb.policy SET hash=? WHERE hash=?").run(next.owner,previous.owner).changes===1,"Owner transition");
+  req(db.prepare("UPDATE keeperdb.approval SET hash=? WHERE id=1 AND hash=?").run(next.keeper,previous.keeper).changes===1,"Keeper transition");
+  db.exec("COMMIT");
+ }catch(e){db.exec("ROLLBACK");throw e;}
+ db.close();db=null;
+ // New identity fences all old readiness files. Plan is published last.
+ for(const [role,n] of Object.entries(names))replace(n,plan[role]);
+ replace("operational-plan.json",plan);
+ emit("DARDO_V4_RENEWAL_PREPARED",{expiresAt,openingCutoff:expiresAt-180000,baseline,oracleRemainingWrites:extra,chainWrites:0,journalsPreserved:true,devnetOnly:true});
+}
+main().catch(e=>{emit("DARDO_V4_RENEWAL_BLOCKED",{phase,reason:/^[A-Za-z0-9 :_-]{1,120}$/.test(e?.message??"")?e.message:"rpc-or-artifact-unavailable",executionAuthorized:false});process.exitCode=1;}).finally(()=>{db?.close();governor?.close();});
