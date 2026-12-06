@@ -295,8 +295,17 @@ pub fn authorize_hybrid_single_source(ctx:Context<AuthorizeHybridSingleSource>,e
     let amm=pubkey!("pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA");
     let creator=Pubkey::find_program_address(&[b"pool-authority",a.market.base_mint.as_ref()],&pump).0;
     let pool=Pubkey::find_program_address(&[b"pool",&0u16.to_le_bytes(),creator.as_ref(),a.market.base_mint.as_ref(),SOL_QUOTE.as_ref()],&amm).0;
+    let canonical_pump=a.source.source_program==amm && a.source.pool==pool;
+    // External Mainnet accounts cannot be inspected by a Devnet program.
+    // Scope this experiment to the previously identified SOL pair. The two
+    // governance signers still attest to source/economic evidence. This is
+    // not a proof of deployed DLMM code, pool lineage or fair market price.
+    let reviewed_dlmm_scope=cfg!(feature="hybrid-multivenue-candidate") &&
+        a.market.base_mint==pubkey!("6GmAFSYs4gk3FDao5FzzySQpPZaWsa4rUJHacpMpUNgx") &&
+        a.source.source_program==pubkey!("LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo") &&
+        a.source.pool==pubkey!("zxTpi4BtaWX3mgdAPoezkMD1hxx8CdeCfrqXMWvSCLX");
     require!(a.source.version==1 && a.source.network==SourceNetwork::Mainnet &&
-        a.source.source_program==amm && a.source.pool==pool,CustodyError::RiskLimit);
+        (canonical_pump || reviewed_dlmm_scope),CustodyError::RiskLimit);
     let p=priced(&a.feed.to_account_info(),&a.book,true,None)?;
     require!(p.matches_single_publisher(a.source.publisher) && p.depth>=limits.min_depth &&
         p.age>=limits.min_age,CustodyError::RiskLimit);
