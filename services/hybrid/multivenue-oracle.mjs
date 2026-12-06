@@ -138,8 +138,14 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
   req(!busy,"Oracle already running");busy=true;
   try{
    signal.throwIfAborted();arm();if(!recoverNonexecuted)req(!failures(),"Oracle failed receipt");
-   const pin=await verifyHybridMultivenueDeployment(connection,manifest.deployment);
-   await reconcile();req(!failures(),"Oracle failed receipt unresolved");const batch=await readSources();
+   // Independent reads and receipt reconciliation can overlap. All must finish
+   // successfully before any signing; never publish a partial result.
+   const started=now();
+   const checks=await Promise.allSettled([verifyHybridMultivenueDeployment(connection,manifest.deployment),reconcile(),readSources()]);
+   for(const x of checks)if(x.status==="rejected")throw x.reason;
+   const pin=checks[0].value,batch=checks[2].value;
+   req(!failures(),"Oracle failed receipt unresolved");
+   const sourceMillis=now()-started;
    req(batch?.sourceRevisionMatched===true&&batch.executionAuthorized===false&&Array.isArray(batch.rows)&&batch.rows.length<=4&&new Set(batch.rows.map(r=>r.mint)).size===batch.rows.length&&batch.rows.every(r=>r.sourceSlot===batch.slot&&r.timestamp===batch.time),"Unverified source batch");
    const settled=await Promise.allSettled(manifest.markets.map(m=>publish(m,batch.rows.find(r=>r.mint===String(m.mint)),pin,signal)));
    const results=settled.map((x,i)=>x.status==="fulfilled"?x.value:{mint:String(manifest.markets[i].mint),state:"blocked",reason:/^[A-Za-z0-9 :_-]{1,100}$/.test(x.reason?.message??"")?x.reason.message:"rpc-or-observation-unavailable"});
@@ -157,7 +163,8 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
     }));
     return {results,feeds,markets:manifest.markets.map(m=>({mint:String(m.mint),evidenceHash:approval.markets.find(p=>p.mint===String(m.mint)).evidenceHash,ready:false})),journal:stats(),executionAuthorized:false};
    }
-   return {results,markets:await readiness(pin,results),journal:stats(),executionAuthorized:false};
+   const publishedMillis=now()-started,markets=await readiness(pin,results);
+   return {results,markets,journal:stats(),timing:{sourceMillis,publishedMillis,readinessMillis:now()-started-publishedMillis},executionAuthorized:false};
   }finally{busy=false;}
  },close(){req(!busy,"Oracle busy");db.close();}});
 }
