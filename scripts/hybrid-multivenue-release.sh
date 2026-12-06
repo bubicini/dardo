@@ -4,7 +4,7 @@ set +x
 umask 077
 cd "$(git rev-parse --show-toplevel)"
 [[ $# -eq 1 ]]
-case "$1" in --plan|--stage|--upgrade|--reconcile) ;; *) exit 2;; esac
+case "$1" in --plan|--stage|--resume-stage|--upgrade|--reconcile) ;; *) exit 2;; esac
 ACTIVE=/workspaces/dardo-gate5e
 export NODE_USE_ENV_PROXY=1 DARDO_HELIUS_BUDGET_DB="$ACTIVE/.dardo-data/helius.sqlite"
 test -f "$DARDO_HELIUS_BUDGET_DB"
