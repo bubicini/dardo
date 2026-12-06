@@ -205,7 +205,7 @@ async function main() {
             });
           }
         }
-        if (now >= nextSync && (!browseSeeds.length || [...browse].every(mint=>store.market(mint)))) {
+        if (now >= nextSync) {
           nextSync = now + 12_000;
           if (await source.resolve(TROLL)) {
             const result = await sync(TROLL);
