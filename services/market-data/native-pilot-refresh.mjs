@@ -12,23 +12,38 @@ export function boundedNativeRefreshGovernor(governor,{allowed,clock=Date.now,ma
   return deny;
  },report:()=>({calls,maxCalls,elapsedMillis:Math.max(0,clock()-start),maxMillis})});
 }
-export async function refreshNativeMarkets({source,store,mints,budget}){
+// Fair, bounded rounds. A successful source call commits its cursor atomically.
+// A failed or non-advancing page is never retried in the same invocation.
+export async function refreshNativeMarkets({source,store,mints,budget,maxRounds=12}){
  req(Array.isArray(mints)&&mints.length===3&&new Set(mints).size===3&&mints.every(m=>typeof m==="string"&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(m)),"Invalid native refresh scope");
- const rows=[];
- for(const mint of mints){
-  const before=store.snapshot(mint,"5m");
-  const row={mint,beforeCandles:before?.candles.length??0,afterCandles:before?.candles.length??0,sync:null,backfill:null,reason:null};
-  rows.push(row);
-  if(!budget.open()||budget.remaining()<45){row.reason="maintenance-budget";continue;}
-  // No discovery, no arbitrary address, no historical decoder expansion.
-  if(!store.market(mint)){row.reason="market-not-indexed";continue;}
-  try{
-   row.sync=await source.sync(mint);
-   if(row.sync?.caughtUp&&budget.open()&&budget.remaining()>=45)row.backfill=await source.backfill(mint)??null;
-  }catch(error){const reason=String(error?.message??"");row.reason=/^[a-z0-9_-]{1,100}$/.test(reason)?reason:"native-refresh-unavailable";}
-  const after=store.snapshot(mint,"5m");
+ req(Number.isSafeInteger(maxRounds)&&maxRounds>=1&&maxRounds<=12,"Invalid maintenance rounds");
+ const rows=mints.map(mint=>{const before=store.snapshot(mint,"5m");return {mint,beforeCandles:before?.candles.length??0,afterCandles:before?.candles.length??0,sync:null,backfill:null,syncPages:0,historyPages:0,events:0,phase:store.market(mint)?"sync":"done",reason:store.market(mint)?null:"market-not-indexed"};});
+ const cursor=(mint,phase)=>JSON.stringify(store.get(`${phase==="sync"?"sync":"backfill"}:${mint}`)??null);
+ for(let round=0;round<maxRounds;round++){
+  if(!rows.some(r=>r.phase!=="done"))break;
+  for(const row of rows){
+   if(row.phase==="done")continue;
+   if(!budget.open()||budget.remaining()<45){row.reason="maintenance-budget";row.phase="done";continue;}
+   const phase=row.phase,before=cursor(row.mint,phase);
+   try{
+    const result=phase==="sync"?await source.sync(row.mint):await source.backfill(row.mint);
+    if(!result){row.reason=phase==="sync"?"sync-unavailable":"history-not-available";row.phase="done";continue;}
+    row[phase==="sync"?"sync":"backfill"]=result;
+    row[phase==="sync"?"syncPages":"historyPages"]++;
+    row.events+=result.events??0;
+    if(phase==="sync"&&result.caughtUp===true){row.phase="backfill";continue;}
+    if(phase==="backfill"&&result.finished===true){row.phase="done";row.reason="reviewed-history-end";continue;}
+    if(cursor(row.mint,phase)===before){row.phase="done";row.reason="cursor-not-advanced";}
+   }catch(error){const reason=String(error?.message??"");row.reason=/^[a-z0-9_-]{1,100}$/.test(reason)?reason:"native-refresh-unavailable";row.phase="done";}
+  }
+ }
+ for(const row of rows){
+  if(row.phase!=="done")row.reason="maintenance-round-limit";
+  const after=store.snapshot(row.mint,"5m");
   row.afterCandles=after?.candles.length??0;
   row.coverage=after?.coverage??null;
+  const state=store.get(`sync:${row.mint}`),history=store.get(`backfill:${row.mint}`);
+  row.progress={headPending:Boolean(state?.flight),historyDone:history?.done===true};
  }
  return {rows,budget:budget.report(),executionAuthorized:false};
 }
