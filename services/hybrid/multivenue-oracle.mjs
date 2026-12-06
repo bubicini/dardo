@@ -14,7 +14,7 @@ import {candidateMultivenueCoder,assessHybridFeed,readHybridSnapshot,hybridRentS
 import {verifyHybridMultivenueDeployment} from "./review-gateway.mjs";
 import {isHybridMultivenueManifest} from "./manifest.mjs";
 import {parseMultivenueOracleApproval,approvedObservation,sha256} from "./multivenue-oracle-policy.mjs";
-import {validateOracleBlock,validateOracleFee} from "./oracle-fee.mjs";
+import {validateOracleBlock,validateOracleFee,OracleQuoteUnavailable} from "./oracle-fee.mjs";
 const req=(x,m)=>{if(!x)throw Error(m)},b=x=>BigInt(x.toString()),bn=x=>new BN(String(x)),safe=x=>Number.isSafeInteger(x)&&x>=0;
 const WSOL=new PublicKey("So11111111111111111111111111111111111111112"),MAX_FEE=10000;
 const pd=(name,...keys)=>PublicKey.findProgramAddressSync([Buffer.from(name),...keys.map(k=>k instanceof PublicKey?k.toBuffer():k)],HYBRID_PROGRAM_ID)[0];
@@ -128,7 +128,11 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
   req(ix.programId.equals(HYBRID_PROGRAM_ID)&&ix.keys.filter(k=>k.isWritable).length===1&&ix.keys.some(k=>k.isWritable&&k.pubkey.equals(s.feedKey)),"Unexpected price instruction");
   const packetStarted=now();
   const block=validateOracleBlock(await connection.getLatestBlockhashAndContext({commitment:"confirmed",minContextSlot:s.context}),s.context),tx=new Transaction({feePayer:s.publisher,recentBlockhash:block.value.blockhash}).add(ix);
-  const fee=await connection.getFeeForMessage(tx.compileMessage(),"confirmed");validateOracleFee(fee,block.context.slot,MAX_FEE);
+  let fee;
+  for(let i=0;;i++){
+   signal.throwIfAborted();arm();fee=await connection.getFeeForMessage(tx.compileMessage(),"confirmed");
+   try{validateOracleFee(fee,block.context.slot,MAX_FEE);break;}catch(e){if(!(e instanceof OracleQuoteUnavailable)||i>=2)throw e;await new Promise(resolve=>setTimeout(resolve,125));}
+  }
   arm();tx.sign(actor);const wire=tx.serialize(),signature=utils.bytes.bs58.encode(tx.signature),packetMillis=now()-packetStarted,simulationStarted=now();
   const sim=await connection.simulateTransaction(VersionedTransaction.deserialize(wire),{sigVerify:true,replaceRecentBlockhash:false,commitment:"confirmed",minContextSlot:fee.context.slot});
   req(safe(sim.context.slot)&&sim.context.slot>=fee.context.slot&&sim.value.err===null,"Oracle simulation rejected");

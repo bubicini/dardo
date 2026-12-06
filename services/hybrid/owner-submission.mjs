@@ -47,7 +47,7 @@ function openSubmission({path,create=false,approval,allowedOwners,deploymentPin,
  function assertReady(owner){armed();req(owners.has(owner),"Owner not approved");req(!pending(owner),"Owner transaction unresolved");req(db.prepare("SELECT count(*) AS n FROM receipts").get().n<lease.maxAttempts,"Owner submission attempt budget exhausted");}
  async function submitReviewed(e){
   e.signal?.throwIfAborted();assertReady(e.owner);
-  req(key(e.mint)&&hex(e.reviewId,48)&&hex(e.digest,64)&&safe(e.context)&&safe(e.lastValidBlockHeight)&&safe(e.deadline)&&now()<e.deadline&&safe(e.networkFee)&&e.networkFee>0&&e.networkFee<=20000&&e.wire instanceof Uint8Array&&e.wire.length<=1232&&e.signature instanceof Uint8Array&&e.signature.length===64,"Invalid reviewed submission");
+  req(key(e.mint)&&hex(e.reviewId,48)&&hex(e.digest,64)&&safe(e.context)&&safe(e.lastValidBlockHeight)&&safe(e.deadline)&&now()<e.deadline&&safe(e.networkFee)&&e.networkFee>0&&e.networkFee<=(multivenue?50000:20000)&&e.wire instanceof Uint8Array&&e.wire.length<=1232&&e.signature instanceof Uint8Array&&e.signature.length===64,"Invalid reviewed submission");
   req(!multivenue||markets.has(e.mint),"Owner market not approved");
   req(JSON.stringify(e.pin)===JSON.stringify(pin),"Owner deployment pin changed");
   const signature=utils.bytes.bs58.encode(e.signature);

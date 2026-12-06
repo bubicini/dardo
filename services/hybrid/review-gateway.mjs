@@ -21,6 +21,7 @@ const int=(v,max=U64_MAX)=>{req(typeof v==="string"&&/^(0|[1-9][0-9]{0,38})$/.te
 const key=v=>{req(typeof v==="string"&&v.length>=32&&v.length<=44,"Invalid key");const k=new PublicKey(v);req(k.toBase58()===v&&!k.equals(PublicKey.default),"Invalid key");return k;};
 const fields=(o,names)=>req(o&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).length===names.length&&names.every(k=>Object.hasOwn(o,k)),"Invalid request fields");
 const TTL=20_000,MAX_REVIEWS=64,COMPUTE_UNITS=400_000,FEE_BUDGET=20_000n;
+const V4_WALLET_FEE_BUDGET=50_000n,V4_PRIORITY_MICROLAMPORTS=100_000;
 // A future owner-approved manifest must pin the exact finalized deployment
 // slot, authority, length and allocation capacity. No pin exists by default.
 export async function verifyHybridDeployment(connection,pin,minContextSlot=0){return verifyDeployment(connection,pin,minContextSlot,HYBRID_ELF_SHA);}
@@ -75,9 +76,9 @@ function intentFor(s,r){
  if(r.action)return {sequence:s.oracle.sequence,expiresAtSlot:s.slot+64n};
  return {nonce:s.traderNonce??0n,sequence:s.oracle.sequence,expiresAtSlot:s.slot+64n,limitPrice:r.limitPrice,maxOpenFee:r.maxTotalOpenFee};
 }
-function planFor(s,r,intent,v2){
+function planFor(s,r,intent,v2,feeBudget=FEE_BUDGET){
  const lifecycle=v2?reviewHybridLifecycleV2:reviewHybridLifecycle,opening=v2?reviewHybridOpeningV2:reviewHybridOpening;
- return r.action?lifecycle(s,r,intent,{networkFeeBudget:FEE_BUDGET}):opening(s,requestFor(r,intent),{networkFeeBudget:FEE_BUDGET});
+ return r.action?lifecycle(s,r,intent,{networkFeeBudget:feeBudget}):opening(s,requestFor(r,intent),{networkFeeBudget:feeBudget});
 }
 function descriptionFor(s,r,plan,intent,v2,release=false){
  const description=r.action?plan.description:describe(s,r,plan,intent);
@@ -105,11 +106,11 @@ function describe(s,r,plan,intent){
   }
   nonce++;return leg;
  });
- return {owner:r.owner.toBase58(),mint:r.mint.toBase58(),market:s.market.toBase58(),mode:s.mode,side:r.side,margin:r.margin,leverage:r.leverage,limitPrice:intent.limitPrice,sequence:intent.sequence,expiresAtSlot:intent.expiresAtSlot,legs,matchedNotional:plan.matchedNotional,vaultNotional:plan.vaultNotional,profitCap:plan.profitCap,openingFees:plan.openingFees,rent:plan.rent,networkFeeBudget:FEE_BUDGET,maxWalletDebit:plan.maxWalletDebit};
+ return {owner:r.owner.toBase58(),mint:r.mint.toBase58(),market:s.market.toBase58(),mode:s.mode,side:r.side,margin:r.margin,leverage:r.leverage,limitPrice:intent.limitPrice,sequence:intent.sequence,expiresAtSlot:intent.expiresAtSlot,legs,matchedNotional:plan.matchedNotional,vaultNotional:plan.vaultNotional,profitCap:plan.profitCap,openingFees:plan.openingFees,rent:plan.rent,networkFeeBudget:plan.networkFeeBudget,maxWalletDebit:plan.maxWalletDebit};
 }
-function compile(owner,blockhash,plan){
+function compile(owner,blockhash,plan,priority=0){
  const tx=new Transaction({feePayer:owner,recentBlockhash:blockhash}).add(
-  ComputeBudgetProgram.setComputeUnitLimit({units:COMPUTE_UNITS}),ComputeBudgetProgram.setComputeUnitPrice({microLamports:0}),...plan.instructions);
+  ComputeBudgetProgram.setComputeUnitLimit({units:COMPUTE_UNITS}),ComputeBudgetProgram.setComputeUnitPrice({microLamports:priority}),...plan.instructions);
  const msg=tx.compileMessage(),unsigned=new VersionedTransaction(msg).serialize();
  req(msg.header.numRequiredSignatures===1&&eq(msg.accountKeys[0],owner)&&unsigned.length<=PACKET_DATA_SIZE,"Invalid reviewed packet");
  return {message:msg,unsigned:Buffer.from(unsigned),bytes:Buffer.from(msg.serialize())};
@@ -125,9 +126,9 @@ function decodeSigned(wire,expected,owner){
  req(verify(null,expected,pub,Buffer.from(tx.signatures[0])),"Invalid wallet signature");
  return tx;
 }
-async function fee(connection,message,context){
+async function fee(connection,message,context,budget=FEE_BUDGET){
  const r=await connection.getFeeForMessage(message,"confirmed");
- req(safeSlot(r.context.slot)&&r.context.slot>=context&&Number.isSafeInteger(r.value)&&r.value>0&&BigInt(r.value)<=FEE_BUDGET,"Network fee unavailable");
+ req(safeSlot(r.context.slot)&&r.context.slot>=context&&Number.isSafeInteger(r.value)&&r.value>0&&BigInt(r.value)<=budget,"Network fee unavailable");
  return BigInt(r.value);
 }
 // readSnapshot is a server-owned callback: it must enforce the reviewed
@@ -212,15 +213,16 @@ function gateway({connection,readSnapshot,deploymentPin,now=Date.now,submitRevie
   const s=await snapshot(r,deployment.context);
   checkOpening(s,r,execute);
   const intent=intentFor(s,r);
-  const plan=planFor(s,r,intent,v2);
+  const walletV4=release===4&&execute,feeBudget=walletV4?V4_WALLET_FEE_BUDGET:FEE_BUDGET,priority=walletV4?V4_PRIORITY_MICROLAMPORTS:0;
+  const plan=planFor(s,r,intent,v2,feeBudget);
   const block=await connection.getLatestBlockhashAndContext({commitment:"confirmed",minContextSlot:s.context});
   req(safeSlot(block.context.slot)&&block.context.slot>=s.context&&safeSlot(block.value.lastValidBlockHeight),"Invalid blockhash context");
-  const packet=compile(r.owner,block.value.blockhash,plan);
-  const networkFee=await fee(connection,packet.message,block.context.slot);
+  const packet=compile(r.owner,block.value.blockhash,plan,priority);
+  const networkFee=await fee(connection,packet.message,block.context.slot,feeBudget);
   const review=descriptionFor(s,r,plan,intent,v2,release),description=json(review),digest=hash(Buffer.concat([Buffer.from(release===4?(execute?"DARDO_HYBRID_MULTIVENUE_EXECUTION_V2\0":"DARDO_HYBRID_MULTIVENUE_REVIEW_V2\0"):release===3?"DARDO_HYBRID_SINGLE_SOURCE_REVIEW_V2\0":release?"DARDO_HYBRID_RELEASE_REVIEW_V2\0":v2?"DARDO_HYBRID_REVIEW_V2\0":execute?"DARDO_HYBRID_EXECUTION_V1\0":"DARDO_HYBRID_REVIEW_V1\0"),Buffer.from(description),packet.bytes]));
   clean();req(reviews.size<MAX_REVIEWS,"Review capacity");
   const id=randomBytes(24).toString("hex"),deadline=now()+TTL;
-  reviews.set(id,{r,intent,description,digest,bytes:packet.bytes,blockhash:block.value.blockhash,lastValidBlockHeight:block.value.lastValidBlockHeight,context:block.context.slot,deadline,networkFee,execute});
+  reviews.set(id,{r,intent,description,digest,bytes:packet.bytes,blockhash:block.value.blockhash,lastValidBlockHeight:block.value.lastValidBlockHeight,context:block.context.slot,deadline,networkFee,execute,feeBudget,priority});
   return {id,digest,expiresAt:deadline,quoteMark:String(s.oracle.mark),review:JSON.parse(description),networkFee:String(networkFee),unsignedWire:packet.unsigned.toString("base64"),executionAuthorized:false,...(execute?{submissionRequested:true}:{})};
  }
  async function validate(body,execute=false){
@@ -240,8 +242,8 @@ function gateway({connection,readSnapshot,deploymentPin,now=Date.now,submitRevie
   checkOpening(s,x.r,execute);
   const height=await connection.getBlockHeight({commitment:"confirmed",minContextSlot:s.context});
   req(safeSlot(height)&&height<=x.lastValidBlockHeight&&now()<x.deadline,"Review expired");
-  const plan=planFor(s,x.r,x.intent,v2);
-  const rebuilt=compile(x.r.owner,x.blockhash,plan);
+  const plan=planFor(s,x.r,x.intent,v2,x.feeBudget);
+  const rebuilt=compile(x.r.owner,x.blockhash,plan,x.priority);
   const freshDescription=descriptionFor(s,x.r,plan,x.intent,v2,release);
   // A V4 independent close authorizes an exact minimum payout and signed
   // instruction, not a frozen indicative PnL. Re-admission above still checks
@@ -249,7 +251,7 @@ function gateway({connection,readSnapshot,deploymentPin,now=Date.now,submitRevie
   const settlementEstimate=({mark,pnl,closeFee,payout,reason,...fixed})=>fixed;
   const sameDescription=release===4&&execute&&x.r.action==="close-position"?json(settlementEstimate(freshDescription))===json(settlementEstimate(JSON.parse(x.description))):json(freshDescription)===x.description;
   req(rebuilt.bytes.equals(x.bytes)&&sameDescription,"Route changed: review again");
-  req(await fee(connection,rebuilt.message,s.context)===x.networkFee,"Network fee changed");
+  req(await fee(connection,rebuilt.message,s.context,x.feeBudget)===x.networkFee,"Network fee changed");
   const sim=await connection.simulateTransaction(tx,{sigVerify:true,replaceRecentBlockhash:false,commitment:"confirmed",minContextSlot:s.context});
   req(safeSlot(sim.context.slot)&&sim.context.slot>=s.context&&sim.value.err===null&&safeSlot(sim.value.unitsConsumed)&&sim.value.unitsConsumed>0&&sim.value.unitsConsumed<=COMPUTE_UNITS,"Signed simulation rejected");
   req(now()<x.deadline,"Review expired");

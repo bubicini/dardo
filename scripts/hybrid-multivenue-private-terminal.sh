@@ -3,7 +3,7 @@ set -euo pipefail
 set +x
 umask 077
 cd "$(git rev-parse --show-toplevel)"
-[[ $# -eq 0 || ( $# -eq 1 && ( "${1:-}" == --renew || "${1:-}" == --review || "${1:-}" == --replace-stopped || "${1:-}" == --single-market || "${1:-}" == --governance-plan || "${1:-}" == --governance-single-market || "${1:-}" == --after-governance ) ) ]]
+[[ $# -eq 0 || ( $# -eq 1 && ( "${1:-}" == --renew || "${1:-}" == --review || "${1:-}" == --replace-stopped || "${1:-}" == --single-market || "${1:-}" == --governance-plan || "${1:-}" == --governance-single-market || "${1:-}" == --after-governance || "${1:-}" == --resume-claudia ) ) ]]
 test "${CODESPACES:-}" = true
 [[ "${CODESPACE_NAME:-}" =~ ^[a-z0-9-]+$ ]]
 test "${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-}" = app.github.dev
@@ -40,6 +40,9 @@ elif [[ "${1:-}" == --governance-single-market || "${1:-}" == --after-governance
   node --experimental-strip-types scripts/hybrid-v4-codespace-governance.mjs --renew
  fi
  node --experimental-strip-types services/hybrid/multivenue-operational-renew.mjs --after-governance
+elif [[ "${1:-}" == --resume-claudia ]]; then
+ export DARDO_V4_RPC_PACING=1 DARDO_V4_FINITE_PILOT=1
+ node --experimental-strip-types services/hybrid/multivenue-operational-renew.mjs --resume-claudia
 elif [[ "${1:-}" == --review ]]; then
  unset DARDO_HYBRID_EXECUTION DARDO_HYBRID_EXECUTION_APPROVAL DARDO_HYBRID_OWNER_JOURNAL
 elif [[ "${1:-}" == --renew || "${1:-}" == --replace-stopped || "${1:-}" == --single-market ]]; then
