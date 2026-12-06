@@ -173,9 +173,9 @@ async function main() {
           try{const fx=await readSolUsd(rpc);store.recordCurrentFx(fx);server.change();console.log(JSON.stringify({kind:"NATIVE_SOL_USD_READY",...fx}));}
           catch(error){console.log(JSON.stringify({kind:"NATIVE_SOL_USD_UNAVAILABLE",reason:["usd-context","usd-account-identity","usd-feed-verification","usd-price-bound"].includes(error.message)?error.message:"rpc-unavailable",executionAuthorized:false}));}
         }
-        if(partialCandidate)for(const mint of configured)touch(mint);
+        if(partialCandidate)for(const mint of new Set([...configured,...browseSeeds]))touch(mint);
         if(browseSeeds.length&&now>=nextBrowse&&governor.status().open){
-          nextBrowse=now+60_000;
+          nextBrowse=now+8_000;
           const mint=browseSeeds[browseCursor++%browseSeeds.length];
           if(!store.market(mint)){
             try{const market=await source.resolve(mint);console.log(JSON.stringify({mode,state:"browse-seed",mint,discovered:Boolean(market),executionAuthorized:false}));}
@@ -205,7 +205,7 @@ async function main() {
             });
           }
         }
-        if (now >= nextSync) {
+        if (now >= nextSync && (!browseSeeds.length || [...browse].every(mint=>store.market(mint)))) {
           nextSync = now + 12_000;
           if (await source.resolve(TROLL)) {
             const result = await sync(TROLL);
