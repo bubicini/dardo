@@ -7,7 +7,8 @@ const {Keypair,PublicKey,SystemProgram,Transaction}=require("@solana/web3.js");
 const {TransactionMetadata,FailedTransactionMetadata}=require("litesvm");
 const {createSvm}=require("../support/litesvm.cjs");
 const {readFileSync}=require("node:fs");
-const S=1000000000n,P=1000000000n,bn=n=>new BN(String(n));
+// Historical STONK mark scale, replayed with synthetic clocks and signers.
+const S=1000000000n,P=732693110132349n,bn=n=>new BN(String(n));
 const WSOL=new PublicKey("So11111111111111111111111111111111111111112");
 const AMM=new PublicKey("pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA");
 const CLMM=new PublicKey("CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK");
@@ -93,7 +94,7 @@ for(const scenario of ["single","wrong-mint","wrong-pool","wrong-program"])test(
    now+=5n;clock();seq++;
    const obs=(p,program,price)=>({pool:p,sourceProgram:program,version:1,network:{mainnet:{}},sourceSlot:bn(1000n+seq),timestamp:bn(now),sequence:bn(seq),mark:bn(price),depth:bn(depth),volatilityBps:volatility,sourceValid:true});
    if(mode==="dual")await call(oracle,"updateDualPrice",[obs(pool,venue,mark),obs(poolB,CLMM,secondMark)],{primary:source,secondary,feed,primaryPublisher:oracle.publicKey,secondaryPublisher:second.publicKey},[second]);
-   else await call(oracle,"updatePrice",[obs(pool,AMM,mark)],{source,feed,publisher:oracle.publicKey});
+   else await call(oracle,"updatePrice",[obs(pool,venue,mark)],{source,feed,publisher:oracle.publicKey});
   }
   for(let i=0;i<63;i++)await publish();
   if(single){
@@ -149,7 +150,7 @@ for(const scenario of ["single","wrong-mint","wrong-pool","wrong-program"])test(
   assert.equal(decode("marketBook",book).maxLeverage,10);
   assert.equal(decode("hybridRiskPolicy",policy).limits.maxLeverage,100);
   assert.equal(Buffer.from(svm.getAccount(policy).data).subarray(102,110).toString(),"DARDOS1!");
-  await publish(P,P,65n*S,47);
+  await publish(P,P,41_522_890_303n,47);
   const l=accounts();await call(owner,"openHybridPosition",open("long",100,S/100n),l);nonce++;
   const sh=accounts();await call(owner,"openHybridPosition",open("short",100,2n*S/100n),sh);nonce++;
   assert.equal(value("hybridPosition",l.position,"notional"),S);assert.equal(value("hybridPosition",sh.position,"notional"),2n*S);
