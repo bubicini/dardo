@@ -12,7 +12,7 @@ import { useNavigation } from "../use-navigation";
 import { previewCandles, previewDepth, type Candle, type PreviewMarket } from "../preview/fixtures";
 import { type Side, type PreviewQuote } from "../preview/quote";
 import { ReferenceChart, useReferenceCatalog, referenceUsd, referenceAge } from "./reference-market";
-import type { ReferenceMarket } from "./reference-data";
+import { compareReferenceMarketCap, type ReferenceMarket } from "./reference-data";
 import { initialLedger, prepare, open, close, move, value, reserved, gross, price, money, parseMargin, maxMargin, type Ledger, type Prepared } from "./engine";
 import "../r07.css";
 import "./alpha.css";
@@ -51,7 +51,7 @@ export function AlphaShell(){
   const reference=external[symbol];
   const rows=useMemo(()=>{
     const byMint=new Map<string,PreviewMarket>();
-    for(const r of catalog?.markets??[])byMint.set(r.mint,{mint:r.mint,symbol:r.symbol,name:r.name,price:referenceUsd(r.marketCapUsd),unitPrice:price(BigInt(r.mark)),volume24h:referenceUsd(r.volumeUsd),liquidity:referenceUsd(r.liquidityUsd),poolAge:referenceAge(r.poolCreatedAt,catalog?.retrievedAt),change:r.changePct===null?"—":(r.changePct>=0?"+":"")+r.changePct.toFixed(2)+"%",max:100,watch:false,color:""});
+    for(const r of [...(catalog?.markets??[])].sort(compareReferenceMarketCap))byMint.set(r.mint,{mint:r.mint,symbol:r.symbol,name:r.name,imageUrl:r.imageUrl,price:referenceUsd(r.marketCapUsd),unitPrice:price(BigInt(r.mark)),volume24h:referenceUsd(r.volumeUsd),liquidity:referenceUsd(r.liquidityUsd),poolAge:referenceAge(r.poolCreatedAt,catalog?.retrievedAt),change:r.changePct===null?"—":(r.changePct>=0?"+":"")+r.changePct.toFixed(2)+"%",max:100,watch:false,color:""});
     for(const m of scenarios)if(m.mint&&!byMint.has(m.mint))byMint.set(m.mint,{...m,price:"—",unitPrice:"—",poolAge:"—",liquidity:"—",volume24h:"—"});
     return [...byMint.values()];
   },[catalog,scenarios]);
@@ -107,7 +107,7 @@ export function AlphaShell(){
   const chart={active:view==="trade",market:{...scenario,price:price(ledger.marks[symbol])},candles:charts[symbol],depthRows:previewDepth,onRisk:()=>navigate("risk")};
   const reserve=reserved(ledger),utilization=ledger.vault>0n?Number(reserve*10000n/ledger.vault)/100:0;
   const vault={market:"Shared demo vault",capital:money(ledger.vault).replace(" SOL",""),reserved:money(reserve),unreserved:money(ledger.vault-reserve),allocationWidth:utilization+"%",utilization:utilization+"%",withdrawable:"—"};
-  const history=<div className="scroll"><table className="table"><thead><tr><th>Demo ID</th><th>Market</th><th>Side</th><th>Net PnL</th><th>Payout</th><th>Settlement</th></tr></thead><tbody>{ledger.history.map(h=><tr key={h.position.id}><td>{h.position.id}</td><td>{displayMarket(h.position.market)}</td><td>{h.position.side.toUpperCase()} {h.position.leverage}×</td><td className={h.net>=0n?"green":"red"}>{signed(h.net)}</td><td>{money(h.payout)}</td><td>{h.reason==="KO"?"Liquidated":h.reason==="CAP"?"Profit cap":"Closed"}</td></tr>)}</tbody></table>{!ledger.history.length&&<div className="empty"><b>No demo settlements yet</b></div>}</div>;
+  const history=<div className="scroll"><table className="table"><thead><tr><th>Demo ID</th><th>Market</th><th>Side</th><th>Net PnL</th><th>Payout</th><th>Settlement</th></tr></thead><tbody>{ledger.history.map(h=><tr key={h.position.id}><td>{h.position.id}</td><td>{displayMarket(h.position.market)}</td><td data-side={h.position.side.toUpperCase()}>{h.position.side.toUpperCase()} {h.position.leverage}×</td><td className={h.net>=0n?"green":"red"}>{signed(h.net)}</td><td>{money(h.payout)}</td><td>{h.reason==="KO"?"Liquidated":h.reason==="CAP"?"Profit cap":"Closed"}</td></tr>)}</tbody></table>{!ledger.history.length&&<div className="empty"><b>No demo settlements yet</b></div>}</div>;
   return <div className="r07 r07-live alpha-shell">
     <Header view={view} navigate={navigate} onWallet={account} demo/>
     <div className="alpha-notice" role="note"><span className="alpha-badge"><i className="dot"/> ALPHA / SIMULATION</span><span>Virtual SOL · Market references & synthetic scenarios · No transactions</span></div>

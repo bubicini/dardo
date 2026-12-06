@@ -1,7 +1,7 @@
 // Public third-party reference data only; never an execution oracle.
 export const WSOL='So11111111111111111111111111111111111111112';
 export const addressPattern=/^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-export type ReferenceMarket={mint:string;pool:string;symbol:string;name:string;dex:string;mark:string;liquidityUsd:number;volumeUsd:number|null;changePct:number|null;marketCapUsd:number|null;poolCreatedAt?:string};
+export type ReferenceMarket={mint:string;pool:string;symbol:string;name:string;dex:string;mark:string;liquidityUsd:number;volumeUsd:number|null;changePct:number|null;marketCapUsd:number|null;poolCreatedAt?:string;imageUrl?:string};
 export type ReferenceCandle={time:number;open:number;high:number;low:number;close:number;volume?:number};
 function object(v:unknown):Record<string,unknown>{return v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:{};}
 function rows(v:unknown):unknown[]{return Array.isArray(v)?v:[];}
@@ -10,6 +10,18 @@ function numeric(v:unknown){if(typeof v!=='number'&&!(typeof v==='string'&&v.tri
 function nonnegative(v:unknown){const n=numeric(v);return n!==null&&n>=0?n:null;}
 function tokenId(v:unknown){const id=string(object(object(v).data).id);return id.startsWith('solana_')?id.slice(7):'';}
 function label(v:unknown,max:number){return string(v).replace(/[\x00-\x1f\x7f]/g,'').trim().slice(0,max);}
+// Only provider-owned image hosts; never fetch arbitrary token metadata on the server.
+export const referenceImageHosts=["assets.coingecko.com","coin-images.coingecko.com","assets.geckoterminal.com","www.geckoterminal.com","geckoterminal.com"] as const;
+export function referenceImageUrl(value:unknown):string|undefined{
+ if(typeof value!=="string"||value.length>2048)return undefined;
+ try{const u=new URL(value);if(u.protocol==="https:"&&!u.username&&!u.password&&!u.port&&referenceImageHosts.some(host=>host===u.hostname))return u.href;}catch{}
+ return undefined;
+}
+export function compareReferenceMarketCap(a:{marketCapUsd:number|null},b:{marketCapUsd:number|null}):number{
+ if(a.marketCapUsd===null)return b.marketCapUsd===null?0:1;
+ if(b.marketCapUsd===null)return -1;
+ return b.marketCapUsd-a.marketCapUsd;
+}
 // Exact decimal/scientific conversion to the SDK's 10^18 fixed-point scale.
 export function referenceMark(v:unknown):bigint|null{
  const s=typeof v==='number'?String(v):string(v),m=/^(\d{1,30})(?:\.(\d{1,40}))?(?:[eE]([+-]?\d{1,3}))?$/.exec(s);
@@ -25,12 +37,13 @@ export function normalizeTrending(payload:unknown):ReferenceMarket[]{
   if(r.type!=='pool'||r.id!=='solana_'+pool||!addressPattern.test(pool)||!addressPattern.test(mint)||mint===WSOL||quote!==WSOL||! /^(pumpswap|pump_swap|raydium|meteora)(?:$|[_-])/i.test(dex))continue;
   const t=tokens.get('solana_'+mint),symbol=label(t?.symbol,24),name=label(t?.name,64),mark=referenceMark(a.base_token_price_quote_token),liquidity=nonnegative(a.reserve_in_usd);
   if(!symbol||mark===null||liquidity===null||liquidity<10000)continue;
-  const row={mint,pool,symbol,name:name||symbol,dex,mark:String(mark),liquidityUsd:liquidity,volumeUsd:nonnegative(object(a.volume_usd).h24),changePct:numeric(object(a.price_change_percentage).h24),marketCapUsd:nonnegative(a.market_cap_usd),...(typeof a.pool_created_at==='string'&&Number.isFinite(Date.parse(a.pool_created_at))?{poolCreatedAt:a.pool_created_at}:{})};
+  const imageUrl=referenceImageUrl(t?.image_url);
+  const row={mint,pool,symbol,name:name||symbol,dex,mark:String(mark),...(imageUrl?{imageUrl}:{}),liquidityUsd:liquidity,volumeUsd:nonnegative(object(a.volume_usd).h24),changePct:numeric(object(a.price_change_percentage).h24),marketCapUsd:nonnegative(a.market_cap_usd),...(typeof a.pool_created_at==='string'&&Number.isFinite(Date.parse(a.pool_created_at))?{poolCreatedAt:a.pool_created_at}:{})};
   const old=byMint.get(mint);if(!old||old.liquidityUsd<liquidity)byMint.set(mint,row);
  }
  return [...byMint.values()];
 }
-export function mergeTrending(pages:ReferenceMarket[][]){const out=new Map<string,ReferenceMarket>();for(const page of pages)for(const m of page){const old=out.get(m.mint);if(!old||m.liquidityUsd>old.liquidityUsd)out.set(m.mint,m);}return [...out.values()].slice(0,60);}
+export function mergeTrending(pages:ReferenceMarket[][]){const out=new Map<string,ReferenceMarket>();for(const page of pages)for(const m of page){const old=out.get(m.mint);if(!old||m.liquidityUsd>old.liquidityUsd)out.set(m.mint,m);}return [...out.values()].sort(compareReferenceMarketCap).slice(0,60);}
 export function normalizeCandles(payload:unknown,mint:string,nowSeconds:number):ReferenceCandle[]{
  const p=object(payload),meta=object(p.meta),base=object(meta.base),quote=object(meta.quote);
  if(base.address!==mint||quote.address!==WSOL)throw Error('Pool token mismatch');

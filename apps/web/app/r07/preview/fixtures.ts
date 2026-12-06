@@ -9,6 +9,7 @@ export type PreviewMarket = {
   watch: boolean;
   icon?: string;
   metadataUri?:string|null;
+  imageUrl?:string;
   mint?: string;
   watchOnly?: boolean;
   volume24h?: string;

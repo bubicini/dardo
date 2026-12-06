@@ -1,5 +1,6 @@
 import { useEffect,useState } from "react";
 import type { PreviewMarket } from "../../preview/fixtures";
+import { referenceImageUrl } from "../../alpha/reference-data";
 const cache=new Map<string,Promise<string|null>>();
 // Exact mint-specific image published by Pump.fun (IPFS CID verified from coin page).
 const pinned:Record<string,string>={"5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2":"https://images.pump.fun/coin-image/5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2?ipfs=QmWV8QgmH1gSw41yapzsFwkC8yPbzoSreAcJbzqfvo2sVq&placeholder=none&src=https%3A%2F%2Fcf-ipfs.com%2Fipfs%2FQmWV8QgmH1gSw41yapzsFwkC8yPbzoSreAcJbzqfvo2sVq&variant=80x80"};
@@ -33,11 +34,11 @@ export function TokenIcon({market,id}:{market:PreviewMarket;id?:string}){
  useEffect(()=>{let active=true;if(uri)void resolveImage(uri).then(url=>{if(active)setResolved({uri,url});});return()=>{active=false;};},[uri]);
  const [failed,setFailed]=useState<string[]>([]);
  const [loaded,setLoaded]=useState<string|null>(null);
- const candidates=[market.mint==="5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2"?"/r07/troll-token-cached.svg":null,resolved?.uri===uri?resolved?.url:null,market.mint?pinned[market.mint]:null,
+ const candidates=[referenceImageUrl(market.imageUrl),market.mint==="5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2"?"/r07/troll-token-cached.svg":null,resolved?.uri===uri?resolved?.url:null,market.mint?pinned[market.mint]:null,
   market.mint==="5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2"?"https://ipfs.io/ipfs/QmWV8QgmH1gSw41yapzsFwkC8yPbzoSreAcJbzqfvo2sVq":null];
  const image=(market.icon?["/r07/"+market.icon+".svg",...candidates]:candidates).find((value):value is string=>!!value&&!failed.includes(value))??null;
  return <span id={id} className={`token ${market.color}`}>
   <span aria-hidden="true" style={{visibility:image&&loaded===image?"hidden":"visible"}}>{market.symbol[0]}</span>
-  {image&&<img key={image} src={image} alt="" width={34} height={34} referrerPolicy="no-referrer" style={{position:"absolute",inset:0,visibility:loaded===image?"visible":"hidden"}} onLoad={e=>{if(e.currentTarget.naturalWidth>0)setLoaded(image);}} onError={()=>{setFailed(old=>[...old,image]);}}/>}
+  {image&&<img key={image} src={image} alt="" width={34} height={34} referrerPolicy="no-referrer" style={{position:"absolute",inset:0,width:"100%",height:"100%",objectFit:"cover",borderRadius:"inherit",visibility:loaded===image?"visible":"hidden"}} onLoad={e=>{if(e.currentTarget.naturalWidth>0)setLoaded(image);}} onError={()=>{setFailed(old=>[...old,image]);}}/>}
  </span>;
 }

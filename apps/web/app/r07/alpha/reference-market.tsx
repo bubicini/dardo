@@ -29,7 +29,9 @@ export function ReferenceChart({market,active,scenario,simulatedMark,mode,onMode
  const [auto,setAuto]=useState(true),[log,setLog]=useState(false);
  const [controls,setControls]=useState(false),mount=useRef<HTMLDivElement>(null),hover=useRef<HTMLOutputElement>(null),view=useRef<View|null>(null);
  const scale=useRef({auto,log});scale.current={auto,log};
+ const modeRef=useRef(false);
  const historical=mode==="history"&&!!market,scope=market?market.mint+":"+market.pool+":"+interval:"";
+ modeRef.current=historical;
  useEffect(()=>{
   if(!active||!historical||!market)return;
   const controller=new AbortController();setStatus("Loading historical candles…");
@@ -41,27 +43,29 @@ export function ReferenceChart({market,active,scenario,simulatedMark,mode,onMode
  const rows=useMemo(()=>historical?(snapshot?.scope===scope?snapshot.rows:[]):scenario.map(([open,high,low,close,volume],i)=>({time:syntheticTime+i*300,open,high,low,close,volume})).filter(r=>[r.open,r.high,r.low,r.close].every(n=>Number.isFinite(n)&&n>0)),[historical,snapshot,scope,scenario]);
  const hasData=active&&rows.length>0&&(!historical||!status),seriesScope=historical?scope:"scenario";
  useEffect(()=>{
-  if(!hasData||!mount.current)return;
-  const chart=createChart(mount.current,{autoSize:true,layout:{background:{type:ColorType.Solid,color:"#060607"},textColor:"#a5aca8",attributionLogo:true,panes:{separatorColor:"#202224",separatorHoverColor:"#202224",enableResize:false}},grid:{vertLines:{color:"#151719"},horzLines:{color:"#151719"}},rightPriceScale:{minimumWidth:84,borderColor:"#242426",autoScale:scale.current.auto,mode:scale.current.log?PriceScaleMode.Logarithmic:PriceScaleMode.Normal,scaleMargins:{top:0.14,bottom:0.14}},timeScale:{minimumHeight:26,timeVisible:true,borderColor:"#242426",rightOffset:4,barSpacing:7,minBarSpacing:2,shiftVisibleRangeOnNewBar:false,...(!historical?{tickMarkFormatter:(t:Time)=>typeof t==="number"?"#"+(Math.round((t-syntheticTime)/300)+1):""}:{})},localization:{locale:"en-GB",timeFormatter:(t:Time)=>typeof t==="number"?(historical?new Date(t*1000).toLocaleString():"Scenario step "+(Math.round((t-syntheticTime)/300)+1)):String(t)}});
+  if(!active||!mount.current)return;
+  const chart=createChart(mount.current,{autoSize:true,layout:{background:{type:ColorType.Solid,color:"#060607"},textColor:"#a5aca8",attributionLogo:true,panes:{separatorColor:"#202224",separatorHoverColor:"#202224",enableResize:false}},grid:{vertLines:{color:"#151719"},horzLines:{color:"#151719"}},rightPriceScale:{minimumWidth:84,borderColor:"#242426",autoScale:scale.current.auto,mode:scale.current.log?PriceScaleMode.Logarithmic:PriceScaleMode.Normal,scaleMargins:{top:0.14,bottom:0.14}},timeScale:{minimumHeight:26,timeVisible:true,borderColor:"#242426",rightOffset:4,barSpacing:7,minBarSpacing:2,shiftVisibleRangeOnNewBar:false,tickMarkFormatter:(t:Time)=>typeof t==="number"?(modeRef.current?new Date(t*1000).toLocaleString("en-GB",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false,timeZone:"UTC"}):"#"+(Math.round((t-syntheticTime)/300)+1)):""},localization:{locale:"en-GB",timeFormatter:(t:Time)=>typeof t==="number"?(modeRef.current?new Date(t*1000).toLocaleString():"Scenario step "+(Math.round((t-syntheticTime)/300)+1)):String(t)}});
   const series=chart.addSeries(CandlestickSeries,{upColor:"#00ff8d",downColor:"#ff676e",borderVisible:false,wickUpColor:"#00ff8d",wickDownColor:"#ff676e",priceFormat:{type:"custom",minMove:1e-12,formatter:sol}});
-  const volume=chart.addSeries(HistogramSeries,{priceFormat:{type:"volume"},lastValueVisible:false,priceLineVisible:false},1);chart.panes()[1]?.setHeight(62);
+  const volume=chart.addSeries(HistogramSeries,{priceFormat:{type:"volume"},lastValueVisible:false,priceLineVisible:false},1);volume.priceScale().applyOptions({minimumWidth:84});chart.panes()[1]?.setHeight(62);
   view.current={chart,series,volume};
   chart.subscribeCrosshairMove(e=>{const r=e.seriesData.get(series);if(hover.current)hover.current.textContent=r&&"open" in r?"O "+sol(r.open)+"  H "+sol(r.high)+"  L "+sol(r.low)+"  C "+sol(r.close):"";});
   return()=>{chart.remove();view.current=null;};
- },[hasData,seriesScope,historical]);
+ },[active]);
  const lastScope=useRef("");
  useEffect(()=>{
-  const v=view.current;if(!v||!hasData)return;
+  const v=view.current;if(!v)return;
+  if(!hasData){v.series.setData([]);v.volume.setData([]);lastScope.current="";if(hover.current)hover.current.textContent="";return;}
+  if(lastScope.current!==seriesScope&&hover.current)hover.current.textContent="";
   const range=v.chart.timeScale().getVisibleLogicalRange();
   v.series.setData(rows.map(({time,open,high,low,close})=>({time:time as UTCTimestamp,open,high,low,close})));
   v.volume.setData(rows.map(r=>r.volume===undefined?{time:r.time as UTCTimestamp}:{time:r.time as UTCTimestamp,value:r.volume,color:r.close>=r.open?"#008a54":"#983b47"}));
   if(lastScope.current!==seriesScope||!range){const end=rows.length+4;v.chart.timeScale().setVisibleLogicalRange({from:end-69,to:end});lastScope.current=seriesScope;}else v.chart.timeScale().setVisibleLogicalRange(range);
- },[rows,hasData,seriesScope]);
- useEffect(()=>{view.current?.series.priceScale().applyOptions({autoScale:auto,mode:log?PriceScaleMode.Logarithmic:PriceScaleMode.Normal});},[auto,log,hasData,seriesScope]);
+ },[rows,hasData,seriesScope,active]);
+ useEffect(()=>{view.current?.series.priceScale().applyOptions({autoScale:auto,mode:log?PriceScaleMode.Logarithmic:PriceScaleMode.Normal});},[auto,log,hasData,seriesScope,active]);
  return <section className="native-chart" aria-label={historical?"Historical reference chart":"Simulated scenario chart"}>
   <div className="row between native-chart-header"><div className="tabs" role="group" aria-label="Candle interval">{intervals.map(i=><button key={i} type="button" disabled={!historical} className={historical&&i===interval?"active":undefined} aria-pressed={historical&&i===interval} onClick={()=>setInterval(i)}>{i}</button>)}</div><div className="row native-denomination"><button type="button" disabled={!market} aria-pressed={historical} onClick={()=>onMode("history")}>Market history</button><button type="button" aria-pressed={!historical} onClick={()=>onMode("scenario")}>Scenario</button><button type="button" aria-expanded={controls} onClick={()=>setControls(v=>!v)}>Test price</button><button type="button" onClick={onRisk}>Risk ↗</button></div></div>
   {controls&&<div className="row between alpha-scenario-controls"><span className="tiny muted">Simulated price steps · no market impact</span><div className="row alpha-steps">{[-100,-40,40,100].map(bps=><button type="button" key={bps} onClick={()=>{onMode("scenario");onStep(bps);}}>{bps>0?"+":""}{bps/100}%</button>)}</div></div>}
-  {hasData?<><output className="native-ohlc" ref={hover}/><div className="native-chart-body"><div ref={mount} className="native-chart-surface" data-candle-count={rows.length}/><div className="row native-scale-controls native-scale-corner"><button type="button" aria-pressed={log} onClick={()=>setLog(v=>!v)}>Log</button><button type="button" aria-pressed={auto} onClick={()=>setAuto(v=>!v)}>Auto</button></div></div></>:<p className="native-chart-empty muted" role="status">{historical?status||"Historical candles unavailable":"Scenario chart unavailable"}</p>}
+  <output className="native-ohlc" ref={hover}/><div className="native-chart-body"><div ref={mount} className="native-chart-surface" data-candle-count={hasData?rows.length:0}/>{!hasData&&<div className="alpha-chart-overlay muted" role="status">{historical?status||"Historical candles unavailable":"Scenario chart unavailable"}</div>}<div className="row native-scale-controls native-scale-corner"><button type="button" aria-pressed={log} onClick={()=>setLog(v=>!v)}>Log</button><button type="button" aria-pressed={auto} onClick={()=>setAuto(v=>!v)}>Auto</button></div></div>
   <div className="chart-footer alpha-chart-caption"><span className="muted">{historical?"GeckoTerminal · SOL candles / reported volume"+(snapshot?.scope===scope?" · "+new Date(snapshot.received).toLocaleTimeString():""):"Synthetic scenario · SOL / illustrative volume"}</span><span className="green">Sim. mark {simulatedMark}</span></div>
  </section>;
 }

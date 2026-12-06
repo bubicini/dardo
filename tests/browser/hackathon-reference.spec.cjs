@@ -1,16 +1,22 @@
 const {test,expect}=require("@playwright/test");
 const mint="2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM",pool="zxTpi4BtaWX3mgdAPoezkMD1hxx8CdeCfrqXMWvSCLX";
 test("Reference discovery and chart remain separate from scenario execution",async({page})=>{
- const reference={mint,pool,symbol:"CLAUDIA",name:"Claudia",dex:"pumpswap",mark:"185087159047210",liquidityUsd:30000,volumeUsd:80000,changePct:5,marketCapUsd:300000};
- await page.route("**/api/alpha/catalog",r=>r.fulfill({json:{source:"GeckoTerminal",markets:[reference],retrievedAt:"2026-12-06T13:00:00Z",pages:1,requestedPages:3,executionAuthorized:false}}));
+ const reference={mint,pool,symbol:"CLAUDIA",name:"Claudia",dex:"pumpswap",mark:"185087159047210",liquidityUsd:30000,volumeUsd:80000,changePct:5,marketCapUsd:300000,imageUrl:"https://coin-images.coingecko.com/coins/images/123/small/token.png"};
+ await page.route("**/api/alpha/catalog",r=>r.fulfill({json:{source:"GeckoTerminal",markets:[reference,{...reference,mint:pool,pool:mint,symbol:"HIGH",name:"High cap",marketCapUsd:1200000}],retrievedAt:"2026-12-06T13:00:00Z",pages:1,requestedPages:3,executionAuthorized:false}}));
  await page.route("**/api/alpha/candles?*",r=>r.fulfill({json:{source:"GeckoTerminal",mint,pool,interval:new URL(r.request().url()).searchParams.get("interval"),rows:[{time:1765000000,open:0.00018,high:0.00019,low:0.00017,close:0.000185},{time:1765000300,open:0.000185,high:0.00019,low:0.00018,close:0.000186}],retrievedAt:"2026-12-06T13:00:00Z",executionAuthorized:false}}));
  await page.goto("/#markets");
  await expect(page.getByText("Trending markets",{exact:true})).toBeVisible();
+ await expect(page.locator("#marketTable tr").first()).toContainText("HIGH");
+ await expect(page.getByRole("button",{name:"Open CLAUDIA market",exact:true}).locator("img")).toHaveAttribute("src",reference.imageUrl);
  await page.getByRole("button",{name:"Open CLAUDIA market",exact:true}).click();
  await expect(page.locator("#simMarkPrice")).toBeVisible();
  await expect(page.locator("#markets .market-table")).toHaveCount(1);
  await expect(page.getByRole("region",{name:"Historical reference chart"})).toBeVisible();
+ await expect(page.locator(".native-chart-surface")).toHaveAttribute("data-candle-count","2");
+ const surface=await page.locator(".native-chart-surface").elementHandle();
  await page.getByRole("button",{name:"Scenario",exact:true}).click();
+ expect(await surface.evaluate(node=>node.isConnected&&node===document.querySelector(".native-chart-surface"))).toBe(true);
+ await expect(page.locator(".native-chart-surface")).toHaveAttribute("data-candle-count","340");
  await page.locator("#submit").click();
  await page.getByRole("button",{name:"Open demo position"}).click();
  await page.getByRole("button",{name:"Test price",exact:true}).click();
