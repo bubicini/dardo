@@ -71,7 +71,7 @@ try{
  const balances=await c.getMultipleAccountsInfoAndContext([new PublicKey(APPROVED.oracle),new PublicKey(APPROVED.keeper)],{commitment:"finalized",minContextSlot:pin.context});
  req(balances.context.slot>=pin.context&&balances.value.length===2&&balances.value.every(x=>Number.isSafeInteger(x?.lamports)),"Worker balances unavailable");
  const [oracleBalance,keeperBalance]=balances.value.map(x=>x.lamports);
- const remainingOracleWrites=Math.max(0,Math.min(2400-oracleStats.attempts,Math.floor((oracleBalance-20000000)/10000)));
+ const remainingOracleWrites=Math.max(0,Math.min(4000-oracleStats.attempts,Math.floor((oracleBalance-20000000)/10000)));
  emit("DARDO_V4_RENEWAL_MARKETS",{markets,oracleBalance,keeperBalance,remainingOracleWrites,commitment:"confirmed market snapshots; finalized balances",chainWrites:0,journalWrites:0});
  phase="receipts";
  const height=await c.getBlockHeight("finalized");
