@@ -6,7 +6,6 @@ import {
   type ISeriesApi, type Time, type UTCTimestamp, type Logical, type CandlestickData, type WhitespaceData, type HistogramData,
 } from "lightweight-charts";
 import { intervals, useNativeSeries, type Candle, type UsdCandle, type Interval } from "../../live/market-data";
-import {useReferenceSeries,type DisplayCandle} from "../../live/reference-series";
 import { OracleMarkChart } from "./oracle-mark-chart";
 import type { MarkPoint } from "../../live/oracle-mark-series";
 import { compactSol } from "../../live/admission";
@@ -14,9 +13,9 @@ import { tokenPriceText, usdCapText, validUsdCap } from "../../live/commercial-c
 
 type Overlay = { label: string; price: string; color: string };
 type Bar = CandlestickData<UTCTimestamp> | WhitespaceData<UTCTimestamp>;
-type Vol = HistogramData<UTCTimestamp> | WhitespaceData<UTCTimestamp>;
+type Vol = HistogramData<UTCTimestamp>;
 type View = {chart:IChartApi;trades:ISeriesApi<"Candlestick">;volume:ISeriesApi<"Histogram">;lines:IPriceLine[]};
-type Rendered = {timeframe:Interval;rows:DisplayCandle[];count:number;usd:boolean;reference:boolean;bars:Bar[];volumes:Vol[]};
+type Rendered = {timeframe:Interval;rows:Candle[];count:number;usd:boolean;bars:Bar[];volumes:Vol[]};
 const same = (a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 // Avoid resetting the price/time scales on status-only or unchanged snapshots.
 // The common live tail path uses update, historical changes use setData.
@@ -33,18 +32,18 @@ const SOL_MIN_MOVE = 1e-12;
 const decimal = (value: string) => Number(value) / 1e18;
 const timeFormat = new Intl.DateTimeFormat("en", { timeZone: "UTC", dateStyle: "short", timeStyle: "short" });
 const validPrice = (value: string) => /^\d+$/.test(value) && Number.isFinite(decimal(value)) && decimal(value) > 0;
-const candlestick = (row: DisplayCandle) => ({ time: row.time as UTCTimestamp, open: decimal(row.open), high: decimal(row.high),
+const candlestick = (row: Candle) => ({ time: row.time as UTCTimestamp, open: decimal(row.open), high: decimal(row.high),
   low: decimal(row.low), close: decimal(row.close) });
 const validUsdRow=(row:UsdCandle)=>Number.isSafeInteger(row.time)&&row.time>0&&[row.open,row.high,row.low,row.close].every(n=>Number.isFinite(n)&&n>0)&&row.high>=Math.max(row.open,row.close,row.low)&&row.low<=Math.min(row.open,row.close,row.high);
-const volume = (row: DisplayCandle):Vol => {const value=row.providerVolume??(row.quote===undefined?undefined:Number(row.quote)/1e9);return value===undefined?{time:row.time as UTCTimestamp}:{time:row.time as UTCTimestamp,value,color:BigInt(row.close)>=BigInt(row.open)?"#008a54":"#983b47"};};
+const volume = (row: Candle) => ({ time: row.time as UTCTimestamp, value: Number(row.quote) / 1e9,
+  color: BigInt(row.close) >= BigInt(row.open) ? "#008a54" : "#983b47" });
 
-export function NativeChart({ mint, active, overlays, marks, markStatus, referencePool }: { mint: string; active: boolean; overlays: Overlay[]; marks?: MarkPoint[]; markStatus?: string; referencePool?:string }) {
+export function NativeChart({ mint, active, overlays, marks, markStatus }: { mint: string; active: boolean; overlays: Overlay[]; marks?: MarkPoint[]; markStatus?: string }) {
   const [timeframe, setTimeframe] = useState<Interval>("5m");
   const [autoScale,setAutoScale]=useState(true);
   const [logScale,setLogScale]=useState(false);
   const scaleRef=useRef({autoScale,logScale});scaleRef.current={autoScale,logScale};
   const { snapshot, connection } = useNativeSeries(mint, timeframe, active);
-  const reference=useReferenceSeries(mint,referencePool,timeframe,active);
   const mount = useRef<HTMLDivElement>(null);
   const hover = useRef<HTMLOutputElement>(null);
   const current = useRef<View|null>(null);
@@ -52,7 +51,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus, referen
   const usdCap=snapshot?.market?.usdCap;
   const historical=snapshot?.usdHistory?.executionAuthorized===false&&snapshot.usdHistory.basis==="historical-receiver-cpi-and-mint-supply"&&Array.isArray(snapshot.usdCandles)?snapshot.usdCandles.filter(validUsdRow):[];
   const [selection,setDenomination]=useState<"USD"|"SOL"|null>(null);
-  const denomination=selection??(referencePool?"SOL":historical.length?"USD":"SOL");
+  const denomination=selection??(historical.length?"USD":"SOL");
   // Latch the initial available denomination; later receipt backfill must
   // not change the user's chart units or reset their viewport.
   useEffect(()=>{if(snapshot&&selection===null)setDenomination(denomination);},[snapshot,selection,denomination]);
@@ -60,10 +59,7 @@ export function NativeChart({ mint, active, overlays, marks, markStatus, referen
   const factor=usd&&validUsdCap(usdCap)?usdCap.usdPerSolPrice:1;
   const formatter=usd?usdCapText:tokenPriceText;
   const formatRef=useRef(formatter);formatRef.current=formatter;
-  const referenceMode=Boolean(!usd&&reference?.rows.length);
-  const rows:DisplayCandle[]|undefined=referenceMode?reference?.rows:snapshot?.candles;
-  const referenceRef=useRef(referenceMode);referenceRef.current=referenceMode;
-  const hasData=Boolean(active&&rows?.length);
+  const hasData=Boolean(active&&snapshot?.candles.length);
   const overlayKey = JSON.stringify(overlays);
   const markFallback = active && factor > 0 && !hasData && Boolean(marks?.length);
   useEffect(() => {
@@ -90,16 +86,17 @@ export function NativeChart({ mint, active, overlays, marks, markStatus, referen
       const bar = event.seriesData.get(histogram);
       if (!hover.current) return;
       hover.current.textContent = row && "open" in row ?
-        `O ${formatRef.current(row.open)}  H ${formatRef.current(row.high)}  L ${formatRef.current(row.low)}  C ${formatRef.current(row.close)}  V ${bar && "value" in bar ? referenceRef.current?bar.value.toLocaleString("en-US",{maximumFractionDigits:2}):Number.isSafeInteger(Math.round(bar.value*1e9))?compactSol(BigInt(Math.round(bar.value*1e9))):"—" : "—"}` : "";
+        `O ${formatRef.current(row.open)}  H ${formatRef.current(row.high)}  L ${formatRef.current(row.low)}  C ${formatRef.current(row.close)}  V ${bar && "value" in bar && Number.isSafeInteger(Math.round(bar.value*1e9)) ? compactSol(BigInt(Math.round(bar.value*1e9))) : "—"}` : "";
     });
     return () => { chart.remove(); current.current=null; rendered.current=null; };
   },[hasData,mint]);
 
   useEffect(() => {
     const view = current.current;
+    const rows = snapshot?.candles;
     if(!view||!rows?.length||rows.some(row=>![row.open,row.high,row.low,row.close].every(validPrice)))return;
     const previous=rendered.current;
-    const sameScope=previous?.timeframe===timeframe&&previous.usd===usd&&previous.reference===referenceMode;
+    const sameScope=previous?.timeframe===timeframe&&previous.usd===usd;
     if(!previous||previous.usd!==usd){
       if(hover.current)hover.current.textContent="";
       const priceFormat={type:"custom" as const,minMove:usd?0.01:SOL_MIN_MOVE,formatter:(value:number)=>formatRef.current(value)};
@@ -134,9 +131,9 @@ export function NativeChart({ mint, active, overlays, marks, markStatus, referen
       const actual=timeScale.getVisibleLogicalRange();
       if(!actual||Math.abs(actual.from-wanted.from)>0.001||Math.abs(actual.to-wanted.to)>0.001)timeScale.setVisibleLogicalRange(wanted);
     }
-    rendered.current={timeframe,rows,count:rows.length,usd,reference:referenceMode,bars:series,volumes};
+    rendered.current={timeframe,rows,count:rows.length,usd,bars:series,volumes};
     if(mount.current&&(changed||volumeChanged))mount.current.dataset.dataRevision=String(Number(mount.current.dataset.dataRevision??0)+1);
-  },[snapshot,rows,timeframe,hasData,usd,referenceMode]);
+  },[snapshot,timeframe,hasData,usd]);
 
   useEffect(() => {
     const view = current.current;
@@ -165,14 +162,13 @@ export function NativeChart({ mint, active, overlays, marks, markStatus, referen
       </div>
       {hasData ? <>
         <output className="native-ohlc" ref={hover}/><div className="native-chart-body">
-          <div ref={mount} className="native-chart-surface" data-interval={timeframe} data-usd-matched={historical.length} data-candle-count={rows?.length??0} onPointerUp={()=>{const scale=current.current?.trades.priceScale();if(scale)setAutoScale(scale.options().autoScale);}}/>
+          <div ref={mount} className="native-chart-surface" data-interval={timeframe} data-usd-matched={historical.length} data-candle-count={snapshot?.candles.length??0} onPointerUp={()=>{const scale=current.current?.trades.priceScale();if(scale)setAutoScale(scale.options().autoScale);}}/>
           <div className="row native-scale-controls native-scale-corner"><button type="button" aria-pressed={logScale} onClick={()=>setLogScale(v=>!v)}>Log</button><button type="button" aria-pressed={autoScale} onClick={toggleAuto}>Auto</button></div>
           {usd&&!historical.length&&<p className="native-usd-empty muted">USD history unavailable. Select SOL.</p>}
         </div>
       </> :
         markFallback&&!usd ? <OracleMarkChart mint={mint} marks={marks!} status={markStatus} overlays={overlays} factor={1} /> :
         <p className="native-chart-empty muted">Historical candles unavailable</p>}
-      {referenceMode&&<div className="chart-footer tiny muted">GeckoTerminal · SOL reference candles / reported volume · not execution price</div>}
     </section>
   );
 }

@@ -10,3 +10,16 @@ External Explorer detail could not be retrieved by assistant; screenshots show c
 ## Stopped-runtime reconciliation (owner-supplied terminal log)
 
 Both submissions returned HTTP 200, with subsequent receipt reads. Runtime reached readiness at elapsed 319 s, remained Active in all 51 recorded assessments through elapsed 582 s, maximum sample gap 7 s, last rolling span 353 s. Stopped checks at slots 530261995–530261996 show all three markets flat, shared capital 51.002956689 SOL, owner attempts 2 (90,000 lamports recorded), keeper attempts 0, zero unresolved rows. This supports operational acceptance of the single cycle. The old `RENEWAL_RECEIPTS` counters describe only pending rows, not historical successful receipts; exact signatures and finalized success must still be independently re-read. No exact realized PnL claimed. No additional trade or keeper liquidation claimed.
+
+## Second owner-reported Devnet lifecycle — SHORT 100x
+
+December 6, 2026; runtime revision requested `a373536c83cbd7bc0570ff5d4d2ea32590e1e0c9`. Owner reports finalized opening and manual close of CLAUDIA SHORT 100x, 0.05 test SOL margin, 5 SOL notional. Screenshot shows Active, OI 5 SOL, SHORT position and opening confirmation in progress.
+
+- Opening: https://explorer.solana.com/tx/njNX3npSqSwhgdrh96bQh1rTEKkcU58TdVLQwXoYKWSjDY2j4sw76xa1vVtELLL3naCKVhmDnErGhZkTuC1HYBE?cluster=devnet
+- Closing: https://explorer.solana.com/tx/5YzMRbsSdUn67qipbnjptdhngbKweMESCmrmJjCYW4cHETHVijBcNLjjNFNwwX5WMSTZDuTsrmPqkH2qb4TqgcPE?cluster=devnet
+
+Finalized status is owner-reported; stopped-runtime reconciliation and matching historical receipts are still required. No claim of additional market eligibility or keeper-triggered settlement.
+
+## Architecture correction
+
+The temporary GeckoTerminal reference chart added in a373536 was not approved as a Beta dependency. Restore the native chart and own receipt indexer; do not enable auxiliary upstream RPC traffic during the scoped trading pilot. Sparse cached history remains an explicit limitation. Alpha is unchanged. A separate ingestion/backfill and resource scheduling plan requires owner approval before changing architecture or enabling new external services.

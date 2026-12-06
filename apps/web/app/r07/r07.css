@@ -4785,3 +4785,10 @@ body:has(> .r07) {
 .r07-live .hybrid-receipts a{color:var(--muted);font-size:11px;white-space:nowrap}
 .r07-live .hybrid-receipts a:hover{color:var(--green)}
 .r07-live .hybrid-ticket .hybrid-open.is-short:not(:disabled){background:var(--red);border-color:var(--red)}
+
+/* Constrain the existing R07 positions panel; history scrolls within it. */
+.r07-live .hybrid-positions-host > .live-positions{display:flex;flex-direction:column;min-height:0}
+.r07-live .hybrid-positions-host > .live-positions > .section-head{flex:0 0 auto}
+.r07-live .hybrid-positions-host > .live-positions > .scroll{flex:1 1 0;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain}
+.r07-live .hybrid-receipts-scroll:focus-visible{outline:1px solid var(--green);outline-offset:-1px}
+@media(max-width:1060px){.r07-live .hybrid-positions-host > .live-positions > .scroll{flex:0 1 auto;max-height:260px}}
