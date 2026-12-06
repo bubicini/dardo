@@ -50,6 +50,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
   const [accepted, setAccepted] = useState(false);
   const [coClose, setCoClose] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [authPhase,setAuthPhase]=useState<"idle"|"verify"|"inventory">("idle");
   const [status, setStatus] = useState("");
   const [clock, setClock] = useState(0);
   const [receipt, setReceipt] = useState<HybridReceipt | null>(null);
@@ -87,15 +88,15 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
     const client = execution ?? createHybridReviewClient({ connectedOwner });
     const instance = { adapter, client, execution };
     current.current = instance;
-    setBusy(true);
+    setBusy(true);setAuthPhase("verify");
     void (async()=>{
       if(current.current!==instance)return;
       try{
-        const result=await adapter.authenticate();if(current.current!==instance)return;setSessionExpiry(result.expiresAt);
+        const result=await adapter.authenticate();if(current.current!==instance)return;setSessionExpiry(result.expiresAt);setAuthPhase("inventory");
         if(execution){const row=await execution.receipt();if(current.current!==instance)return;setReceipt(row);setReceiptChecked(true);}
         try{const inv=await client.inventory({owner:session.owner,mint});if(current.current===instance)acceptInventory(inv);}catch{if(current.current===instance)setStatus("Market data unavailable · Refresh market");}
-      }catch{if(current.current===instance)setStatus("Wallet sign-in was not completed. Reconnect to continue.");}
-      finally{if(current.current===instance)setBusy(false);}
+      }catch{if(current.current===instance)setStatus("Wallet verification or account sync did not complete. Check the wallet extension, then retry.");}
+      finally{if(current.current===instance){setBusy(false);setAuthPhase("idle");}}
     })();
     return () => {
       current.current = null; client.clear(); adapter.invalidate();
@@ -237,7 +238,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
   return (
     <aside className="panel ticket hybrid-ticket" aria-label="Private hybrid review">
       <div className="ticket-head"><h2>Trade</h2></div>
-      {!authenticated&&inventoryHost&&createPortal(<Positions live={{rows:[],empty:session?(busy?"Connecting wallet session":"Wallet verification required"):"Connect a wallet to view positions"}}/>,inventoryHost)}
+      {!authenticated&&inventoryHost&&createPortal(<Positions live={{rows:[],empty:session?(busy?(authPhase==="inventory"?"Syncing positions…":"Verify in your wallet extension…"):"Wallet verification required"):"Connect a wallet to view positions"}}/>,inventoryHost)}
       <>
           <div className="seg">
             <button type="button" aria-pressed={side==="long"} disabled={frozen} onClick={()=>{clearReview();setSide("long");}}>Long</button>
@@ -255,7 +256,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
             <div className="row between"><span>{terms?.absolute?"Funded profit reserve":"Estimated vault profit cap"}</span><b className="green">{terms&&margin>0n?sol(terms.cap):"—"}</b></div>
             <div className="row between"><span>Price protection</span><b>0.5%</b></div>
           </div>
-          <button className="primary hybrid-open" type="button" disabled={!session?disabled:!authenticated?frozen:tradeFrozen||!valid} onClick={()=>{if(!session)connect();else if(!authenticated)void run("auth");else void run("prepare");}}>{!session?"Connect wallet":busy?"Working…":!authenticated?"Reconnect wallet session":riskCap===0?"Market unavailable":leverage>riskCap?"Reduce leverage":`Review ${side==="long"?"Long":"Short"}`}</button>
+          <button className="primary hybrid-open" type="button" disabled={!session?disabled:!authenticated?frozen:tradeFrozen||!valid} onClick={()=>{if(!session)connect();else if(!authenticated)void run("auth");else void run("prepare");}}>{!session?"Connect wallet":busy?(authPhase==="verify"?"Verify wallet…":authPhase==="inventory"?"Syncing account…":"Working…"):!authenticated?"Reconnect wallet session":riskCap===0?"Market unavailable":leverage>riskCap?"Reduce leverage":`Review ${side==="long"?"Long":"Short"}`}</button>
           <div className="row between tiny muted"><span>{allowExecution?"Devnet · Test SOL":"Simulation only"}</span>{authenticated&&<button type="button" disabled={frozen} onClick={()=>void run("inventory")}>Refresh</button>}</div>
           {authenticated&&riskCap===0&&<p className="detail-note">{!freshInventory?"Updating market availability…":`New positions unavailable · ${inventory?.oracleStatus==="Active"?"risk limits":inventory?.oracleStatus}`}</p>}
           {authenticated&&allowExecution&&(unresolved||receipt)&&<div className="quote"><span>{receipt?receipt.state.replaceAll("_"," "):"Check previous transaction"}</span><button type="button" disabled={frozen} onClick={()=>void run("receipt")}>Check receipt</button>{receipt&&<a href={"https://explorer.solana.com/tx/"+receipt.signature+"?cluster=devnet"} target="_blank" rel="noreferrer">View transaction</a>}</div>}
