@@ -18,6 +18,7 @@ import type { OpeningCosts } from "./wallet-opening-budget";
 import { decodeTerminal } from "./wire";
 import { retryOwnerSnapshot } from "./owner-read-retry";
 import { useWalletSession } from "./use-wallet-session";
+import { revokeHybridWalletSession } from "../hybrid-wallet-adapter.mjs";
 import { signReviewedTransaction, WalletSignatureError, type WalletName, type WalletSession } from "./wallet-provider";
 
 const budgetDiagnostic = () => new URLSearchParams(window.location.search).get("wallet-budget-diagnostic") === "1";
@@ -103,7 +104,7 @@ function reviewFailure(error: unknown, name: WalletName, stage: keyof typeof sta
   return `${name} · ${stageErrors[stage]}`;
 }
 
-export function useTerminal(initialHybridMint?: string) {
+export function useTerminal(initialHybridMint?: string, privateHybrid=false) {
   const [mint, setMint] = useState(initialHybridMint ?? DEFAULT_MINT);
   const [enabled, setEnabled] = useState(!initialHybridMint);
   const selection = useRef<Selection>({ mint: initialHybridMint ?? DEFAULT_MINT, enabled: !initialHybridMint });
@@ -142,7 +143,7 @@ export function useTerminal(initialHybridMint?: string) {
     setStale(false);
     setReading(true);
   }
-  const wallet = useWalletSession("solana:devnet", invalidate, () => verifyDevnet(terminalConnection()));
+  const wallet = useWalletSession("solana:devnet", invalidate, () => verifyDevnet(terminalConnection()), privateHybrid ? owner=>{void revokeHybridWalletSession(owner);} : undefined);
   function selectMarket(next: string, executable: boolean) {
     if (locked.current) return false;
     if (selection.current.mint === next && selection.current.enabled === executable) return true;
