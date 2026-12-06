@@ -73,7 +73,12 @@ export function createHybridWalletAdapter({session,assertCurrent,origin,fetcher=
   if(!session.account.features.includes("solana:signTransaction")||typeof feature?.signTransaction!=="function"||!feature.supportedTransactionVersions?.includes("legacy"))throw Error("Wallet does not support legacy signing");
   busy=true;const generation=epoch;
   try{
-   const output=await feature.signTransaction({account:session.account,chain:"solana:devnet",transaction});
+   if(signingPrompts.has(wallet))throw Error("Close the previous wallet prompt before retrying.");
+   const pending=Promise.resolve().then(()=>feature.signTransaction({account:session.account,chain:"solana:devnet",transaction}));
+   signingPrompts.set(wallet,pending);
+   const release=()=>{if(signingPrompts.get(wallet)===pending)signingPrompts.delete(wallet);};
+   pending.then(release,release);
+   const output=await deadline(pending,20000,"Wallet signature timed out. No transaction sent.");
    check();if(generation!==epoch||now()>=expiresAt)throw Error("Private session changed");
    if(!Array.isArray(output)||output.length!==1||!(output[0]?.signedTransaction instanceof Uint8Array)||output[0].signedTransaction.length===0||output[0].signedTransaction.length>1232)throw Error("Invalid signed packet");
    return bytesToBase64(output[0].signedTransaction);
