@@ -16,6 +16,7 @@ import {parseMultivenueOracleApproval,sha256} from "./multivenue-oracle-policy.m
 import {openMultivenueOwnerSubmission} from "./owner-submission.mjs";
 import {createMultivenueOracle} from "./multivenue-oracle.mjs";
 import {createHybridMultivenueKeeperExecution} from "./keeper-execution.mjs";
+import {createOracleDevnetSender} from "./oracle-devnet-sender.mjs";
 import {createKeeperDevnetTransport} from "./keeper-devnet-transport.mjs";
 import {candidateMultivenueCoder,readHybridSnapshot,hybridRentSizes} from "./snapshot.mjs";
 import {verifyHybridMultivenueDeployment} from "./review-gateway.mjs";
@@ -74,7 +75,7 @@ async function main(){
   try{req(await rl.question("Type "+word+": ")===word,"Approval declined");}finally{rl.close();}
  }
  phase="journals";
- const oracle=createMultivenueOracle({manifest,idlBytes:files.idl,manifestSha:hashes.manifest,ownerApprovalId:owner.id,approval:rawOracle,actor:oracleKey,connection,readSources:()=>readReleaseSourceBatch({rpc,pumpGuard,dlmmCapture:{fingerprint:()=>dlmmGuard.check()},mints:activeMarkets.map(m=>String(m.mint))}),sendExact:t.sendExact,assertArmed:armed,journalPath:op,createJournal:create,recoverNonexecuted:mode==="--run-prepared"});
+ const oracle=createMultivenueOracle({manifest,idlBytes:files.idl,manifestSha:hashes.manifest,ownerApprovalId:owner.id,approval:rawOracle,actor:oracleKey,connection,readSources:()=>readReleaseSourceBatch({rpc,pumpGuard,dlmmCapture:{fingerprint:()=>dlmmGuard.check()},mints:activeMarkets.map(m=>String(m.mint))}),sendExact:createOracleDevnetSender(connection,{assertArmed:armed}),assertArmed:armed,journalPath:op,createJournal:create,recoverNonexecuted:mode==="--run-prepared"});
  let keeper;
  try{
   const remaining=oracleApproval.budgetLamports-oracle.status().fees;req(remaining>=0&&balances.value[0]?.lamports>=20000000+remaining,"Oracle remaining budget exceeds wallet headroom");

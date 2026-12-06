@@ -143,7 +143,7 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
   if(Math.floor(now()/1000)<row.timestamp||Math.floor(now()/1000)-row.timestamp>15)return {mint,state:"stale"};
   atomic(()=>{const n=stats();req(n.attempts<approval.maxWrites&&n.fees+MAX_FEE<=approval.budgetLamports,"Oracle budget exhausted");req(latest(mint)?.signature===prior?.signature,"Oracle attempt changed");db.prepare("INSERT INTO attempts VALUES(?,?,?,?,?,?,?,'PENDING')").run(signature,mint,String(obs.sequence),String(obs.sourceSlot),sim.context.slot,block.value.lastValidBlockHeight,MAX_FEE);});
   let sendOutcome="rpc-returned";const sendStarted=now();
-  try{await sendExact(Uint8Array.from(wire),{skipPreflight:false,maxRetries:0,preflightCommitment:"confirmed",minContextSlot:sim.context.slot},signal);}catch(error){sendOutcome=oracleSendOutcome(error);/* exact signature remains pending; never resend */}
+  try{await sendExact(Uint8Array.from(wire),{skipPreflight:true,maxRetries:2,preflightCommitment:"confirmed",minContextSlot:sim.context.slot},signal,signature);}catch(error){sendOutcome=oracleSendOutcome(error);/* exact signature remains pending; never create a replacement until reconciled */}
   return {mint,state:"submitted",signature,sendOutcome,cadence,timing:{stateMillis,packetMillis,simulationMillis,sendMillis:now()-sendStarted,totalMillis:now()-publishStarted}};
  }
  async function readiness(pin,results){

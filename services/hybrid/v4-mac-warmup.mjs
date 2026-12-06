@@ -15,6 +15,7 @@ import {candidateMultivenueCoder,readHybridSnapshot,hybridRentSizes,discoverHybr
 import {verifyHybridMultivenueDeployment} from './review-gateway.mjs';
 import {configHash} from './keeper-execution.mjs';
 import {createMultivenueOracle} from './multivenue-oracle.mjs';
+import {createOracleDevnetSender} from "./oracle-devnet-sender.mjs";
 import {createKeeperDevnetTransport} from './keeper-devnet-transport.mjs';
 import {APPROVED} from '../deploy/manifest.mjs';
 import {helius,requireCluster,pause} from '../live/runtime.mjs';
@@ -113,7 +114,7 @@ export async function runLocalWarmup(p,{consent,onActive,signal}){
  req(armed(),'Warmup disarmed before journal authorization');
  const db=new DatabaseSync(priv(join(p.root,'oracle.sqlite')));
  try{req(db.prepare('PRAGMA journal_mode').get().journal_mode==='delete','Rollback journal required');db.exec('PRAGMA busy_timeout=1000; PRAGMA synchronous=FULL;');recordWarmupPermit(db,permit,p.previous,p.priorHash,Date.now());}finally{db.close();}
- const oracle=createMultivenueOracle({manifest:p.manifest,idlBytes:p.idlBytes,manifestSha:p.manifestSha,ownerApprovalId:p.old.owner.id,approval:permit.approval,actor,connection:p.connection,readSources:()=>readReleaseSourceBatch({rpc,pumpGuard,mints:[CLAUDIA_PILOT_MINT]}),sendExact:transport.sendExact,assertArmed:armed,journalPath:join(p.root,'oracle.sqlite'),warmupOnly:true,recoverNonexecuted:true,localWarmup:{permit,previous:p.previous}});
+ const oracle=createMultivenueOracle({manifest:p.manifest,idlBytes:p.idlBytes,manifestSha:p.manifestSha,ownerApprovalId:p.old.owner.id,approval:permit.approval,actor,connection:p.connection,readSources:()=>readReleaseSourceBatch({rpc,pumpGuard,mints:[CLAUDIA_PILOT_MINT]}),sendExact:createOracleDevnetSender(p.connection,{assertArmed:armed}),assertArmed:armed,journalPath:join(p.root,'oracle.sqlite'),warmupOnly:true,recoverNonexecuted:true,localWarmup:{permit,previous:p.previous}});
  emit('DARDO_V4_MAC_WARMUP_STARTED',{...localWarmupOffer(p),expiresAt:permit.approval.expiresAt,permitId:permit.id,chainWrites:0});
  try{
   while(armed()&&oracle.status().attempts<permit.approval.maxWrites&&!actionDone){
