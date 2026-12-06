@@ -51,12 +51,14 @@ try{
    const proof=store.proof(mint);assert(proof&&proof.pool===item.pool&&proof.mint===mint,"migration-proof-unavailable");
    const tokenProgram=new PublicKey(item.tokenProgram);assert(tokenProgram.equals(TOKEN)||tokenProgram.equals(TOKEN_2022),"mint-program");
    const expected=canonicalPool(new PublicKey(mint),tokenProgram);assert(String(expected.pool)===proof.pool,"migration-pool");
+   store.register({...item,nativeReview:null});
    await observe(reader,expected,proof.slot,{standardOnly:true});
    let activity;
    try{activity=await source.sync(mint);}catch(e){activity={error:reason(e),caughtUp:false};}
    const mark=await observe(reader,expected,proof.slot,{standardOnly:true});
    const latest=store.market(mint)??item;
-   store.register({...latest,poolMode:"standard-observation",reference:{price:String(mark.mark),depth:String(mark.depth),base:String(mark.base),quote:String(mark.sol),slot:Number(mark.sourceSlot),observedAt:Date.now()}});
+   const observedAt=Date.now();
+   store.register({...latest,poolMode:"standard-observation",nativeReview:{revision,slot:Number(mark.sourceSlot),observedAt},reference:{price:String(mark.mark),depth:String(mark.depth),base:String(mark.base),quote:String(mark.sol),slot:Number(mark.sourceSlot),observedAt}});
    const age=Number(mark.timestamp)-proof.time,usd=2*Number(mark.sol)/1e9*fx.usd;
    outcomes.push({mint,pool:proof.pool,symbol:latest.symbol,stage:"source-observed",ageSeconds:age,ageTier100xPass:age>=2592000,spotLiquidityUsdEstimate:usd,conservativeDepthLamports:String(mark.depth),sourceSlot:String(mark.sourceSlot),activity,executionAuthorized:false});
   }catch(e){outcomes.push({mint,stage:"review-blocked",reason:reason(e),executionAuthorized:false});}
