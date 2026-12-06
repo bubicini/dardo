@@ -42,6 +42,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
   const [status, setStatus] = useState("");
   const [notice,setNotice]=useState<{text:string;error:boolean;signature?:string}|null>(null);
   const notifiedReceipt=useRef<string|null>(null);
+  const tradeAction=useRef<{id:string;action:"open"|"close"}|null>(null);
   useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(null),10000);return()=>clearTimeout(t);},[notice]);
   const [clock, setClock] = useState(0);
   const [receipt, setReceipt] = useState<HybridReceipt | null>(null);
@@ -66,7 +67,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
     });
   },[historyKey,receipt,session,mint]);
   const [receiptChecked, setReceiptChecked] = useState(false);
-  useEffect(()=>{if(!receipt||!receipt.state.startsWith("FINALIZED_")||notifiedReceipt.current===receipt.signature)return;notifiedReceipt.current=receipt.signature;setNotice({text:receipt.state==="FINALIZED_OK"?"Transaction confirmed":"Transaction failed",error:receipt.state==="FINALIZED_ERR",signature:receipt.signature});},[receipt]);
+  useEffect(()=>{if(!receipt||!receipt.state.startsWith("FINALIZED_")||notifiedReceipt.current===receipt.signature)return;notifiedReceipt.current=receipt.signature;setNotice({text:receipt.state==="FINALIZED_OK"?(tradeAction.current?.id===receipt.reviewId?(tradeAction.current.action==="open"?"Position opened":"Position closed"):"Transaction confirmed"):"Transaction failed",error:receipt.state==="FINALIZED_ERR",signature:receipt.signature});},[receipt]);
 
   useEffect(() => {
     inventoryLatest.current=null;inventoryAtRef.current=0;setInventoryAt(0);
@@ -164,7 +165,8 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
         if(!live())return;
         if(result.review.legs.length!==1||result.review.legs[0].kind!=="vault"||result.review.legs[0].coClose)throw Error("Independent route required");
         if(instance.execution&&quote.absolute){
-          setStatus("Approve in your wallet · maximum debit "+showSol(result.review.maxWalletDebit)+". Includes rent and network fee.");
+          tradeAction.current={id:result.id,action:"open"};
+          setStatus("Approve in your wallet · max debit "+showSol(result.review.maxWalletDebit));
           const sent=await instance.execution.signAndSubmit({review:result,acceptedDigest:result.digest,acceptCoClose:false,acceptExecution:true,signWire:instance.adapter.signWire});
           if(live()){setReceipt(sent.receipt);setReceiptChecked(true);inventoryAtRef.current=0;setInventoryAt(0);setStatus(sent.receipt.state==="PENDING_UNKNOWN"?"Submission status uncertain · checking receipt.":"Checking transaction confirmation…");setNotice({text:sent.receipt.state==="PENDING_UNKNOWN"?"Submission uncertain · checking receipt":"Checking transaction confirmation…",error:sent.receipt.state==="PENDING_UNKNOWN",signature:sent.receipt.signature});}
         }else if(!instance.execution){const simulation=await instance.client.signAndValidate({review:result,acceptedDigest:result.digest,acceptCoClose:false,signWire:instance.adapter.signWire});if(live())setNotice({text:"Simulation passed · "+simulation.unitsConsumed+" CU",error:false});}
@@ -180,14 +182,15 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
         const result = await (instance.execution?.prepareExecution ?? instance.client.prepare)(request);
         if(!live())return;
         if(instance.execution&&request.action==="close-position"&&result.review.action==="close-position"&&!result.review.coClose){
-          setStatus("Approve close in your wallet · minimum payout "+showSol(request.minPayout)+".");
+          tradeAction.current={id:result.id,action:"close"};
+          setStatus("Approve in your wallet · min payout "+showSol(request.minPayout));
           const sent=await instance.execution.signAndSubmit({review:result,acceptedDigest:result.digest,acceptCoClose:false,acceptExecution:true,signWire:instance.adapter.signWire});
           if(live()){setReceipt(sent.receipt);setReceiptChecked(true);inventoryAtRef.current=0;setInventoryAt(0);setNotice({text:sent.receipt.state==="PENDING_UNKNOWN"?"Submission uncertain · checking receipt":"Checking close confirmation…",error:sent.receipt.state==="PENDING_UNKNOWN",signature:sent.receipt.signature});}
         }else if(!instance.execution&&result.review.action==="close-position"){const simulation=await instance.client.signAndValidate({review:result,acceptedDigest:result.digest,acceptCoClose:false,signWire:instance.adapter.signWire});if(live())setNotice({text:"Simulation passed · "+simulation.unitsConsumed+" CU",error:false});}
         else throw Error("Independent close required");
       }
     } catch (error) {
-      if (live()) { clearReview(); if(instance.execution?.pendingReview()){setReceiptChecked(false);setStatus("Checking previous transaction…");setNotice({text:"Checking previous transaction · do not resend",error:true});}else if(action==="prepare"||action==="lifecycle"){inventoryAtRef.current=0;setInventoryAt(0);const message=error instanceof Error&&error.message==="Market or review changed. No transaction sent."?error.message:"Trade not sent · market or wallet review unavailable.";setStatus(message);setNotice({text:message,error:true});}else setStatus("Private review unavailable. Check the wallet, deployment and market eligibility, then review again."); }
+      if (live()) { clearReview(); if(instance.execution?.pendingReview()){setReceiptChecked(false);setStatus("Checking previous transaction…");setNotice({text:"Checking previous transaction · do not resend",error:true});}else if(action==="prepare"||action==="lifecycle"){inventoryAtRef.current=0;setInventoryAt(0);const message=error instanceof Error&&["Market or review changed. No transaction sent.","Wallet signature timed out. No transaction sent.","Close the previous wallet prompt before retrying."].includes(error.message)?error.message:"Trade not sent · market or wallet unavailable.";setStatus(message);setNotice({text:message,error:true});}else setStatus("Private review unavailable. Check the wallet, deployment and market eligibility, then review again."); }
     } finally { actionInFlight.current=false;if (live()) setBusy(false); }
   }
   const frozen = busy || disabled;
@@ -230,7 +233,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
             <div className="row between"><span>{terms?.absolute?"Funded profit reserve":"Estimated vault profit cap"}</span><b className="green">{terms&&margin>0n?sol(terms.cap):"—"}</b></div>
             <div className="row between"><span>Price protection</span><b>0.5%</b></div>
           </div>
-          <button className="primary hybrid-open" type="button" disabled={!session?disabled:!authenticated?frozen:tradeFrozen||!valid} onClick={()=>{if(!session)connect();else if(!authenticated)void run("auth");else void run("prepare");}}>{!session?"Connect wallet":busy?(authPhase==="verify"?"Verify wallet…":authPhase==="inventory"?"Syncing account…":"Working…"):!authenticated?"Reconnect wallet session":riskCap===0?"Market unavailable":leverage>riskCap?"Reduce leverage":`${allowExecution?"Open":"Simulate"} ${side==="long"?"Long":"Short"}`}</button>
+          <button className="primary hybrid-open" type="button" disabled={!session?disabled:!authenticated?frozen:tradeFrozen||!valid} onClick={()=>{if(!session)connect();else if(!authenticated)void run("auth");else void run("prepare");}}>{!session?"Connect wallet":busy?(authPhase==="verify"?"Verify wallet…":authPhase==="inventory"?"Syncing account…":"Working…"):!authenticated?"Reconnect wallet session":unresolved?"Confirming…":riskCap===0?"Market unavailable":leverage>riskCap?"Reduce leverage":`${allowExecution?"Open":"Simulate"} ${side==="long"?"Long":"Short"}`}</button>
           <div className="row between tiny muted"><span>{allowExecution?"Devnet · Test SOL":"Simulation only"}</span>{authenticated&&<button type="button" disabled={frozen} onClick={()=>void run("inventory")}>Refresh</button>}</div>
           {authenticated&&riskCap===0&&<p className="detail-note">{!freshInventory?"Updating market availability…":`New positions unavailable · ${inventory?.oracleStatus==="Active"?"risk limits":inventory?.oracleStatus}`}</p>}
           {authenticated&&allowExecution&&unresolved&&<p className="detail-note" role="status">Checking transaction status automatically. {receipt&&<a href={"https://explorer.solana.com/tx/"+receipt.signature+"?cluster=devnet"} target="_blank" rel="noreferrer">View transaction ↗</a>}</p>}
