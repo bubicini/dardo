@@ -134,11 +134,17 @@ function info(raw) {
   return { ...raw, owner: new PublicKey(raw.owner), data: Buffer.from(raw.data[0], "base64") };
 }
 
-export function compatibility(rpc, pins, clock = Date.now) {
+export function compatibility(rpc, pins, clock = Date.now, capturePrograms = null) {
+  // Alternate program lists are fingerprint-only; never authorize them using existing Pump pins.
+  const programs = capturePrograms ?? [PUMP, AMM];
+  assert(Array.isArray(programs) && programs.length > 0 && programs.length <= 2 &&
+    programs.every(p => p instanceof PublicKey) && new Set(programs.map(String)).size === programs.length, "invalid-capture-programs");
+  const dataAddresses = programs.map(program => PublicKey.findProgramAddressSync([program.toBuffer()], loader)[0]);
   const verified = new Map();
   let previousSlot = 0;
   let checking;
   const source = async (capture = false) => {
+    assert(!capturePrograms || capture, "fingerprint-only-programs");
     const response = await rpc("getMultipleAccounts", [[...programs, ...dataAddresses].map(String),
       { ...finalized, minContextSlot: previousSlot, encoding: "base64", dataSlice: { offset: 0, length: 45 } }], 1);
     assert(Number.isSafeInteger(response.context.slot) && response.context.slot >= previousSlot, "stale-compatibility-context");
@@ -146,7 +152,7 @@ export function compatibility(rpc, pins, clock = Date.now) {
     const results = [];
     let downloaded = false;
     for (const [i, program] of programs.entries()) {
-      const executable = info(response.value[i]), data = info(response.value[i + 2]), address = dataAddresses[i];
+      const executable = info(response.value[i]), data = info(response.value[i + programs.length]), address = dataAddresses[i];
       assert(executable?.owner.equals(loader) && executable.executable && executable.data.length === 36 &&
         executable.data.readUInt32LE(0) === 2 && executable.data.subarray(4).equals(address.toBuffer()), "wrong-source-program");
       assert(data?.owner.equals(loader) && !data.executable && data.data.length === 45 &&
@@ -155,7 +161,7 @@ export function compatibility(rpc, pins, clock = Date.now) {
       assert(Number.isSafeInteger(slot) && slot <= previousSlot, "invalid-deployment-slot");
       const authority = data.data[12] === 1 ? new PublicKey(data.data.subarray(13, 45)).toBase58() : null;
       const pin = pins?.[program.toBase58()];
-      const identity = { program: program.toBase58(), programData: address.toBase58(), slot, authority, idl: IDL_REVISION };
+      const identity = { program: program.toBase58(), programData: address.toBase58(), slot, authority, idl: capturePrograms ? null : IDL_REVISION };
       const old = verified.get(program.toBase58());
       if (!capture) assert(pin && pin.slot === slot && pin.authority === authority && pin.programData === identity.programData &&
         pin.idl === IDL_REVISION && /^[a-f0-9]{64}$/.test(pin.payloadSha), "unapproved-program-revision");
