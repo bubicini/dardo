@@ -677,7 +677,15 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
     }
     return {results,audit:store.receiptAudit(mint),executionAuthorized:false};
   }
-  return { resolve, sync, backfill, auditHistory, replayHistoricalArguments, discover, verify,
+  async function refreshReference(mint){
+    const item=store.market(mint);
+    if(!item)return null;
+    const checked=await verify();
+    const refreshed=await reserves(item,checked,!Object.hasOwn(item,"metadataUri"));
+    await verify(true);
+    store.register(refreshed);changed(mint);return refreshed;
+  }
+  return { resolve, sync, backfill, auditHistory, replayHistoricalArguments, discover, verify, refreshReference,
     async inspectSwapReceipt(row, market) {
       const checked = await verify();
       const observation = await receipt(row);
