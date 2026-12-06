@@ -18,6 +18,9 @@ import {APPROVED} from "../deploy/manifest.mjs";
 import {CLAUDIA_PILOT_MINT,oracleMarketScope} from "./v4-single-market-scope.mjs";
 import {planV4SingleMarket} from "../market-data/v4-pilot-budget.mjs";
 import {finitePilotAdmission,FINITE_OPENING_CREDITS,FINITE_ADMISSION_HEADROOM,FINITE_PROTECTIVE_HEADROOM} from "../market-data/v4-finite-credit.mjs";
+import {readGovernanceIntent,reconcileGovernanceIntent} from "./v4-governance-intent.mjs";
+import {verifiedPolicyReader} from "./v4-mac-governance.mjs";
+import {stageFence} from "./v4-mac-warmup.mjs";
 const req=(v,m)=>{if(!v)throw Error(m)},safe=v=>Number.isSafeInteger(v)&&v>=0;
 const json=v=>JSON.stringify(v,(_,x)=>typeof x==="bigint"?String(x):x);
 const emit=(kind,v)=>console.log(json({kind,...v}));
@@ -43,9 +46,11 @@ function hashes(plan,manifest,manifestSha){
 let governor,db,phase="preflight";
 async function main(){
  const replaceStopped=process.argv.length===3&&process.argv[2]==="--replace-stopped";
- const singleMarket=process.argv.length===3&&process.argv[2]==="--single-market";
+ const afterGovernance=process.argv.length===3&&process.argv[2]==="--after-governance";
+ const singleMarket=process.argv.length===3&&(process.argv[2]==="--single-market"||afterGovernance);
  req((process.argv.length===2||replaceStopped||singleMarket)&&process.stdin.isTTY&&process.env.DARDO_HYBRID_MULTIVENUE_HEALTH===root,"Interactive private renewal required");
  priv(root,true);
+ if(afterGovernance)stageFence(root);
  const origin=process.env.DARDO_HYBRID_ORIGIN;
  req(process.env.CODESPACES==="true"&&/^[a-z0-9-]+$/.test(process.env.CODESPACE_NAME??"")&&origin==="https://"+process.env.CODESPACE_NAME+"-3000.app.github.dev","Private Codespaces origin required");
  const mb=bytes("manifest.json"),manifestSha=sha256(mb),manifest=parseHybridMultivenueManifest(JSON.parse(mb)),coder=candidateMultivenueCoder(bytes("adaptive_perps.json"));
@@ -84,14 +89,31 @@ async function main(){
  if(singleMarket)emit("DARDO_V4_HELIUS_BUDGET",{...budget,executionAuthorized:false});
  req(singleMarket?finitePilotAdmission(budget):budget?.open,"Shared Helius budget required");
  const rpc=helius("devnet");await requireCluster(rpc);const c=rpc.connection,pin=await verifyHybridMultivenueDeployment(c,manifest.deployment);
+ let governance=null;
+ if(afterGovernance){
+  const row=readGovernanceIntent(db,previous.oracle),p=old.oracle.markets.find(x=>x.mint===CLAUDIA_PILOT_MINT);
+  req(row&&p&&row.intent.evidence.previousDigest===p.evidenceHash&&row.intent.evidence.pool===p.pool&&row.intent.evidence.program===p.program&&row.intent.evidence.payloadSha===p.payloadSha&&row.intent.evidence.deploymentSha===manifest.deployment.elfSha,"Exact CLAUDIA governance intent required");
+  const permit=db.prepare("SELECT permit_json FROM main.local_warmup_permits WHERE prior_hash=?").get(previous.oracle);
+  req(permit&&JSON.parse(permit.permit_json).id===row.intent.permitId,"Governance permit mismatch");
+  const proof=await reconcileGovernanceIntent({db,priorHash:previous.oracle,connection:c,verifyPolicy:verifiedPolicyReader(c,manifest,coder)});
+  req(proof.state==="finalized","Governance not finalized; reconcile only");
+  governance=proof.receipt;
+  emit("DARDO_V4_GOVERNANCE_REVERIFIED",{...governance,chainWrites:0});
+ }
  const rents=new Map();for(const n of hybridRentSizes)rents.set(n,BigInt(await c.getMinimumBalanceForRentExemption(n,"confirmed")));
  const markets=[];
  for(const m of manifest.markets){
   const found=await discoverHybridCandidates({connection:c,coder,registry:m,minContextSlot:pin.context});
   const s=await readHybridSnapshot({connection:c,coder,rents,registry:m,...found,minContextSlot:Math.max(pin.context,found.minContextSlot??0)});
   const p=old.oracle.markets.find(x=>x.mint===String(m.mint));
-  req(s.active&&s.riskV2.entryAllowed===true&&s.riskV2.evidenceHash===p.evidenceHash&&s.riskV2.expiresAtSlot>s.slot+(singleMarket?12000n:5000n)&&s.bookCap===100&&s.capital===51000000000n&&[s.reserved,s.locked,s.longOi,s.shortOi,s.paired,s.bucketReserved].every(x=>x===0n)&&!s.orders.length&&!s.positions.length&&!s.pairs.length,"Current flat market and policy required");
-  markets.push({mint:String(m.mint),status:s.oracle.status,sourceCap:s.sourceCap,slot:s.slot});
+  const mint=String(m.mint),pilot=mint===CLAUDIA_PILOT_MINT;
+  const flat=s.active&&s.bookCap===100&&s.capital===51000000000n&&[s.reserved,s.locked,s.longOi,s.shortOi,s.paired,s.bucketReserved].every(x=>x===0n)&&!s.orders.length&&!s.positions.length&&!s.pairs.length;
+  req(flat&&p,"Exact flat market required");
+  if(afterGovernance){
+   if(pilot)req(s.riskV2.entryAllowed===true&&s.riskV2.evidenceHash===governance.digest&&s.riskV2.expiresAtSlot===BigInt(governance.expiresAtSlot)&&s.riskV2.expiresAtSlot>s.slot+12000n,"Renewed CLAUDIA policy mismatch");
+   else req(s.riskV2.evidenceHash===p.evidenceHash&&s.riskV2.expiresAtSlot<=s.slot&&s.riskV2.entryAllowed===false,"Nonpilot must remain expired and fenced");
+  }else req(s.riskV2.entryAllowed===true&&s.riskV2.evidenceHash===p.evidenceHash&&s.riskV2.expiresAtSlot>s.slot+(singleMarket?12000n:5000n),"Current flat market and policy required");
+  markets.push({mint,status:s.oracle.status,sourceCap:s.sourceCap,slot:s.slot,openingScope:!singleMarket||pilot});
  }
  const balances=await c.getMultipleAccountsInfoAndContext([new PublicKey(APPROVED.oracle),new PublicKey(APPROVED.keeper)],{commitment:"finalized",minContextSlot:pin.context});
  req(balances.context.slot>=pin.context&&balances.value.length===2&&balances.value.every(x=>safe(x?.lamports)),"Worker balances unavailable");
@@ -114,12 +136,13 @@ async function main(){
  const finalBudget=governor.status();
  req(Date.now()-offeredAt<60000&&(singleMarket?finitePilotAdmission(finalBudget):finalBudget.open),"Offer expired or Helius admission closed");
  const expiresAt=Date.now()+duration,id=randomBytes(32).toString("hex");
- const plan={version:1,previous:old.oracle,oracle:{...old.oracle,...(singleMarket?{pilotMint:CLAUDIA_PILOT_MINT,pilotCreditBaseline:finalBudget.consumed}:{}),ownerApprovalId:id,expiresAt,maxWrites:baseline.oracle.attempts+extra,budgetLamports:baseline.oracle.fees+extra*10000},owner:{...old.owner,id,expiresAt},keeper:{...old.keeper,ownerApprovalId:id,id:randomBytes(32).toString("hex"),expiresAt},baseline:baseline.oracle};
+ const nextMarkets=afterGovernance?old.oracle.markets.map(m=>m.mint===CLAUDIA_PILOT_MINT?{...m,evidenceHash:governance.digest}:m):old.oracle.markets;
+ const plan={version:1,previous:old.oracle,oracle:{...old.oracle,markets:nextMarkets,...(singleMarket?{pilotMint:CLAUDIA_PILOT_MINT,pilotCreditBaseline:finalBudget.consumed}:{}),ownerApprovalId:id,expiresAt,maxWrites:baseline.oracle.attempts+extra,budgetLamports:baseline.oracle.fees+extra*10000},owner:{...old.owner,id,expiresAt},keeper:{...old.keeper,ownerApprovalId:id,id:randomBytes(32).toString("hex"),expiresAt},baseline:baseline.oracle};
  const next=hashes(plan,manifest,manifestSha);
  parseMultivenueOracleApproval(plan.oracle,manifest,manifestSha,id);
  phase="durable-renewal";
  // Save both plans first. If interrupted, fail closed rather than issue a new lease.
- save(record,{version:1,old,plan,previous,next,baseline});
+ save(record,{version:1,old,plan,previous,next,baseline,...(afterGovernance?{governance}: {})});
  db.exec("BEGIN IMMEDIATE");
  try{
   verifyPrevious();req(json(stats())===json(baseline),"Journal changed");

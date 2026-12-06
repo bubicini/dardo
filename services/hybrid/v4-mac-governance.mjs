@@ -48,7 +48,7 @@ export async function checkGovernanceFunding(p,keys){
  req([admin,risk].every(x=>x?.owner.equals(SystemProgram.programId)&&!x.executable&&x.data.length===0&&Number.isSafeInteger(x.lamports))&&admin.lamports>=30020000,'Existing governance fee headroom required');
  return {adminBalance:admin.lamports,riskBalance:risk.lamports,maximumGovernanceFeeLamports:20000,executionAuthorized:false};
 }
-function verifiedPolicyReader(connection,manifest,coder){
+export function verifiedPolicyReader(connection,manifest,coder){
  return async (i,slot)=>{
   const pin=await verifyHybridMultivenueDeployment(connection,manifest.deployment,slot),a=marketAddresses(CLAUDIA_PILOT_MINT);
   const r=await connection.getMultipleAccountsInfoAndContext([a.policy,a.bucket],{commitment:'finalized',minContextSlot:pin.context});

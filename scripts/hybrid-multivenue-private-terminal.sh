@@ -3,7 +3,7 @@ set -euo pipefail
 set +x
 umask 077
 cd "$(git rev-parse --show-toplevel)"
-[[ $# -eq 0 || ( $# -eq 1 && ( "${1:-}" == --renew || "${1:-}" == --review || "${1:-}" == --replace-stopped || "${1:-}" == --single-market ) ) ]]
+[[ $# -eq 0 || ( $# -eq 1 && ( "${1:-}" == --renew || "${1:-}" == --review || "${1:-}" == --replace-stopped || "${1:-}" == --single-market || "${1:-}" == --governance-plan || "${1:-}" == --governance-single-market || "${1:-}" == --after-governance ) ) ]]
 test "${CODESPACES:-}" = true
 [[ "${CODESPACE_NAME:-}" =~ ^[a-z0-9-]+$ ]]
 test "${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-}" = app.github.dev
@@ -23,13 +23,24 @@ exec 8< "$CUSTODY/hybrid-keeper-runtime-v1"; flock -n 8
 exec 6< "$CUSTODY/hybrid-owner-runtime-v1"; flock -n 6
 exec 7< "$RELEASE"; flock -n 7
 exec 5< "$ROOT"; flock -n 5
+export DARDO_V4_CODESPACE_LOCKS=1
 unset DARDO_V4_FINITE_PILOT DARDO_UPGRADE_RPC DARDO_HYBRID_PILOT_EXECUTION DARDO_WALLET_CLOSE_CANDIDATE DARDO_EXECUTION_MINTS DARDO_DEVNET_TCG_PILOT DARDO_DEVNET_100X_PILOT DARDO_EXPLICIT_PROFIT_REVIEW DARDO_LOCAL_READS
 export DARDO_PRIVATE_RPC=1 DARDO_PRIVATE_HYBRID=1 DARDO_HYBRID_ONLY=1 DARDO_HYBRID_EXECUTION=1
 export DARDO_HYBRID_ORIGIN="https://${CODESPACE_NAME}-3000.app.github.dev"
 export DARDO_HYBRID_MULTIVENUE_HEALTH="$ROOT" DARDO_HYBRID_MANIFEST="$ROOT/manifest.json" DARDO_HYBRID_IDL="$ROOT/adaptive_perps.json"
 export DARDO_HYBRID_EXECUTION_APPROVAL="$ROOT/owner-approval.json" DARDO_HYBRID_OWNER_JOURNAL="$ROOT/owner.sqlite"
 export DARDO_MARKET_DATA_PORT=3180 DARDO_SOURCE_PINS="$PWD/services/market-data/census-observed-pins.json" DARDO_PARTIAL_RECEIPT_CHART=1
-if [[ "${1:-}" == --review ]]; then
+if [[ "${1:-}" == --governance-plan ]]; then
+ export DARDO_V4_RPC_PACING=1
+ node --experimental-strip-types scripts/hybrid-v4-codespace-governance.mjs --plan
+ exit 0
+elif [[ "${1:-}" == --governance-single-market || "${1:-}" == --after-governance ]]; then
+ export DARDO_V4_RPC_PACING=1 DARDO_V4_FINITE_PILOT=1
+ if [[ "${1:-}" == --governance-single-market ]]; then
+  node --experimental-strip-types scripts/hybrid-v4-codespace-governance.mjs --renew
+ fi
+ node --experimental-strip-types services/hybrid/multivenue-operational-renew.mjs --after-governance
+elif [[ "${1:-}" == --review ]]; then
  unset DARDO_HYBRID_EXECUTION DARDO_HYBRID_EXECUTION_APPROVAL DARDO_HYBRID_OWNER_JOURNAL
 elif [[ "${1:-}" == --renew || "${1:-}" == --replace-stopped || "${1:-}" == --single-market ]]; then
  export DARDO_V4_RPC_PACING=1

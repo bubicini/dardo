@@ -3,6 +3,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {lstatSync,fstatSync,readFileSync} from 'node:fs';
 import {dirname,join,isAbsolute} from 'node:path';
+import {homedir} from 'node:os';
 import {randomBytes} from 'node:crypto';
 import {Keypair,PublicKey} from '@solana/web3.js';
 import {parseHybridMultivenueManifest} from './manifest.mjs';
@@ -27,6 +28,19 @@ const emit=(kind,v)=>console.log(json({kind,...v}));
 const names={owner:'owner-approval.json',oracle:'oracle-approval.json',keeper:'keeper-approval.json'};
 function priv(p,dir=false){const s=lstatSync(p);req((dir?s.isDirectory():s.isFile())&&s.uid===process.getuid()&&(s.mode&511)===(dir?448:384),'Private Mac stage required');return p;}
 export function stageFence(root){
+ if(process.platform==='linux'&&process.env.CODESPACES==='true'){
+  const home=homedir(),custody=join(home,'.dardo-custody'),release=join(custody,'hybrid-multivenue-release-v1');
+  req(!process.env.VERCEL&&process.env.DARDO_V4_CODESPACE_LOCKS==='1'&&/^[a-z0-9-]+$/.test(process.env.CODESPACE_NAME??'')&&process.env.DARDO_HYBRID_ORIGIN==='https://'+process.env.CODESPACE_NAME+'-3000.app.github.dev'&&root===join(release,'runtime-v4'),'Explicit original Codespace custody required');
+  priv(custody,true);
+  for(const [fd,path] of [[9,join(custody,'hybrid-candidate-stage-v1')],[8,join(custody,'hybrid-keeper-runtime-v1')],[6,join(custody,'hybrid-owner-runtime-v1')],[7,release],[5,root]]){
+   const a=lstatSync(priv(path,true)),b=fstatSync(fd);
+   req(b.isDirectory()&&a.dev===b.dev&&a.ino===b.ino,'Inherited custody lock required');
+  }
+  const budget='/workspaces/dardo-gate5e/.dardo-data/helius.sqlite';
+  req(process.env.DARDO_HELIUS_BUDGET_DB===budget,'Original shared governor required');
+  const b=lstatSync(budget);req(b.isFile()&&b.uid===process.getuid(),'Original governor identity required');
+  return home;
+ }
  req(process.platform==='darwin'&&isAbsolute(root)&&!process.env.CODESPACES&&!process.env.VERCEL,'Local Mac stage required');
  const stage=dirname(dirname(dirname(root)));
  req(root===join(stage,'.dardo-custody','hybrid-multivenue-release-v1','runtime-v4')&&/^stage\.[A-Za-z0-9]{8}$/.test(stage.split('/').at(-1))&&dirname(stage)===join(process.env.HOME,'.dardo-v4-migration'),'Invalid stage path');
