@@ -36,3 +36,15 @@
  .alpha-shell .alpha-reference-surface,.alpha-shell .alpha-reference-empty{flex:1;min-height:0;height:auto;margin:0}
  .alpha-shell .live-positions .section-head{position:sticky;top:0;z-index:1;background:var(--panel)}
 }
+
+/* Match the validated R07 live layout; simulation controls stay in the chart toolbar. */
+.alpha-shell .alpha-notice{padding:5px 12px;font-size:10px;gap:8px}
+.alpha-shell .alpha-market-status{gap:12px;margin:10px 0;flex-wrap:wrap}
+.alpha-shell .alpha-market-status p{margin:0}
+.alpha-shell .alpha-market-status button{padding:5px 10px;font-size:11px}
+.alpha-shell .alpha-scenario-controls{padding:5px 0;gap:8px;flex-wrap:wrap}
+.alpha-shell .alpha-chart-caption{font-size:10px;padding:6px 0 0;gap:8px;flex-wrap:wrap}
+.alpha-shell .native-chart .native-chart-header{margin-bottom:4px}
+.alpha-shell .native-chart .native-denomination{flex-wrap:wrap}
+.alpha-shell .native-chart-body{min-height:0}
+@media(min-width:1061px){.alpha-shell .workspace{height:calc(100dvh - 128px);min-height:590px}}

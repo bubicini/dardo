@@ -16,11 +16,13 @@ export function Markets({
   liveMarketCap = false,
   extra,
   tableLabel = "Markets",
+  referenceMode = false,
 }: {
   active: boolean;
   liveMarketCap?: boolean;
   extra?: ReactNode;
   tableLabel?: string;
+  referenceMode?: boolean;
   navigate: Navigate;
   markets: readonly PreviewMarket[];
   onTrade: (symbol: PreviewMarket["symbol"]) => void;
@@ -40,7 +42,7 @@ export function Markets({
         <h1>
           Find your <span className="green">next move.</span>
         </h1>
-        <p>Find a market and compare its available leverage.</p>
+        <p>{referenceMode?"Explore trending markets and try up to 100× with virtual SOL.":"Find a market and compare its available leverage."}</p>
       </div>
       {extra}
       <div className="section-line row between">
@@ -85,21 +87,21 @@ export function Markets({
                 {liveMarketCap && <><td className="mono">{market.unitPrice??"—"}</td><td className="mono">{market.volume24h??"—"}</td><td className="mono">{market.liquidity??"—"}</td><td>{market.poolAge??"—"}</td></>}
                 <td className={changeClass(market)}>{market.change}</td>
                 <td>{market.max ? `${market.max}×` : "—"}</td>
-                <td>{market.watchOnly ? "Watch only" : "Isolated SOL"}</td>
+                <td>{referenceMode?(market.unitPrice==="—"?"Saved scenario":"Simulation"):market.watchOnly ? "Watch only" : "Isolated SOL"}</td>
                 <td>
                   <button
                     type="button"
                     className="trade-link"
                     onClick={event => {event.stopPropagation();onTrade(market.mint ?? market.symbol);}}
                   >
-                    {market.watchOnly ? "Observe →" : "Trade →"}
+                    {referenceMode?"Simulate →":market.watchOnly ? "Observe →" : "Trade →"}
                   </button>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
-        {liveMarketCap && <p className="muted tiny market-data-note">~ Indexed volume is partial. — Data not verified or unavailable.</p>}
+        {liveMarketCap && <p className="muted tiny market-data-note">{referenceMode?"GeckoTerminal references, not executable quotes. — Unavailable or saved scenario. Not official Pump.fun ranking.":"~ Indexed volume is partial. — Data not verified or unavailable."}</p>}
         <p id="noMarket" className="muted" hidden={visibleMarkets.length > 0}>
           No markets match your search.
         </p>
@@ -108,7 +110,7 @@ export function Markets({
         <div>
           <span className="index">MARKET ADMISSION</span>
           <h3>Liquidity comes first.</h3>
-          <p>Depth, age and volatility determine market eligibility.</p>
+          <p>{referenceMode?"Reported pool liquidity is not executable depth or live admission.":"Depth, age and volatility determine market eligibility."}</p>
         </div>
         <button
           data-go="risk"

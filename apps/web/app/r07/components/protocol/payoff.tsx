@@ -1,5 +1,5 @@
 import { PayoffExplorer } from "./payoff-explorer";
-export function BoundedPayoff() {
+export function BoundedPayoff({alpha=false}:{alpha?:boolean}={}) {
   return (
     <div id="payoff" className="protocol-section">
       <div className="section-index">BOUNDED PAYOFF</div>
@@ -19,11 +19,11 @@ export function BoundedPayoff() {
             cap is not guaranteed.
           </p>
           <div className="callout-line">
-            <b>1 SOL</b> margin <span>×</span> <b>5×</b> leverage <span>=</span>{" "}
+            <b>{alpha?"0.05 SOL":"1 SOL"}</b> margin <span>×</span> <b>{alpha?"100×":"5×"}</b> leverage <span>=</span>{" "}
             <b className="green">5 SOL</b> exposure
           </div>
         </div>
-        <PayoffExplorer />
+        <PayoffExplorer alpha={alpha}/>
       </div>
     </div>
   );

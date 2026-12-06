@@ -8,6 +8,7 @@ import { Ticket } from "./ticket";
 export function Trade({
   active,
   usdMarketCap=false,
+  simulation=false,
   marketStats,
   picker,
   chart,
@@ -22,6 +23,7 @@ export function Trade({
 }: {
   active: boolean;
   usdMarketCap?:boolean;
+  simulation?:boolean;
   marketStats?:{price:string;age:string;volume:string;volumePartial:boolean;liquidity:string};
   picker: ComponentProps<typeof MarketPicker>;
   chart: ComponentProps<typeof Chart>;
@@ -44,16 +46,16 @@ export function Trade({
               <MarketPicker {...picker} />
               <div className={"stats"+(marketStats?" live-market-stats":"")}>
                 <div className="stat mark">
-                  <div className="label">{marketStats?"Market cap":usdMarketCap?"Market cap · USD":"Mark price · SOL"}</div>
+                  <div className="label">{marketStats?(simulation?"Ref. market cap":"Market cap"):usdMarketCap?"Market cap · USD":"Mark price · SOL"}</div>
                   <b className="mono" id="markPrice">
                     {marketStats&&!usdMarketCap?"—":market.price}
                   </b>
                 </div>
                 {marketStats&&<>
-                  <div className="stat"><div className="label">Price · SOL</div><b>{marketStats.price}</b></div>
-                  <div className="stat" title="Age since verified pool migration"><div className="label">Pool age</div><b>{marketStats.age}</b></div>
-                  <div className="stat" title={marketStats.volumePartial?"Indexed 24h trades only, incomplete coverage; USD converted at current SOL/USD when available":"Verified 24h SOL volume; USD converted at current SOL/USD when available"}><div className="label">24h volume</div><b>{marketStats.volume}</b></div>
-                  <div className="stat" title="Pool reserves valued at the reference price, not executable depth"><div className="label">Liquidity</div><b>{marketStats.liquidity}</b></div>
+                  <div className="stat"><div className="label">{simulation?"Sim. mark · SOL":"Price · SOL"}</div><b>{marketStats.price}</b></div>
+                  <div className="stat" title={simulation?"Provider-reported pool creation age":"Age since verified pool migration"}><div className="label">Pool age</div><b>{marketStats.age}</b></div>
+                  <div className="stat" title={simulation?"Provider-reported 24h volume":marketStats.volumePartial?"Indexed 24h trades only, incomplete coverage; USD converted at current SOL/USD when available":"Verified 24h SOL volume; USD converted at current SOL/USD when available"}><div className="label">24h volume</div><b>{marketStats.volume}</b></div>
+                  <div className="stat" title={simulation?"Provider-reported liquidity, not executable depth":"Pool reserves valued at the reference price, not executable depth"}><div className="label">Liquidity</div><b>{marketStats.liquidity}</b></div>
                 </>}
                 {!marketStats && market.change !== "—" && <div className="stat">
                   <div className="label">24h change</div>

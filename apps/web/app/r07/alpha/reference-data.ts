@@ -1,8 +1,8 @@
 // Public third-party reference data only; never an execution oracle.
 export const WSOL='So11111111111111111111111111111111111111112';
 export const addressPattern=/^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-export type ReferenceMarket={mint:string;pool:string;symbol:string;name:string;dex:string;mark:string;liquidityUsd:number;volumeUsd:number|null;changePct:number|null;marketCapUsd:number|null};
-export type ReferenceCandle={time:number;open:number;high:number;low:number;close:number};
+export type ReferenceMarket={mint:string;pool:string;symbol:string;name:string;dex:string;mark:string;liquidityUsd:number;volumeUsd:number|null;changePct:number|null;marketCapUsd:number|null;poolCreatedAt?:string};
+export type ReferenceCandle={time:number;open:number;high:number;low:number;close:number;volume?:number};
 function object(v:unknown):Record<string,unknown>{return v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:{};}
 function rows(v:unknown):unknown[]{return Array.isArray(v)?v:[];}
 function string(v:unknown){return typeof v==='string'?v:'';}
@@ -25,7 +25,7 @@ export function normalizeTrending(payload:unknown):ReferenceMarket[]{
   if(r.type!=='pool'||r.id!=='solana_'+pool||!addressPattern.test(pool)||!addressPattern.test(mint)||mint===WSOL||quote!==WSOL||! /^(pumpswap|pump_swap|raydium|meteora)(?:$|[_-])/i.test(dex))continue;
   const t=tokens.get('solana_'+mint),symbol=label(t?.symbol,24),name=label(t?.name,64),mark=referenceMark(a.base_token_price_quote_token),liquidity=nonnegative(a.reserve_in_usd);
   if(!symbol||mark===null||liquidity===null||liquidity<10000)continue;
-  const row={mint,pool,symbol,name:name||symbol,dex,mark:String(mark),liquidityUsd:liquidity,volumeUsd:nonnegative(object(a.volume_usd).h24),changePct:numeric(object(a.price_change_percentage).h24),marketCapUsd:nonnegative(a.market_cap_usd)};
+  const row={mint,pool,symbol,name:name||symbol,dex,mark:String(mark),liquidityUsd:liquidity,volumeUsd:nonnegative(object(a.volume_usd).h24),changePct:numeric(object(a.price_change_percentage).h24),marketCapUsd:nonnegative(a.market_cap_usd),...(typeof a.pool_created_at==='string'&&Number.isFinite(Date.parse(a.pool_created_at))?{poolCreatedAt:a.pool_created_at}:{})};
   const old=byMint.get(mint);if(!old||old.liquidityUsd<liquidity)byMint.set(mint,row);
  }
  return [...byMint.values()];
@@ -38,7 +38,7 @@ export function normalizeCandles(payload:unknown,mint:string,nowSeconds:number):
  for(const row of rows(object(object(p.data).attributes).ohlcv_list).slice(0,300)){
   if(!Array.isArray(row)||row.length<5)continue;const [time,open,high,low,close]=row;
   if(!Number.isSafeInteger(time)||time<=0||time>nowSeconds+60||![open,high,low,close].every(n=>typeof n==='number'&&Number.isFinite(n)&&n>0)||high<Math.max(open,low,close)||low>Math.min(open,high,close))continue;
-  out.set(time,{time,open,high,low,close});
+  const volume=nonnegative(row[5]);out.set(time,{time,open,high,low,close,...(volume===null?{}:{volume})});
  }
  return [...out.values()].sort((a,b)=>a.time-b.time);
 }

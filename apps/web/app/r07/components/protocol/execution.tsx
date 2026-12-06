@@ -1,11 +1,10 @@
-export function Execution({ live = false }: { live?: boolean }) {
+export function Execution({ live = false,alpha=false }: { live?: boolean;alpha?:boolean }) {
   return (
     <div id="execution" className="protocol-section">
       <div className="section-index">AUTHENTICATED EXECUTION</div>
       <h2>Valid prices. Explicit permissions.</h2>
       <p>
-        A registered relay signs market data. Dardo checks freshness and risk
-        on-chain.
+        {alpha?"The experimental Solana program uses a registered relay for authenticated settlement. This public Alpha does not send transactions.":"A registered relay signs market data. Dardo checks freshness and risk on-chain."}
       </p>
       <div className="pipeline">
         <div>
@@ -51,7 +50,7 @@ export function Execution({ live = false }: { live?: boolean }) {
           <span className="index">SESSION PERMISSIONS</span>
           <h3>Trade without surrendering custody.</h3>
           <p>
-            {live ? "Trading uses owner signatures. You can inspect and revoke an existing session in the trade ticket." :
+            {alpha?"Owner-signed trading is the intended execution path. The browser Alpha uses no wallet or signatures.":live ? "Trading uses owner signatures. You can inspect and revoke an existing session in the trade ticket." :
               "Set a trading budget, revoke access anytime. Sessions cannot withdraw funds."}
           </p>
         </div>

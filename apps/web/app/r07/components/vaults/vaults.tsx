@@ -10,6 +10,7 @@ export function Vaults({
   controls,
   marketLabel = "TROLL / SOL",
   status = "Locked",
+  alpha = false,
 }: {
   active: boolean;
   navigate: Navigate;
@@ -17,6 +18,7 @@ export function Vaults({
   controls?: ReactNode;
   marketLabel?: string;
   status?: string;
+  alpha?: boolean;
 }) {
   return (
     <section
@@ -25,7 +27,7 @@ export function Vaults({
     >
       {controls ? <div className="vault-heading">
         <h1>Vaults</h1>
-        <p>Manage liquidity for {marketLabel}.</p>
+        <p>{alpha?"Virtual shared liquidity · no real LP deposits or withdrawals.":`Manage liquidity for ${marketLabel}.`}</p>
       </div> : <div className="page-hero">
         <DotMatrix active={active} />
         <div className="eyebrow">LIQUIDITY</div>
@@ -44,7 +46,7 @@ export function Vaults({
             <span className="lock-label">{controls ? `● ${status}` : "● LP locked"}</span>
           </div>
           <div className="vault-total">
-            <span className="label">Accounted LP capital</span>
+            <span className="label">{alpha?"Virtual LP capital":"Accounted LP capital"}</span>
             <b>
               {example.capital} <small>{example.capital === "—" ? "" : "SOL"}</small>
             </b>
@@ -81,13 +83,12 @@ export function Vaults({
             <button disabled>Withdraw liquidity</button>
           </div>}
           <p className="footnote">
-            LP entry and exit are unavailable while positions remain open.
-            Unreserved capital is not withdrawable capital.
+            {alpha?"All balances and reserves are simulated. Deposits and withdrawals are disabled.":"LP entry and exit are unavailable while positions remain open. Unreserved capital is not withdrawable capital."}
           </p>
         </section>
         {controls ? <aside className="vault-explainer vault-risk-note">
           <h2>Liquidity risk</h2>
-          <p>LP capital backs trader profits in this market. Deposits and withdrawals are available when all positions are closed.</p>
+          <p>{alpha?"The Alpha shares a virtual vault across scenarios. Each position reserves its bounded upside. No real assets are at risk here.":"LP capital backs trader profits in this market. Deposits and withdrawals are available when all positions are closed."}</p>
           <button data-go="risk" onClick={() => navigate("risk")} className="text-button">Review risk →</button>
         </aside> : <section className="vault-explainer">
           <div className="eyebrow">THE CAPITAL MODEL</div>

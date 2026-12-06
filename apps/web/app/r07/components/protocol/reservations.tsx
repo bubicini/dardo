@@ -1,8 +1,9 @@
+// R07 reservation explainer, with explicit Alpha-only presentation.
 import type { Navigate } from "../../navigation";
-export function Reservations({ navigate }: { navigate: Navigate }) {
+export function Reservations({ navigate, alpha=false }: { navigate: Navigate;alpha?:boolean }) {
   return (
     <div id="reserve" className="protocol-section">
-      <div className="section-index">ISOLATED LIQUIDITY</div>
+      <div className="section-index">{alpha?"RESERVED LIQUIDITY":"ISOLATED LIQUIDITY"}</div>
       <div className="split reverse">
         <div>
           <h2>
@@ -11,8 +12,7 @@ export function Reservations({ navigate }: { navigate: Navigate }) {
             Market by market.
           </h2>
           <p>
-            Every position reserves its maximum gross profit from its market’s
-            vault.
+            {alpha?"The Alpha uses shared virtual capital. Every position allocates a finite gross profit reserve.":"Every position reserves its maximum gross profit from its market’s vault."}
           </p>
           <p>Settlement releases that reservation and credits the owner.</p>
           <button
@@ -69,8 +69,7 @@ export function Reservations({ navigate }: { navigate: Navigate }) {
             </div>
           </div>
           <p className="footnote">
-            Unreserved ≠ withdrawable. LP changes are locked while exposure
-            remains open. LPs bear market losses.
+            {alpha?"Illustrative allocation only, not the current virtual vault balance. Real LP operations are disabled.":"Unreserved ≠ withdrawable. LP changes are locked while exposure remains open. LPs bear market losses."}
           </p>
         </div>
       </div>

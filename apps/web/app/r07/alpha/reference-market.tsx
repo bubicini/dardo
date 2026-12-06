@@ -1,48 +1,67 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { CandlestickSeries, ColorType, createChart, type UTCTimestamp } from "lightweight-charts";
-import { addressPattern, type ReferenceMarket, type ReferenceCandle } from "./reference-data";
-const usd=(n:number|null)=>n===null?"—":new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",notation:"compact",maximumFractionDigits:2}).format(n);
+import {useEffect,useMemo,useRef,useState} from "react";
+import {CandlestickSeries,HistogramSeries,ColorType,PriceScaleMode,createChart,type IChartApi,type ISeriesApi,type UTCTimestamp,type Time} from "lightweight-charts";
+import {addressPattern,type ReferenceMarket,type ReferenceCandle} from "./reference-data";
+import type {Candle} from "../preview/fixtures";
+
+export const referenceUsd=(n:number|null|undefined)=>n==null||!Number.isFinite(n)?"—":new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",notation:"compact",maximumFractionDigits:2}).format(n);
+export function referenceAge(created:string|undefined,observed:string|undefined){
+ if(!created||!observed)return "—";
+ const n=Math.floor((Date.parse(observed)-Date.parse(created))/1000);
+ return !Number.isFinite(n)||n<0?"—":n>=86400?Math.floor(n/86400)+"d":n>=3600?Math.floor(n/3600)+"h":Math.floor(n/60)+"m";
+}
 const sol=(n:number)=>n===0?"0":n>=1?n.toFixed(6):n.toPrecision(6);
 const intervals=["5m","15m","1h","4h"] as const;
 type Catalog={source:string;markets:ReferenceMarket[];retrievedAt:string;pages:number;requestedPages:number};
-export function ReferenceCatalog({active,onSimulate}:{active:boolean;onSimulate:(row:ReferenceMarket)=>void}){
- const [catalog,setCatalog]=useState<Catalog|null>(null),[status,setStatus]=useState(""),[query,setQuery]=useState(""),[refresh,setRefresh]=useState(0);
+export function useReferenceCatalog(active:boolean){
+ const [catalog,setCatalog]=useState<Catalog|null>(null),[status,setStatus]=useState(""),[revision,setRevision]=useState(0);
  useEffect(()=>{
-  if(!active)return;const controller=new AbortController();
-  setStatus("Loading market references…");
-  fetch("/api/alpha/catalog",{signal:controller.signal,cache:"no-store"}).then(async r=>{if(!r.ok)throw Error();const data=await r.json() as Catalog;if(!Array.isArray(data.markets)||data.source!=="GeckoTerminal")throw Error();return data;}).then(data=>{if(!controller.signal.aborted){setCatalog(data);setStatus(data.markets.length?"":"No qualifying SOL pools returned.");}}).catch(()=>{if(!controller.signal.aborted){setCatalog(null);setStatus("Market references unavailable. Scenario markets remain available below.");}});
+  if(!active)return;const controller=new AbortController();setStatus("Loading market references…");
+  fetch("/api/alpha/catalog",{signal:controller.signal,cache:"no-store"}).then(async r=>{if(!r.ok)throw Error();const d=await r.json() as Catalog;if(d.source!=="GeckoTerminal"||!Array.isArray(d.markets))throw Error();return d;}).then(d=>{if(!controller.signal.aborted){setCatalog(d);setStatus(d.markets.length?"":"No qualifying SOL pools returned.");}}).catch(()=>{if(!controller.signal.aborted){setCatalog(null);setStatus("Market references unavailable · saved scenarios remain available");}});
   return()=>controller.abort();
- },[active,refresh]);
- const filtered=useMemo(()=>catalog?.markets.filter(m=>[m.symbol,m.name,m.mint].join(" ").toLowerCase().includes(query.trim().toLowerCase()))??[],[catalog,query]);
- return <div className="alpha-reference">
-  <div className="section-line row between"><div><span className="index">MARKET DISCOVERY</span><h2>Trending SOL pools</h2></div><div className="row"><input aria-label="Search reference markets" placeholder="Search symbol or mint" value={query} onChange={e=>setQuery(e.target.value)}/><button onClick={()=>setRefresh(v=>v+1)}>Refresh</button></div></div>
-  <p className="tiny muted">GeckoTerminal · 1h trending · Reported pool liquidity ≥ $10k · Not Dardo trading eligibility or Pump.fun's official ranking.</p>
-  <p className="tiny muted" role="status">{status||((catalog?.markets.length??0)+" unique tokens · "+(catalog?.pages??0)+"/"+(catalog?.requestedPages??3)+" pages returned · Response "+(catalog?new Date(catalog.retrievedAt).toLocaleTimeString():"—"))}</p>
-  {filtered.length>0&&<div className="panel scroll"><table className="table"><thead><tr><th>Market / SOL</th><th>Price · SOL</th><th>Market cap</th><th>24h volume</th><th>Liquidity</th><th>24h</th><th></th></tr></thead><tbody>{filtered.map(m=><tr key={m.mint}><td><b>{m.symbol}</b><div className="tiny muted" title={m.mint}>{m.dex} · {m.mint.slice(0,4)}…{m.mint.slice(-4)}</div></td><td className="mono">{sol(Number(m.mark)/1e18)}</td><td>{usd(m.marketCapUsd)}</td><td>{usd(m.volumeUsd)}</td><td>{usd(m.liquidityUsd)}</td><td className={m.changePct===null?"muted":m.changePct>=0?"green":"red"}>{m.changePct===null?"—":(m.changePct>0?"+":"")+m.changePct.toFixed(2)+"%"}</td><td><button className="trade-link" onClick={()=>onSimulate(m)}>Simulate →</button></td></tr>)}</tbody></table></div>}
- </div>;
+ },[active,revision]);
+ return {catalog,status,refresh:()=>setRevision(n=>n+1)};
 }
-export function ReferenceChart({market,active}:{market:ReferenceMarket;active:boolean}){
- const [interval,setInterval]=useState<typeof intervals[number]>("5m"),[rows,setRows]=useState<ReferenceCandle[]>([]),[status,setStatus]=useState(""),[received,setReceived]=useState("");
- const mount=useRef<HTMLDivElement>(null);
+type View={chart:IChartApi;series:ISeriesApi<"Candlestick">;volume:ISeriesApi<"Histogram">};
+const syntheticTime=1700000000;
+export function ReferenceChart({market,active,scenario,simulatedMark,mode,onMode,onStep,onRisk}:{market?:ReferenceMarket;active:boolean;scenario:readonly Candle[];simulatedMark:string;mode:"history"|"scenario";onMode:(m:"history"|"scenario")=>void;onStep:(bps:number)=>void;onRisk:()=>void}){
+ const [interval,setInterval]=useState<typeof intervals[number]>("5m"),[snapshot,setSnapshot]=useState<{scope:string;rows:ReferenceCandle[];received:string}|null>(null),[status,setStatus]=useState("");
+ const [auto,setAuto]=useState(true),[log,setLog]=useState(false);
+ const [controls,setControls]=useState(false),mount=useRef<HTMLDivElement>(null),hover=useRef<HTMLOutputElement>(null),view=useRef<View|null>(null);
+ const scale=useRef({auto,log});scale.current={auto,log};
+ const historical=mode==="history"&&!!market,scope=market?market.mint+":"+market.pool+":"+interval:"";
  useEffect(()=>{
-  if(!active)return;
-  const controller=new AbortController();setRows([]);setReceived("");setStatus("Loading historical candles…");
+  if(!active||!historical||!market)return;
+  const controller=new AbortController();setStatus("Loading historical candles…");
   if(!addressPattern.test(market.mint)||!addressPattern.test(market.pool)){setStatus("Invalid pool reference");return;}
   const params=new URLSearchParams({mint:market.mint,pool:market.pool,interval});
-  fetch("/api/alpha/candles?"+params,{signal:controller.signal,cache:"no-store"}).then(async r=>{if(!r.ok)throw Error();const d=await r.json();if(d.mint!==market.mint||d.pool!==market.pool||d.interval!==interval||!Array.isArray(d.rows))throw Error();return d;}).then(d=>{if(!controller.signal.aborted){setRows(d.rows);setReceived(d.retrievedAt);setStatus(d.rows.length?"":"No historical candles available.");}}).catch(()=>{if(!controller.signal.aborted)setStatus("Historical candles unavailable. Switch to scenario to trade.");});
+  fetch("/api/alpha/candles?"+params,{signal:controller.signal,cache:"no-store"}).then(async r=>{if(!r.ok)throw Error();const d=await r.json();if(d.mint!==market.mint||d.pool!==market.pool||d.interval!==interval||!Array.isArray(d.rows))throw Error();return d;}).then(d=>{if(!controller.signal.aborted){setSnapshot({scope,rows:d.rows,received:d.retrievedAt});setStatus(d.rows.length?"":"No historical candles available.");}}).catch(()=>{if(!controller.signal.aborted){setSnapshot(null);setStatus("Historical candles unavailable. Select Scenario.");}});
   return()=>controller.abort();
- },[active,market.mint,market.pool,interval]);
+ },[active,historical,market?.mint,market?.pool,interval,scope]);
+ const rows=useMemo(()=>historical?(snapshot?.scope===scope?snapshot.rows:[]):scenario.map(([open,high,low,close,volume],i)=>({time:syntheticTime+i*300,open,high,low,close,volume})).filter(r=>[r.open,r.high,r.low,r.close].every(n=>Number.isFinite(n)&&n>0)),[historical,snapshot,scope,scenario]);
+ const hasData=active&&rows.length>0&&(!historical||!status),seriesScope=historical?scope:"scenario";
  useEffect(()=>{
-  if(!active||!mount.current||!rows.length)return;
-  const chart=createChart(mount.current,{autoSize:true,layout:{background:{type:ColorType.Solid,color:"#060607"},textColor:"#a5aca8",attributionLogo:true},grid:{vertLines:{color:"#151719"},horzLines:{color:"#151719"}},rightPriceScale:{borderColor:"#242426"},timeScale:{timeVisible:true,borderColor:"#242426"}});
-  const series=chart.addSeries(CandlestickSeries,{upColor:"#00ff8d",downColor:"#ff766c",borderVisible:false,wickUpColor:"#00ff8d",wickDownColor:"#ff766c",priceFormat:{type:"custom",minMove:1e-12,formatter:sol}});
-  series.setData(rows.map(row=>({...row,time:row.time as UTCTimestamp})));chart.timeScale().fitContent();
-  return()=>chart.remove();
- },[active,rows]);
- return <section className="alpha-reference-chart" aria-label="Historical reference chart">
-  <div className="row between alpha-chart-tools"><div className="tabs">{intervals.map(i=><button key={i} aria-pressed={i===interval} onClick={()=>setInterval(i)}>{i}</button>)}</div><span className="muted tiny">GeckoTerminal · SOL</span></div>
-  {status?<p className="alpha-reference-empty" role="status">{status}</p>:<div ref={mount} className="alpha-reference-surface"/>}
-  <div className="alpha-chart-tools tiny muted">{received?"Historical pool candles · Response "+new Date(received).toLocaleTimeString():"Reference data only"} · Not the simulated execution price</div>
+  if(!hasData||!mount.current)return;
+  const chart=createChart(mount.current,{autoSize:true,layout:{background:{type:ColorType.Solid,color:"#060607"},textColor:"#a5aca8",attributionLogo:true,panes:{separatorColor:"#202224",separatorHoverColor:"#202224",enableResize:false}},grid:{vertLines:{color:"#151719"},horzLines:{color:"#151719"}},rightPriceScale:{minimumWidth:84,borderColor:"#242426",autoScale:scale.current.auto,mode:scale.current.log?PriceScaleMode.Logarithmic:PriceScaleMode.Normal,scaleMargins:{top:0.14,bottom:0.14}},timeScale:{minimumHeight:26,timeVisible:true,borderColor:"#242426",rightOffset:4,barSpacing:7,minBarSpacing:2,shiftVisibleRangeOnNewBar:false,...(!historical?{tickMarkFormatter:(t:Time)=>typeof t==="number"?"#"+(Math.round((t-syntheticTime)/300)+1):""}:{})},localization:{locale:"en-GB",timeFormatter:(t:Time)=>typeof t==="number"?(historical?new Date(t*1000).toLocaleString():"Scenario step "+(Math.round((t-syntheticTime)/300)+1)):String(t)}});
+  const series=chart.addSeries(CandlestickSeries,{upColor:"#00ff8d",downColor:"#ff676e",borderVisible:false,wickUpColor:"#00ff8d",wickDownColor:"#ff676e",priceFormat:{type:"custom",minMove:1e-12,formatter:sol}});
+  const volume=chart.addSeries(HistogramSeries,{priceFormat:{type:"volume"},lastValueVisible:false,priceLineVisible:false},1);chart.panes()[1]?.setHeight(62);
+  view.current={chart,series,volume};
+  chart.subscribeCrosshairMove(e=>{const r=e.seriesData.get(series);if(hover.current)hover.current.textContent=r&&"open" in r?"O "+sol(r.open)+"  H "+sol(r.high)+"  L "+sol(r.low)+"  C "+sol(r.close):"";});
+  return()=>{chart.remove();view.current=null;};
+ },[hasData,seriesScope,historical]);
+ const lastScope=useRef("");
+ useEffect(()=>{
+  const v=view.current;if(!v||!hasData)return;
+  const range=v.chart.timeScale().getVisibleLogicalRange();
+  v.series.setData(rows.map(({time,open,high,low,close})=>({time:time as UTCTimestamp,open,high,low,close})));
+  v.volume.setData(rows.map(r=>r.volume===undefined?{time:r.time as UTCTimestamp}:{time:r.time as UTCTimestamp,value:r.volume,color:r.close>=r.open?"#008a54":"#983b47"}));
+  if(lastScope.current!==seriesScope||!range){const end=rows.length+4;v.chart.timeScale().setVisibleLogicalRange({from:end-69,to:end});lastScope.current=seriesScope;}else v.chart.timeScale().setVisibleLogicalRange(range);
+ },[rows,hasData,seriesScope]);
+ useEffect(()=>{view.current?.series.priceScale().applyOptions({autoScale:auto,mode:log?PriceScaleMode.Logarithmic:PriceScaleMode.Normal});},[auto,log,hasData,seriesScope]);
+ return <section className="native-chart" aria-label={historical?"Historical reference chart":"Simulated scenario chart"}>
+  <div className="row between native-chart-header"><div className="tabs" role="group" aria-label="Candle interval">{intervals.map(i=><button key={i} type="button" disabled={!historical} className={historical&&i===interval?"active":undefined} aria-pressed={historical&&i===interval} onClick={()=>setInterval(i)}>{i}</button>)}</div><div className="row native-denomination"><button type="button" disabled={!market} aria-pressed={historical} onClick={()=>onMode("history")}>Market history</button><button type="button" aria-pressed={!historical} onClick={()=>onMode("scenario")}>Scenario</button><button type="button" aria-expanded={controls} onClick={()=>setControls(v=>!v)}>Test price</button><button type="button" onClick={onRisk}>Risk ↗</button></div></div>
+  {controls&&<div className="row between alpha-scenario-controls"><span className="tiny muted">Simulated price steps · no market impact</span><div className="row alpha-steps">{[-100,-40,40,100].map(bps=><button type="button" key={bps} onClick={()=>{onMode("scenario");onStep(bps);}}>{bps>0?"+":""}{bps/100}%</button>)}</div></div>}
+  {hasData?<><output className="native-ohlc" ref={hover}/><div className="native-chart-body"><div ref={mount} className="native-chart-surface" data-candle-count={rows.length}/><div className="row native-scale-controls native-scale-corner"><button type="button" aria-pressed={log} onClick={()=>setLog(v=>!v)}>Log</button><button type="button" aria-pressed={auto} onClick={()=>setAuto(v=>!v)}>Auto</button></div></div></>:<p className="native-chart-empty muted" role="status">{historical?status||"Historical candles unavailable":"Scenario chart unavailable"}</p>}
+  <div className="chart-footer alpha-chart-caption"><span className="muted">{historical?"GeckoTerminal · SOL candles / reported volume"+(snapshot?.scope===scope?" · "+new Date(snapshot.received).toLocaleTimeString():""):"Synthetic scenario · SOL / illustrative volume"}</span><span className="green">Sim. mark {simulatedMark}</span></div>
  </section>;
 }

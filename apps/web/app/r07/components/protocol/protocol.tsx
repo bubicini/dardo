@@ -11,10 +11,12 @@ export function Protocol({
   active,
   navigate,
   diagnostics,
+  alpha = false,
 }: {
   active: boolean;
   navigate: Navigate;
   diagnostics?: ReactNode;
+  alpha?: boolean;
 }) {
   return (
     <section
@@ -29,7 +31,7 @@ export function Protocol({
           <br />
           <span className="green">the design.</span>
         </h1>
-        <p>Bounded positions. Isolated liquidity. Risk-aware leverage.</p>
+        <p>{alpha?"Bounded positions. Reserved liquidity. Risk-aware leverage.":"Bounded positions. Isolated liquidity. Risk-aware leverage."}</p>
         <div className="row protocol-links">
           <a href="#payoff" onClick={jump} data-jump="payoff">
             Payoff ↓
@@ -45,11 +47,11 @@ export function Protocol({
           </a>
         </div>
       </div>
-      <BoundedPayoff />
-      <Reservations navigate={navigate} />
-      <Admission live={diagnostics !== undefined} />
-      <Execution live={diagnostics !== undefined} />
-      <Disclosures diagnostics={diagnostics} />
+      <BoundedPayoff alpha={alpha}/>
+      <Reservations navigate={navigate} alpha={alpha}/>
+      <Admission live={diagnostics !== undefined} alpha={alpha}/>
+      <Execution live={diagnostics !== undefined} alpha={alpha}/>
+      <Disclosures diagnostics={diagnostics} alpha={alpha}/>
       <div className="closing-cta">
         <DotMatrix active={active} variant="cta" />
         <h2>Trade the long tail.</h2>
