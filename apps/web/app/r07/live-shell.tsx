@@ -28,6 +28,13 @@ import type { PreviewMarket } from "./preview/fixtures";
 import "./r07.css";
 
 const executionMint = DEFAULT_MINT;
+// Display-only labels for the three reviewed V4 pilot mints. Catalog metadata
+// takes precedence; these labels confer no market registration or permissions.
+const pilotSymbols: Readonly<Record<string,string>> = Object.freeze({
+  "2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM": "CLAUDIA",
+  "4CxjZyMNoF1p6eXHXHv1TWpS2X47CuUmLwtGe18spump": "mihao",
+  "7SL2VnfYsChvog5oQY9Nmtqu1wceaMiQzWoqoLQpump": "NIO",
+});
 
 export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnly = false }: { hybridMints?: string[]; hybridExecution?: boolean; hybridOnly?: boolean } = {}) {
   const { view, navigate } = useNavigation();
@@ -83,14 +90,15 @@ export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnl
   const freshReference=reference&&typeof reference.observedAt==="number"&&Math.abs(Date.now()-reference.observedAt)<=120000;
   const liquidity=freshReference&&reference?.base&&reference.quote&&typeof nativeMarket?.decimals==="number"?Number(reference.base)/10**nativeMarket.decimals*Number(reference.price)/1e18+Number(reference.quote)/1e9:NaN;
   const volume=nativeMarket?.indexedVolume24h;
-  const marketStats={price:freshReference?nativePriceText(reference?.price):"—",age,volume:volume?.lamports!=null&&usdMode?"~"+usdCapText(Number(volume.lamports)/1e9*capBasis.solUsd):"—",volumePartial:volume?.complete!==true,liquidity:Number.isFinite(liquidity)?(usdMode?usdCapText(liquidity*capBasis.solUsd):compactNumber(liquidity)+" SOL"):"—"};
+  const verifiedHybridMark=hybridSnapshot && ["Active","Reduce only"].includes(hybridSnapshot.oracleStatus) ? hybridSummary?.mark : undefined;
+  const marketStats={price:freshReference?nativePriceText(reference?.price):nativePriceText(verifiedHybridMark),age,volume:volume?.lamports!=null&&usdMode?"~"+usdCapText(Number(volume.lamports)/1e9*capBasis.solUsd):"—",volumePartial:volume?.complete!==true,liquidity:Number.isFinite(liquidity)?(usdMode?usdCapText(liquidity*capBasis.solUsd):compactNumber(liquidity)+" SOL"):"—"};
   const marketRows: PreviewMarket[] = [{...registered,metadataUri:discovery.find(t=>t.mint===executionMint)?.metadataUri}, ...discovery.filter(token => token.mint !== executionMint).map(token => ({
     mint: token.mint, symbol: token.symbol, name: token.name, metadataUri:token.metadataUri, watchOnly: hybridOnly || !catalog.configured.includes(token.mint), watch: false,
     price: validUsdCap(token.usdCap)?usdCapText(token.usdCap.marketCapUsd):"—", change: "—", max: 0, color: "",
   }))];
   for (const mint of [...new Set([...catalog.configured, ...hybridMints])]) {
     if (!marketRows.some(row => row.mint === mint)) marketRows.push({
-      mint, symbol: mint===TCG_MINT ? "TCG" : mint.slice(0, 6), name: mint===TCG_MINT ? "TCG" : mint, price: "—", change: "—", max: 0, color: "", watch: false,
+      mint, symbol: mint===TCG_MINT ? "TCG" : (hybridMints.includes(mint) && pilotSymbols[mint]) || mint.slice(0, 6), name: mint===TCG_MINT ? "TCG" : (hybridMints.includes(mint) && pilotSymbols[mint]) || mint, price: "—", change: "—", max: 0, color: "", watch: false,
     });
   }
   for (const row of marketRows) if (row.mint && hybridMints.includes(row.mint)) row.watchOnly = false;
@@ -101,7 +109,8 @@ export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnl
       ? Math.min(state.cap, state.profitPolicy.maxLeverage)
       : marketCapacity ? Math.max(availableLeverage(marketCapacity, "long", 0n), availableLeverage(marketCapacity, "short", 0n)) : 0,
   };
-  const markets = marketRows.map(row => row.mint === market.mint ? market : row);
+  // The market table is denominated in USD market cap, never token mark in SOL.
+  const markets = marketRows.map(row => row.mint === market.mint ? {...market, price:row.price} : row);
   const marketLabel = `${market.symbol} / SOL`;
   function selectMarket(mint: string) {
     const next = markets.find(row => row.mint === mint);
