@@ -128,7 +128,7 @@ export function createHybridReviewClient({fetcher=globalThis.fetch,now=Date.now,
   try{
    const result=await call("receipt",{owner,reviewId:id});
    if(epoch!==generation||connectedOwner()!==owner)throw Error("Wallet changed");
-   if(result.receipt===null){if(id!==null||unresolved)throw Error("Unresolved submission; contact operator");return null;}
+   if(result.receipt===null){if(id!==null||unresolved){if(result.notSubmitted!==true||result.reviewId!==id)throw Error("Unresolved submission; contact operator");if(unresolved?.id===id)unresolved=null;}return null;}
    if(!validReceipt(result.receipt,owner,id))throw Error("Invalid receipt");
    const row=result.receipt;
    if(row.state.startsWith("FINALIZED_")){if(unresolved?.id===row.reviewId)unresolved=null;}
