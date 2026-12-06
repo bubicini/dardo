@@ -147,6 +147,12 @@ export function storeAt(path) {
       const rows=daily.all(mint,start,end);
       return {lamports:rows.length||complete?String(rows.reduce((sum,row)=>sum+BigInt(row.quote),0n)):null,complete};
     },
+    change24hBps(mint,now=Date.now()){
+      const c=get("coverage:"+mint),end=Math.floor((c?.through??0)/60)*60,start=end-86400;
+      if(!c||c.gap||!Number.isSafeInteger(c.since)||c.since>start||now-c.verifiedAt>seriesMillis)return null;
+      const first=previous.get(mint,start-1),last=previous.get(mint,end-1);
+      return first&&last&&BigInt(first.price)>0n?String((BigInt(last.price)-BigInt(first.price))*10000n/BigInt(first.price)):null;
+    },
     search(query, offset = 0) { return find.all(query.toLowerCase(), query.toLowerCase(), query, query, offset).map(row => JSON.parse(row.data)); },
     trades(mint, throughSlot) { return receipts.all(mint, throughSlot); },
     register(item) {
