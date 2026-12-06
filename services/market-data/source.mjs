@@ -222,7 +222,7 @@ export function compatibility(rpc, pins, clock = Date.now, capturePrograms = nul
 }
 
 export function sourceEngine(rpc, store, guard, changed = () => {}, {
-  oldestLookup = process.env.DARDO_ARCHIVAL_LOOKUP === "1", partialCandidate = false,
+  oldestLookup = process.env.DARDO_ARCHIVAL_LOOKUP === "1", partialCandidate = false, partialBackfillMints = [],
 } = {}) {
   const blockOrder = new Map();
   const resolving = new Map();
@@ -555,8 +555,10 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
   }
 
   async function backfill(mint) {
-    // Partial backfill is opt-in, TROLL-only and still permanently incomplete.
-    if(partialCandidate&&(process.env.DARDO_PARTIAL_HISTORY!=="1"||mint!==TROLL))return;
+    // Legacy audit remains TROLL-only. Offline maintenance may backfill only
+    // explicitly selected existing markets, within the reviewed ELF revision.
+    const scoped=partialCandidate&&partialBackfillMints.includes(mint);
+    if(partialCandidate&&!scoped&&(process.env.DARDO_PARTIAL_HISTORY!=="1"||mint!==TROLL))return;
     const item = store.market(mint);
     const progress = store.get(`backfill:${mint}`);
     const coverage = store.get(`coverage:${mint}`);
@@ -565,14 +567,15 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
     const rows = await history(item.pool, progress.before, checked.context, 4);
     validateRows(rows, progress.before);
     const eligible = rows.filter(row => row.slot >= checked.revisions[1].slot && row.slot >= item.slot);
-    const events = [];let skipped=0;
+    const events = [],auditRows=[];let skipped=0;
     for (const row of eligible) {
-      if (row.err) continue;
+      const audit={signature:row.signature,slot:row.slot,time:row.blockTime};
+      if (row.err) {if(scoped)auditRows.push({...audit,state:"failed-tx"});continue;}
       const observation=await receipt(row,4);
-      try{events.push(...(await verifiedSwaps(observation,row.signature,item,checked,4)).events);}
+      try{const decoded=(await verifiedSwaps(observation,row.signature,item,checked,4)).events;events.push(...decoded);if(scoped)auditRows.push({...audit,state:decoded.length?"indexed":"non-swap"});}
       catch(error){
         if(!partialCandidate||!["unsupported-swap-fee-mode","unsupported-event-layout","unsupported-boost-revision","unreviewed-pool-instruction","unsupported-hop-layout"].includes(error.message))throw error;
-        skipped++;console.log(JSON.stringify({kind:"PARTIAL_HISTORY_EXCLUDED",mint,signature:row.signature,slot:row.slot,reason:error.message}));
+        skipped++;if(scoped)auditRows.push({...audit,state:"excluded",reason:error.message});console.log(JSON.stringify({kind:"PARTIAL_HISTORY_EXCLUDED",mint,signature:row.signature,slot:row.slot,reason:error.message}));
       }
     }
     await verify(true);
@@ -580,7 +583,7 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
     const finished = rows.length < historyPage || eligible.length !== rows.length;
     const since = Number.isSafeInteger(oldest?.blockTime) ? Math.min(coverage.since, oldest.blockTime + 1) : coverage.since;
     const next = rows.at(-1)?.signature ?? progress.before;
-    store.apply(mint, events, { ...coverage, since, ...(partialCandidate&&{gap:true,partialCandidate:true,excluded:(coverage.excluded??0)+skipped}) }, store.get(`sync:${mint}`), null, { before: next, done: finished });
+    store.apply(mint, events, { ...coverage, since, ...(partialCandidate&&{gap:true,partialCandidate:true,excluded:(coverage.excluded??0)+skipped}) }, store.get(`sync:${mint}`), null, { before: next, done: finished },scoped?{rows:auditRows}:null);
     changed(mint);
     return { before: progress.before, next, rows: rows.length, eligible: eligible.length, events: events.length, finished, ...(partialCandidate&&{partialCandidate:true,skipped}) };
   }

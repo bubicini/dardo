@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { configuredGovernor } from "./governor.mjs";
 import { v4CatalogGovernor } from "./v4-pilot-budget.mjs";
 import { finitePilotCatalogAllowed } from "./v4-finite-credit.mjs";
+import { boundedNativeRefreshGovernor, refreshNativeMarkets } from "./native-pilot-refresh.mjs";
 import { readSolUsd } from "./native-usd.mjs";
 import { historicalUsdStep } from "./historical-usd.mjs";
 import { compatibility, mainnetRead, sourceEngine } from "./source.mjs";
@@ -23,6 +24,7 @@ const browse=new Set(browseSeeds);
 const path = partialCandidate ? ".dardo-data/gate6g-partial-477469907.sqlite" : env.DARDO_MARKET_DB || ".dardo-data/markets.sqlite";
 const port = Number(env.DARDO_MARKET_DATA_PORT || 3180);
 const mode = process.argv[2] ?? "serve";
+const nativeRefresh=mode==="native-refresh";
 const pathToPins = env.DARDO_SOURCE_PINS;
 const shadow = mode === "shadow";
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -86,7 +88,7 @@ function wakeOnPool(pool, governor, wake) {
 let stopping = false;
 for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => { stopping = true; });
 async function main() {
-  if (!["serve", "once", "fingerprint", "shadow", "reconcile"].includes(mode) || !Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("configuration");
+  if (!["serve", "once", "fingerprint", "shadow", "reconcile", "native-refresh"].includes(mode) || !Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("configuration");
   mkdirSync(dirname(path), { recursive: true });
   const governor = configuredGovernor();
   if (mode === "reconcile") {
@@ -104,10 +106,12 @@ async function main() {
     return;
   }
 
+  if(nativeRefresh&&!(partialCandidate&&env.DARDO_V4_READONLY_DATA==="1"&&env.DARDO_NATIVE_REFRESH_LOCKED==="1"&&browseSeeds.length===3&&configured.size===0&&governor&&!env.DARDO_HYBRID_EXECUTION&&!env.DARDO_V4_FINITE_PILOT&&!env.DARDO_V4_PILOT_CACHE_ONLY))throw Error("invalid-native-refresh-scope");
   const store = storeAt(shadow ? ":memory:" : path);
   const file = shadow ? env.DARDO_SOURCE_SHADOW_PINS : pathToPins;
   const baseDataGovernor=env.DARDO_V4_READONLY_DATA==="1"&&governor?v4CatalogGovernor(governor,{execution:env.DARDO_V4_RPC_PACING==="1"}):governor;
-  const dataGovernor=env.DARDO_V4_FINITE_PILOT==="1"&&baseDataGovernor?{take:(method,params,priority)=>finitePilotCatalogAllowed(method)?baseDataGovernor.take(method,params,priority):"credit_budget"}:baseDataGovernor;
+  const refreshBudget=nativeRefresh?boundedNativeRefreshGovernor(governor,{allowed:finitePilotCatalogAllowed}):null;
+  const dataGovernor=refreshBudget??(env.DARDO_V4_FINITE_PILOT==="1"&&baseDataGovernor?{take:(method,params,priority)=>finitePilotCatalogAllowed(method)?baseDataGovernor.take(method,params,priority):"credit_budget"}:baseDataGovernor);
   const cacheOnly=env.DARDO_V4_PILOT_CACHE_ONLY==="1";
   if(cacheOnly&&!(mode==="serve"&&partialCandidate&&env.DARDO_V4_READONLY_DATA==="1"&&env.DARDO_V4_FINITE_PILOT==="1"))throw new Error("invalid-pilot-cache-only-mode");
   const rpc = !cacheOnly && env.HELIUS_API_KEY && governor && file ? mainnetRead(env.HELIUS_API_KEY, dataGovernor) : null;
@@ -116,7 +120,16 @@ async function main() {
   const guard = rpc ? compatibility(rpc,pins) : null;
   const inventoryEnabled = !partialCandidate && env.DARDO_NATIVE_CATALOG === "1";
   const source = rpc ? sourceEngine(rpc, store, guard, mint => server?.change(mint),
-    {oldestLookup: inventoryEnabled || browse.size>0 || env.DARDO_ARCHIVAL_LOOKUP === "1",partialCandidate}) : null;
+    {oldestLookup: inventoryEnabled || browse.size>0 || env.DARDO_ARCHIVAL_LOOKUP === "1",partialCandidate,partialBackfillMints:nativeRefresh?browseSeeds:[]}) : null;
+  if(nativeRefresh){
+    try{
+      if(!source)throw Error("developer-mainnet-unconfigured");
+      await rpc("getGenesisHash",[],4);
+      const report=await refreshNativeMarkets({source,store,mints:browseSeeds,budget:refreshBudget});
+      console.log(JSON.stringify({kind:"DARDO_NATIVE_REFRESH_RESULT",...report,chainWrites:0,executionAuthorized:false}));
+    }finally{store.close();governor.close();}
+    return;
+  }
   const hints = inventoryEnabled ? [...new Set((env.DARDO_TRENDING_MINTS??"").split(/[\s,]+/).filter(Boolean))] : [];
   if(hints.length>1000 || !hints.every(asAddress))throw new Error("invalid-trending-mints");
   if (mode === "once" || shadow) {
