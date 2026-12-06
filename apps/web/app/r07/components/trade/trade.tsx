@@ -70,7 +70,7 @@ export function Trade({
                   <b id="maxLev">{market.max ? `${market.max}×` : "—"}</b>
                 </div>
               </div>
-              <span className="market-health" data-health={watchOnly || health === "Active" || health === "Private review" ? "active" : /^stale|warmup|reduce only|reading/i.test(health) ? "warning" : "error"}>
+              <span className="market-health" data-health={watchOnly || health === "Active" || health === "Simulation" || health === "Private review" ? "active" : /^stale|warmup|reduce only|reading/i.test(health) ? "warning" : "error"}>
                 <i className="dot" /> {health}
               </span>
             </div>

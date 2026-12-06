@@ -1,3 +1,4 @@
+import { AlphaShell } from "./r07/alpha/alpha-shell";
 import LocalInspector from "./inspect/page";
 import { LiveShell } from "./r07/live-shell";
 import { hybridMarketMints, hybridExecutionEnabled, hybridConfigStatus } from "./api/hybrid/config";
@@ -13,6 +14,7 @@ export default function Home({
 }: {
   searchParams: Promise<{ market?: string; owner?: string }>;
 }) {
+  if (process.env.DARDO_HACKATHON_ALPHA !== "0") return <AlphaShell />;
   if (process.env.DARDO_LOCAL_READS === "1")
     return <LocalInspector searchParams={searchParams} />;
   const hybridMints=hybridMarketMints();

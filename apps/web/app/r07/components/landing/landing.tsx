@@ -5,11 +5,13 @@ export function Landing({
   navigate,
   live = false,
   hybrid = false,
+  alpha = false,
 }: {
   active: boolean;
   navigate: Navigate;
   live?: boolean;
   hybrid?: boolean;
+  alpha?: boolean;
 }) {
   return (
     <section id="landing" className={`view${active ? " show" : ""}`}>
@@ -26,7 +28,7 @@ export function Landing({
             <br />
             <span className="green">bounded risk.</span>
           </h1>
-          <p>{live ? (hybrid ? "Go long or short. Up to 100× on Devnet, subject to risk and admission." : "Go long or short. Up to 10× on Devnet, subject to admission.") : "Go long or short. Built for up to 100× leverage."}</p>
+          <p>{alpha ? "Explore Long and Short positions up to 100× in the interactive Alpha." : live ? (hybrid ? "Go long or short. Up to 100× on Devnet, subject to risk and admission." : "Go long or short. Up to 10× on Devnet, subject to admission.") : "Go long or short. Built for up to 100× leverage."}</p>
           <div className="row hero-actions">
             <button
               className="primary"
@@ -76,7 +78,7 @@ export function Landing({
             <br />
             <span className="green">Defined downside.</span>
           </h2>
-          <p>Perps backed by real market liquidity.</p>
+          <p>{alpha ? "A prototype designed around funded profit reserves." : "Perps backed by real market liquidity."}</p>
           <button
             data-go="risk"
             onClick={() => navigate("risk")}
@@ -87,12 +89,11 @@ export function Landing({
         </div>
         <div className="editorial-stat">
           <div className="index">POSITION-LEVEL RESERVATION</div>
-          <div className="huge green">M × 4</div>
+          <div className="huge green">{alpha ? "100×" : "M × 4"}</div>
           <p>
-            Maximum gross profit reserved at entry under default terms. Subject
-            to fees and market conditions.
+            {alpha ? "Explore high-leverage positions with a finite profit reserve and explicit risk limits." : "Maximum gross profit reserved at entry under default terms. Subject to fees and market conditions."}
           </p>
-          {!live && <><div className="allocation">
+          {!live && !alpha && <><div className="allocation">
             <i style={{ width: "33.33%" }}></i>
           </div>
           <div className="row between tiny muted">

@@ -1,0 +1,56 @@
+// Browser-only illustrative ledger. Uses the protocol SDK, not a Solana sender.
+import { quote, PRICE_MAX, type Side } from '../../../../../packages/sdk/quote.ts';
+export const SOL = 1_000_000_000n;
+export const PRICE_UNIT = 10n ** 18n;
+export const TERMS = Object.freeze({cap:0n,openBps:6n,closeBps:6n,koBps:8500n,rewardCap:0n});
+export const MIN_MARGIN=10_000_000n, MAX_NOTIONAL=5n*SOL, MAX_RESERVE=400_000_000n;
+const MIN_VAULT=5n*SOL, MARKET_GROSS=10n*SOL, MARKET_RESERVE=2n*SOL;
+const min=(...v:bigint[])=>v.reduce((a,b)=>a<b?a:b);
+const requireOk=(v:unknown,m:string)=>{if(!v)throw Error(m);};
+export type Position={id:string;market:string;side:Side;margin:bigint;leverage:number;entry:bigint;reserve:bigint;notional:bigint;openFee:bigint};
+export type History={position:Position;mark:bigint;net:bigint;payout:bigint;reason:'KO'|'CAP'|'VOLUNTARY'};
+export type Ledger={balance:bigint;vault:bigint;fees:bigint;marks:Record<string,bigint>;positions:Position[];history:History[];nextId:number;revision:number};
+export function initialLedger(marks:Record<string,bigint>):Ledger{
+ requireOk(Object.keys(marks).length>0&&Object.values(marks).every(m=>m>0n&&m<=PRICE_MAX),'Invalid market marks');
+ return {balance:2n*SOL,vault:51n*SOL,fees:0n,marks:{...marks},positions:[],history:[],nextId:1,revision:0};
+}
+export function reserved(s:Ledger){return s.positions.reduce((sum,p)=>sum+p.reserve,0n);}
+export function gross(s:Ledger,market?:string){return s.positions.filter(p=>!market||p.market===market).reduce((sum,p)=>sum+p.notional,0n);}
+export function total(s:Ledger){return s.balance+s.vault+s.fees+s.positions.reduce((sum,p)=>sum+p.margin,0n);}
+export function parseMargin(v:string){if(!/^\d{1,9}(\.\d{0,9})?$/.test(v))return 0n;const [a,b='']=v.split('.');return BigInt(a)*SOL+BigInt(b.padEnd(9,'0'));}
+export function money(v:bigint){const neg=v<0n,a=neg?-v:v;return (neg?'−':'')+String(a/SOL)+(a%SOL?'.'+String(a%SOL).padStart(9,'0').replace(/0+$/,''):'')+' SOL';}
+export function price(v:bigint){return String(v/PRICE_UNIT)+'.'+String(v%PRICE_UNIT).padStart(18,'0').slice(0,12);}
+export function maxMargin(s:Ledger,market:string,leverage:number){if(!Number.isInteger(leverage)||leverage<1||leverage>100)return 0n;const l=BigInt(leverage);return min(s.balance*10000n/(10000n+l*6n),MAX_NOTIONAL/l,(MARKET_GROSS-gross(s,market))/l);}
+export function prepare(s:Ledger,market:string,side:Side,margin:bigint,leverage:number){
+ requireOk(Object.hasOwn(s.marks,market)&&Number.isInteger(leverage)&&leverage>=1&&leverage<=100&&['long','short'].includes(side),'Select a valid market and leverage');
+ const entry=s.marks[market],notional=margin*BigInt(leverage);
+ requireOk(margin>=MIN_MARGIN,'Minimum margin is 0.01 SOL');requireOk(margin<=maxMargin(s,market,leverage),'Position or demo balance limit');
+ const marketReserved=s.positions.filter(p=>p.market===market).reduce((sum,p)=>sum+p.reserve,0n);
+ const reserve=min(MAX_RESERVE,s.vault-MIN_VAULT-reserved(s),MARKET_RESERVE-marketReserved,side==='short'?notional:MAX_RESERVE);
+ requireOk(reserve>0n,'No available profit reserve');
+ const q=quote({margin,leverage:BigInt(leverage),entry,mark:entry,side,terms:TERMS,permissionless:false,profitReserve:reserve});
+ requireOk(s.balance>=margin+q.openFee&&s.positions.length<32,'Insufficient demo balance or position slots');
+ const distance=(margin*TERMS.koBps/10000n-q.closeFee)*entry/notional;
+ return {revision:s.revision,market,side,margin,leverage,entry,reserve,notional,openFee:q.openFee,closeFee:q.closeFee,liquidation:side==='long'?entry-distance:entry+distance,capPrice:side==='long'?entry+reserve*entry/notional:entry-reserve*entry/notional};
+}
+export type Prepared=ReturnType<typeof prepare>;
+export function open(s:Ledger,p:Prepared):Ledger{
+ requireOk(s.revision===p.revision,'Quote changed; review again');const exact=prepare(s,p.market,p.side,p.margin,p.leverage);
+ requireOk(Object.keys(exact).every(k=>exact[k as keyof Prepared]===p[k as keyof Prepared]),'Quote terms changed');
+ const position:Position={id:'DEMO-'+s.nextId,market:p.market,side:p.side,margin:p.margin,leverage:p.leverage,entry:p.entry,reserve:p.reserve,notional:p.notional,openFee:p.openFee};
+ return {...s,balance:s.balance-p.margin-p.openFee,fees:s.fees+p.openFee,positions:[...s.positions,position],nextId:s.nextId+1,revision:s.revision+1};
+}
+export function value(s:Ledger,p:Position){return quote({margin:p.margin,leverage:BigInt(p.leverage),entry:p.entry,mark:s.marks[p.market],side:p.side,terms:TERMS,permissionless:false,profitReserve:p.reserve});}
+export function close(s:Ledger,id:string):Ledger{
+ const p=s.positions.find(p=>p.id===id);if(!p)throw Error('Position already settled');const q=value(s,p);
+ const reason=q.reason;if(reason!=='KO'&&reason!=='CAP'&&reason!=='VOLUNTARY')throw Error('Unknown settlement reason');
+ const h:History={position:p,mark:s.marks[p.market],net:q.payout-p.margin-p.openFee,payout:q.payout,reason};
+ return {...s,balance:s.balance+q.payout,vault:s.vault-q.pnl,fees:s.fees+q.closeFee,positions:s.positions.filter(p=>p.id!==id),history:[h,...s.history].slice(0,100),revision:s.revision+1};
+}
+export function move(s:Ledger,market:string,bps:number):Ledger{
+ requireOk(Object.hasOwn(s.marks,market)&&Number.isInteger(bps)&&Math.abs(bps)<=1000&&bps!==0,'Invalid replay step');
+ const mark=s.marks[market]*BigInt(10000+bps)/10000n;requireOk(mark>0n&&mark<=PRICE_MAX,'Invalid replay price');
+ let next={...s,marks:{...s.marks,[market]:mark},revision:s.revision+1};
+ for(const p of next.positions.filter(p=>p.market===market)){if(value(next,p).reason!=='VOLUNTARY')next=close(next,p.id);}
+ return next;
+}
