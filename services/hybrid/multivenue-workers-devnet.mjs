@@ -108,7 +108,9 @@ async function main(){
     const report=await keeper.tick({signal:abort.signal}),j=keeper.status();
     if(report.mint){
      const m=manifest.markets.find(x=>String(x.mint)===report.mint),p=oracleApproval.markets.find(x=>x.mint===report.mint);
-     if(m&&p){
+     // The keeper still scans and protects every registered market. Only the
+     // extra opening-readiness snapshot is unnecessary for fenced markets.
+     if(m&&p&&activeMarkets.some(x=>String(x.mint)===p.mint)){
       const pin=await verifyHybridMultivenueDeployment(connection,manifest.deployment);
       const s=await readHybridSnapshot({connection,coder,rents,registry:m,owner:keeperKey.publicKey,minContextSlot:pin.context});
       keeperHealth.set(p.mint,{mint:p.mint,evidenceHash:p.evidenceHash,at:Date.now(),ready:s.active&&s.riskV2.entryAllowed===true&&s.riskV2.evidenceHash===p.evidenceHash&&s.walletSol>=10020000n});
