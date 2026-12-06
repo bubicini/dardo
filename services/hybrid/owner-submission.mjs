@@ -19,16 +19,16 @@ export function openOwnerSubmission(options){return openSubmission(options,false
 export function openMultivenueOwnerSubmission(options){
  req(options&&isHybridMultivenueManifest(options.manifest)&&typeof options.assertOpeningReady==="function","Explicit multivenue submission manifest required");
  const {manifest,...rest}=options;
- return openSubmission({...rest,allowedOwners:manifest.allowedOwners,deploymentPin:manifest.deployment,marketMints:manifest.markets.map(m=>m.mint.toBase58())},true);
+ return openSubmission({...rest,allowedOwners:manifest.allowedOwners,deploymentPin:manifest.deployment,marketMints:manifest.markets.map(m=>m.mint.toBase58()),marketPins:manifest.markets.map(m=>JSON.stringify(m,(_,v)=>typeof v==="bigint"?String(v):v)).sort()},true);
 }
-function openSubmission({path,create=false,approval,allowedOwners,deploymentPin,sendExact,assertArmed,assertOpeningReady,marketMints,now=Date.now},multivenue){
+function openSubmission({path,create=false,approval,allowedOwners,deploymentPin,sendExact,assertArmed,assertOpeningReady,marketMints,marketPins,now=Date.now},multivenue){
  const verifyPin=multivenue?verifyHybridMultivenueDeployment:verifyHybridDeployment;
  const markets=multivenue?new Set(marketMints):null;
  req(approval&&hex(approval.id,64)&&safe(approval.expiresAt)&&approval.expiresAt<=now()+3600000&&Number.isInteger(approval.maxAttempts)&&approval.maxAttempts>=1&&approval.maxAttempts<=64,"Bounded owner submission approval required");
  req(Array.isArray(allowedOwners)&&allowedOwners.length>=1&&allowedOwners.length<=64&&allowedOwners.every(key)&&new Set(allowedOwners).size===allowedOwners.length,"Owner submission allowlist required");
  req(deploymentPin?.elfSha===(multivenue?MULTIVENUE_ELF_SHA:HYBRID_ELF_SHA)&&typeof sendExact==="function"&&typeof assertArmed==="function","Private submission dependencies required");
  const pin=Object.freeze({...deploymentPin}),lease=Object.freeze({...approval}),owners=new Set(allowedOwners);
- const policy=createHash("sha256").update(JSON.stringify({id:lease.id,expiresAt:lease.expiresAt,maxAttempts:lease.maxAttempts,owners:[...owners].sort(),pin,...(multivenue?{revision:4,markets:[...markets].sort()}: {})})).digest("hex");
+ const policy=createHash("sha256").update(JSON.stringify({id:lease.id,expiresAt:lease.expiresAt,maxAttempts:lease.maxAttempts,owners:[...owners].sort(),pin,...(multivenue?{revision:4,markets:[...markets].sort(),marketPins}: {})})).digest("hex");
  const armed=()=>req(now()<lease.expiresAt&&assertArmed()===true,"Owner submission disarmed");
  req(typeof path==="string"&&isAbsolute(path),"Absolute private owner journal required");
  const dir=lstatSync(dirname(path)),uid=process.getuid?.();

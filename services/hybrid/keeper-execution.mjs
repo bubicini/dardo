@@ -3,9 +3,11 @@
 // provide the transport and arming check; tests supply local transports.
 import {PublicKey} from "@solana/web3.js";
 import {createHash} from "node:crypto";
-import {createHybridKeeperRuntime} from "./keeper.mjs";
+import {createHybridKeeperRuntime,createHybridMultivenueKeeperExecutionRuntime} from "./keeper.mjs";
 import {openKeeperJournal} from "./keeper-journal.mjs";
-import {verifyHybridDeployment,HYBRID_ELF_SHA} from "./review-gateway.mjs";
+import {verifyHybridDeployment,verifyHybridMultivenueDeployment,HYBRID_ELF_SHA} from "./review-gateway.mjs";
+import {MULTIVENUE_ELF_SHA} from "../../packages/sdk/hybrid-risk-v2.ts";
+import {isHybridMultivenueManifest} from "./manifest.mjs";
 const req=(v,m)=>{if(!v)throw Error(m)};
 const GENESIS="EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 const safe=n=>Number.isSafeInteger(n)&&n>=0;
@@ -19,12 +21,18 @@ function base58(bytes){
 export function configHash(manifest,actor,approval){
  const source=s=>({pool:s.pool.toBase58(),program:s.program.toBase58(),publisher:s.publisher.toBase58(),createdAt:String(s.createdAt),...(s.evidenceHash?{evidenceHash:s.evidenceHash}:{})});
  const deployment=manifest.deployment;
- const config={approval:{id:approval.id,expiresAt:approval.expiresAt,budgetLamports:approval.budgetLamports,mode:approval.mode},actor:actor.toBase58(),deployment:{slot:deployment.slot,authority:deployment.authority,elfLength:deployment.elfLength,capacity:deployment.capacity,elfSha:deployment.elfSha},markets:manifest.markets.map(m=>({mint:m.mint.toBase58(),mode:m.mode,pilot:m.pilot,primary:source(m.primary),...(m.secondary?{secondary:source(m.secondary)}:{})})),allowedOwners:[...manifest.allowedOwners].sort()};
+ const config={approval:{id:approval.id,expiresAt:approval.expiresAt,budgetLamports:approval.budgetLamports,mode:approval.mode},actor:actor.toBase58(),deployment:{slot:deployment.slot,authority:deployment.authority,elfLength:deployment.elfLength,capacity:deployment.capacity,elfSha:deployment.elfSha},markets:manifest.markets.map(m=>({mint:m.mint.toBase58(),mode:m.mode,pilot:m.pilot,...(m.singleSource?{singleSource:true}:{}),primary:source(m.primary),...(m.secondary?{secondary:source(m.secondary)}:{})})),allowedOwners:[...manifest.allowedOwners].sort()};
  return createHash("sha256").update(JSON.stringify(config)).digest("hex");
 }
-export function createHybridKeeperExecution({manifest,idlBytes,actor,signWire,connectionFor,sendExact,assertArmed,approval,journalPath,createJournal=false,now=Date.now}){
- req(approval&&Object.keys(approval).length===4&&approval.mode==="devnet-keeper-execution"&&typeof approval.id==="string"&&/^[0-9a-f]{64}$/.test(approval.id)&&safe(approval.expiresAt)&&approval.expiresAt<=now()+3600000&&safe(approval.budgetLamports)&&approval.budgetLamports>=20000&&approval.budgetLamports<=10000000,"Explicit bounded keeper approval required");
- req(actor instanceof PublicKey&&!actor.equals(PublicKey.default)&&manifest?.deployment?.elfSha===HYBRID_ELF_SHA&&Array.isArray(manifest.allowedOwners)&&Array.isArray(manifest.markets)&&manifest.markets.length>=1&&manifest.markets.length<=4,"Reviewed keeper configuration required");
+export function createHybridKeeperExecution(options){return execution(options,false);}
+export function createHybridMultivenueKeeperExecution(options){
+ req(options&&isHybridMultivenueManifest(options.manifest),"Explicit V4 keeper manifest required");
+ return execution(options,true);
+}
+function execution({manifest,idlBytes,actor,signWire,connectionFor,sendExact,assertArmed,approval,journalPath,createJournal=false,now=Date.now},multivenue){
+ const verifyPin=multivenue?verifyHybridMultivenueDeployment:verifyHybridDeployment;
+ req(approval&&Object.keys(approval).length===4&&approval.mode===(multivenue?"devnet-multivenue-keeper-execution":"devnet-keeper-execution")&&typeof approval.id==="string"&&/^[0-9a-f]{64}$/.test(approval.id)&&safe(approval.expiresAt)&&approval.expiresAt<=now()+3600000&&safe(approval.budgetLamports)&&approval.budgetLamports>=20000&&approval.budgetLamports<=10000000,"Explicit bounded keeper approval required");
+ req(actor instanceof PublicKey&&!actor.equals(PublicKey.default)&&manifest?.deployment?.elfSha===(multivenue?MULTIVENUE_ELF_SHA:HYBRID_ELF_SHA)&&Array.isArray(manifest.allowedOwners)&&Array.isArray(manifest.markets)&&manifest.markets.length>=1&&manifest.markets.length<=(multivenue?256:4),"Reviewed keeper configuration required");
  req(actor.toBase58()!==manifest.deployment.authority&&!manifest.allowedOwners.includes(actor.toBase58())&&manifest.markets.every(m=>!actor.equals(m.primary.publisher)&&(!m.secondary||!actor.equals(m.secondary.publisher))),"Dedicated keeper signer required");
  req(typeof sendExact==="function"&&typeof connectionFor==="function"&&typeof assertArmed==="function"&&typeof signWire==="function","Trusted execution dependencies required");
  const approvedHash=configHash(manifest,actor,approval),lease=Object.freeze({...approval});
@@ -40,7 +48,7 @@ export function createHybridKeeperExecution({manifest,idlBytes,actor,signWire,co
   const signature=base58(entry.signature);
   // Verify again AFTER simulation. Upgrade freeze must hold throughout the
   // approved window; this read alone cannot prevent an authority race.
-  await verifyHybridDeployment(entry.connection,pin);
+  await verifyPin(entry.connection,pin);
   const height=await entry.connection.getBlockHeight({commitment:"confirmed",minContextSlot:entry.context});
   req(safe(height)&&height<=entry.height,"Keeper packet expired before send");
   entry.signal.throwIfAborted();armed();
@@ -53,7 +61,7 @@ export function createHybridKeeperExecution({manifest,idlBytes,actor,signWire,co
   }catch{return {signature,state:"PENDING_UNKNOWN"};}
  }
  let keeper;
- try{keeper=createHybridKeeperRuntime({manifest,idlBytes,actor,signWire,connectionFor,maxTasks:1,onSimulated});}
+ try{keeper=(multivenue?createHybridMultivenueKeeperExecutionRuntime:createHybridKeeperRuntime)({manifest,idlBytes,actor,signWire,connectionFor,maxTasks:1,onSimulated});}
  catch(e){journal.close();throw e;}
  async function reconcile(row,signal){
   const connection=connectionFor(signal);

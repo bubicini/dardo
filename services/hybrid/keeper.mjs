@@ -43,6 +43,7 @@ export function createHybridMultivenueKeeper(options){
  req(options&&options.onSimulated===undefined,"Multivenue keeper submission disabled");
  return keeper(options,true,4);
 }
+const keeperCore=options=>keeper(options,true,4);
 function keeper({connection,readSnapshot,deploymentPin,actor,signWire,maxTasks=MAX_TASKS,maxFeePerCycle=MAX_FEE*BigInt(MAX_TASKS),now=Date.now,onSimulated},v2,release=false){
  req(connection&&typeof readSnapshot==="function"&&actor instanceof PublicKey&&!actor.equals(PublicKey.default)&&typeof signWire==="function","Keeper dependencies required");
  req(Number.isInteger(maxTasks)&&maxTasks>=1&&maxTasks<=MAX_TASKS&&typeof maxFeePerCycle==="bigint"&&maxFeePerCycle>0n&&maxFeePerCycle<=MAX_FEE*BigInt(MAX_TASKS),"Keeper budget invalid");
@@ -136,7 +137,12 @@ export function createHybridMultivenueKeeperRuntime(options){
  req(options&&isHybridMultivenueManifest(options.manifest)&&options.onSimulated===undefined,"Multivenue keeper review only");
  return keeperRuntime(options,4);
 }
-function keeperRuntime({manifest,idlBytes,actor,signWire,connectionFor,maxTasks,maxFeePerCycle,onSimulated},release){
+// Trusted execution hook, never exposed by the normal review runtime.
+export function createHybridMultivenueKeeperExecutionRuntime(options){
+ req(options&&isHybridMultivenueManifest(options.manifest)&&typeof options.onSimulated==="function","Explicit multivenue keeper execution required");
+ return keeperRuntime(options,4,true);
+}
+function keeperRuntime({manifest,idlBytes,actor,signWire,connectionFor,maxTasks,maxFeePerCycle,onSimulated},release,execute=false){
  req(release||!isHybridReleaseManifest(manifest),"Release manifest requires release keeper");
  req(manifest&&Array.isArray(manifest.markets)&&manifest.markets.length>=1&&manifest.markets.length<=(release?256:4)&&typeof connectionFor==="function","Explicit keeper configuration required");
  const coder=(release===4?candidateMultivenueCoder:release===3?candidateSingleSourceCoder:release?candidateReleaseCoder:candidateCoder)(idlBytes),registry=new Map(manifest.markets.map(m=>[m.mint.toBase58(),m]));
@@ -146,7 +152,7 @@ function keeperRuntime({manifest,idlBytes,actor,signWire,connectionFor,maxTasks,
  const connection=Object.freeze(Object.fromEntries(methods.map(name=>[name,(...args)=>{
   req(scope,"Keeper outside cycle");scope.signal.throwIfAborted();return scope.connection[name](...args);
  }])));
- const keeper=(release===4?createHybridMultivenueKeeper:release===3?createHybridSingleSourceKeeper:release?createHybridReleaseKeeper:createHybridKeeper)({connection,deploymentPin:manifest.deployment,actor,signWire,maxTasks,maxFeePerCycle,onSimulated,readSnapshot:async({mint,owner,minContextSlot,target})=>{
+ const keeper=(release===4?(execute?options=>keeperCore(options):createHybridMultivenueKeeper):release===3?createHybridSingleSourceKeeper:release?createHybridReleaseKeeper:createHybridKeeper)({connection,deploymentPin:manifest.deployment,actor,signWire,maxTasks,maxFeePerCycle,onSimulated,readSnapshot:async({mint,owner,minContextSlot,target})=>{
   const market=registry.get(mint.toBase58());req(market&&scope,"Unreviewed keeper market");
   scope.rents??=Promise.all(hybridRentSizes.map(async size=>{
    const rent=await connection.getMinimumBalanceForRentExemption(size,"confirmed");

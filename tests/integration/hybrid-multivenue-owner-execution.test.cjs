@@ -183,10 +183,10 @@ test("R4A: private wallet-first V4 submit and finalized receipt against LiteSVM"
  const folder=mkdtempSync(join(tmpdir(),"dardo-r4a-"));chmodSync(folder,0o700);
  const origin="http://127.0.0.1:3000",who=owner.publicKey.toBase58(),mint=A.mint.toBase58(),identity={owner:who,mint};
  let ready=false,armed=true,sends=0;
- const status=new Map(),position=sdk.hybridPositionAddress(owner.publicKey,0n);
+ const status=new Map(),position=sdk.hybridPositionAddress(owner.publicKey,0n),position2=sdk.hybridPositionAddress(owner.publicKey,1n);
  connection.getProgramAccounts=async(_program,opts)=>{
   const size=opts.filters[0].dataSize;
-  const keys=size===170&&svm.getAccount(position)?[position]:[];
+  const keys=size===170?[position,position2].filter(p=>svm.getAccount(p)):[];
   return {context:ctx(),value:keys.map(pubkey=>({pubkey,account:{data:Buffer.alloc(0)}}))};
  };
  connection.getSignatureStatuses=async signatures=>({context:ctx(),value:signatures.map(s=>status.get(s)??null)});
@@ -236,7 +236,23 @@ test("R4A: private wallet-first V4 submit and finalized receipt against LiteSVM"
   const close=await ok("review/prepare-execution",{action:"close-position",...identity,address:position.toBase58(),minPayout:"0"});
   const closed=await ok("review/submit",signed(close));assert.equal(closed.receipt.state,"PENDING");assert.equal(sends,2);
   assert.equal((await ok("review/receipt",{owner:who,reviewId:close.id})).receipt.state,"FINALIZED_OK");assert.equal(svm.getAccount(position),null);check();
+  ready=true;svm.expireBlockhash();
+  const short=await ok("review/prepare-execution",{...body,side:"short"});
+  await ok("review/submit",signed(short));
+  assert.equal((await ok("review/receipt",{owner:who,reviewId:short.id})).receipt.state,"FINALIZED_OK");
+  assert.equal(value("hybridPosition",position2,"notional"),S);assert.equal(sends,3);
+  ready=false;const adverse=P+P*90n/10000n;await A.publish(adverse,adverse,65n*S,90);
+  const {createHybridMultivenueKeeperExecution}=await import("../../services/hybrid/keeper-execution.mjs");
+  const keeperOptions={manifest,idlBytes:idl,actor:other.publicKey,connectionFor:()=>connection,sendExact,assertArmed:()=>armed,
+   signWire:async wire=>{const tx=Transaction.from(Buffer.from(wire));tx.sign(other);return Uint8Array.from(tx.serialize());},
+   approval:{id:"b".repeat(64),mode:"devnet-multivenue-keeper-execution",expiresAt:Date.now()+600000,budgetLamports:40000},journalPath:join(folder,"keeper.sqlite")};
+  let keeper=createHybridMultivenueKeeperExecution({...keeperOptions,createJournal:true});
+  try{
+   const report=await keeper.tick();assert.equal(report.executionReceipt.state,"PENDING");assert.equal(sends,4);assert.equal(svm.getAccount(position2),null);
+   keeper.close();keeper=createHybridMultivenueKeeperExecution(keeperOptions);
+   const reconciled=await keeper.tick();assert.equal(reconciled.reconciliation.state,"FINALIZED_OK");assert.equal(sends,4);assert.equal(keeper.status().pending,null);check();
+  }finally{keeper.close();}
   armed=false;assert.equal((await post("review/prepare-execution",body)).status,409);
-  console.log("DARDO_MULTIVENUE_OWNER_EXECUTION_PASS",JSON.stringify({longLeverage:100,ownerSignaturesPerTransaction:1,localSends:sends,finalizedReceipts:2,restartReconciled:true,closedWhileOpeningDisabled:true,synthetic:true,actualDevnetWrites:0}));
+  console.log("DARDO_MULTIVENUE_OWNER_EXECUTION_PASS",JSON.stringify({longLeverage:100,shortLeverage:100,ownerSignaturesPerTransaction:1,localSends:sends,finalizedReceipts:4,restartReconciled:true,closedWhileOpeningDisabled:true,keeperLiquidation:true,synthetic:true,actualDevnetWrites:0}));
  }finally{journal.close();rmSync(folder,{recursive:true,force:true});}
 });
