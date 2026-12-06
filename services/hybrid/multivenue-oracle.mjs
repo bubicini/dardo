@@ -1,4 +1,5 @@
 // Explicit bounded publisher. Mainnet reads only; signer/transport exclusively Devnet.
+import {readClockBatch} from "./clock-batch.mjs";
 import {DatabaseSync} from "node:sqlite";
 import {lstatSync,openSync,closeSync,constants} from "node:fs";
 import {dirname,isAbsolute} from "node:path";
@@ -40,7 +41,7 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
  let busy=false,rentCache=null;
  async function state(m,floor,commitment="confirmed"){
   const market=pd("market",m.mint,WSOL,Buffer.from([1,0])),source=pd("source-config",market),a=hybridMarketAccounts(market,"live"),publisher=actor.publicKey;
-  const {context,value}=await connection.getMultipleAccountsInfoAndContext([source,a.feed,SYSVAR_CLOCK_PUBKEY,publisher],{commitment,minContextSlot:floor});
+  const {context,value}=await readClockBatch(connection,[source,a.feed,SYSVAR_CLOCK_PUBKEY,publisher],{commitment,minContextSlot:floor,clockIndex:2,contextError:"Oracle state context",identityError:"Oracle clock or wallet",clockError:"Oracle clock context"});
   req(safe(context.slot)&&context.slot>=floor&&value.length===4,"Oracle state context");
   const decode=(name,i,size)=>{const x=value[i];req(x&&x.owner.equals(HYBRID_PROGRAM_ID)&&!x.executable&&x.data.length===size,"Oracle account identity");return coder.decode(name,Buffer.from(x.data));};
   const src=decode("sourceConfig",0,147),feed=decode("priceFeed",1,2256),clock=value[2],wallet=value[3];
