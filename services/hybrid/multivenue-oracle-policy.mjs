@@ -11,7 +11,7 @@ export const candidateScope=Object.freeze([{mint:String(STONK),pool:String(STONK
 const exact=(x,keys)=>x&&Object.keys(x).sort().join(",")===keys.split(",").sort().join(",");
 export function parseMultivenueOracleApproval(raw,manifest,manifestSha,ownerApprovalId,now=Date.now()){
  req(exact(raw,"mode,manifestSha,ownerApprovalId,expiresAt,maxWrites,budgetLamports,acknowledgesUnverifiedEconomics,markets")&&raw.mode==="devnet-test-sol-only"&&raw.acknowledgesUnverifiedEconomics===true&&hex(manifestSha)&&hex(ownerApprovalId)&&raw.manifestSha===manifestSha&&raw.ownerApprovalId===ownerApprovalId,"Explicit Devnet source policy required");
- req(safe(raw.expiresAt)&&raw.expiresAt>now&&raw.expiresAt<=now+3600000&&safe(raw.maxWrites)&&raw.maxWrites<=2400&&safe(raw.budgetLamports)&&raw.budgetLamports>=raw.maxWrites*10000&&raw.budgetLamports<=24000000,"Bounded oracle approval required");
+ req(safe(raw.expiresAt)&&raw.expiresAt>now&&raw.expiresAt<=now+3600000&&safe(raw.maxWrites)&&raw.maxWrites<=4000&&safe(raw.budgetLamports)&&raw.budgetLamports>=raw.maxWrites*10000&&raw.budgetLamports<=40000000,"Bounded oracle approval required");
  req(Array.isArray(raw.markets)&&raw.markets.length>0&&raw.markets.length<=4&&raw.markets.length===manifest.markets.length,"Explicit source scope required");
  const rows=raw.markets.map(m=>{
   req(exact(m,"mint,pool,program,payloadSha,maxDepthLamports,evidenceHash")&&hex(m.evidenceHash)&&uint(m.maxDepthLamports,100000000000n),"Invalid source authorization");
