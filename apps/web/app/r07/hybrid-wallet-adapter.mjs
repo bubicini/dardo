@@ -30,7 +30,7 @@ export function createHybridWalletAdapter({session,assertCurrent,origin,fetcher=
   busy=true;expiresAt=0;const generation=++epoch;
   const current=()=>{check();if(generation!==epoch)throw Error("Wallet session changed");};
   try{
-   const validSession=v=>v?.owner===owner&&Number.isSafeInteger(v.expiresAt)&&v.expiresAt>now()&&v.expiresAt<=now()+(resumeSession&&allowExecution?1805000:305000);
+   const validSession=v=>v?.owner===owner&&Number.isSafeInteger(v.expiresAt)&&v.expiresAt>now()&&v.expiresAt<=now()+(resumeSession&&allowExecution?3605000:305000);
    if(resumeSession){
     const res=await fetcher("/api/hybrid/auth/resume",{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"content-type":"application/json"},body:JSON.stringify({owner})});current();
     if(res.ok){const body=await res.json();current();if(body?.ok!==true||!validSession(body.result))throw Error("Invalid private session");expiresAt=body.result.expiresAt;return body.result;}
