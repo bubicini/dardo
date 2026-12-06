@@ -2,9 +2,9 @@
 import {DatabaseSync} from "node:sqlite";
 import {lstatSync} from "node:fs";
 import {screenReleaseMarket,rankReleaseMarkets} from "./release-market-screen.mjs";
-const path=process.argv[2];let db;
+const path=process.argv[2],strictNative=process.argv[3]==="--strict-native";let db;
 try{
- if(process.argv.length!==3||!lstatSync(path).isFile())throw Error("existing-db-required");
+ if((process.argv.length!==3&&!(process.argv.length===4&&strictNative))||!lstatSync(path).isFile())throw Error("existing-db-required");
  db=new DatabaseSync(path,{readOnly:true});db.exec("PRAGMA busy_timeout=2000; BEGIN");
  const now=Date.now(),end=Math.floor(now/60000)*60,start=end-3600;
  const get=k=>JSON.parse(db.prepare("SELECT json FROM checkpoints WHERE key=?").get(k)?.json??"null");
@@ -16,7 +16,12 @@ try{
   const recent=volume.all(row.mint,start,end);
   const activity={indexedVolume1hLamports:String(recent.reduce((a,x)=>a+BigInt(x.quote),0n)),indexedTrades1h:recent.reduce((a,x)=>a+x.trades,0),
    complete:!!c&&!c.gap&&!c.partialCandidate&&c.since<=start&&c.through>=end&&Number.isSafeInteger(c.verifiedAt)&&now-c.verifiedAt<=45000&&c.verifiedAt<=now};
-  return screenReleaseMarket({market,proof,fx,activity,now});
+  const screened=screenReleaseMarket({market,proof,fx,activity,now});
+  const strict=market.nativeReview;
+  if(strictNative&&(!strict||strict.revision!=="ab497fa0c0194a80337ac4fe532753e5a363ff451d5278077782e07f9cb25bfe:f805e0e4f4af4113e4b131b845de63d4c3562c0c7dc26a7d92b1717253e2f47e"||strict.slot!==market.reference?.slot||strict.observedAt!==market.reference?.observedAt)){
+   screened.commercialScreenPass=false;screened.reasons.push("strict-standard-review-unavailable");screened.estimatedSpotLiquidityUsd=null;
+  }
+  return {...screened,ageDays:Number.isSafeInteger(proof?.time)?Math.floor((now/1000-proof.time)/86400):null,ageTier100xPass:Number.isSafeInteger(proof?.time)&&now/1000-proof.time>=2592000};
  });
  db.exec("COMMIT");
  const ranked=rankReleaseMarkets(results),eligible=ranked.filter(x=>x.commercialScreenPass),reasons={};
