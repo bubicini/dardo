@@ -24,11 +24,19 @@ export function helius(network, token = process.env.HELIUS_API_KEY) {
   });
   const connection = new Connection(endpoints[0], {
     commitment: "confirmed", wsEndpoint: endpoints[1], disableRetryOnRateLimit: true,
-    fetch: (url, options) => {
+    fetch: async (url, options) => {
       const body = JSON.parse(String(options?.body));
       if (Array.isArray(body) || (network === "mainnet" && !/^get[A-Z]/.test(body?.method ?? ""))) throw new Error("Unsupported RPC request");
       const governor = configuredGovernor();
-      const denied = governor?.take(body.method, body.params, 0);
+      let denied = governor?.take(body.method, body.params, 0);
+      // Only wait for a local governor rejection before a read/simulation
+      // has been sent. Never retry a network response or a transaction send.
+      if (network==="devnet" && process.env.DARDO_V4_RPC_PACING==="1" && (/^get[A-Z]/.test(body.method)||body.method==="simulateTransaction")) {
+        for(let i=0;denied==="rate_budget"&&i<4;i++){
+          await pause(275);
+          denied=governor?.take(body.method,body.params,0);
+        }
+      }
       if (denied) throw new Error(denied);
       return fetch(url, { ...options, redirect: "error", signal: AbortSignal.timeout(5000) });
     },
