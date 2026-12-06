@@ -147,10 +147,15 @@ export function createHybridSingleSourceReviewGateway(options){
  return gateway(options,true,3);
 }
 export function createHybridMultivenueReviewGateway(options){
- req(options&&options.submitReviewed===undefined&&options.pilotOpeningReady===undefined,"Multivenue submission disabled");
+ req(options&&options.submitReviewed===undefined&&options.pilotOpeningReady===undefined&&options.executionOpeningReady===undefined,"Multivenue submission disabled");
  return gateway(options,true,4);
 }
-function gateway({connection,readSnapshot,deploymentPin,now=Date.now,submitReviewed,pilotOpeningReady},v2,release=false){
+// Explicit Devnet execution composition. No default submitter; review-only V4 remains unchanged.
+export function createHybridMultivenueExecutionGateway(options){
+ req(options&&typeof options.submitReviewed==="function"&&typeof options.executionOpeningReady==="function"&&options.pilotOpeningReady===undefined,"Explicit multivenue execution dependencies required");
+ return gateway(options,true,4);
+}
+function gateway({connection,readSnapshot,deploymentPin,now=Date.now,submitReviewed,pilotOpeningReady,executionOpeningReady},v2,release=false){
  req(connection&&typeof readSnapshot==="function","Missing trusted transport");
  req(submitReviewed===undefined||typeof submitReviewed==="function","Invalid private submission dependency");
  const pin=Object.freeze({...deploymentPin}),reviews=new Map();
@@ -187,7 +192,9 @@ function gateway({connection,readSnapshot,deploymentPin,now=Date.now,submitRevie
   return JSON.parse(json({owner:body.owner,mint:body.mint,context:s.context,slot:s.slot,oracleStatus:oracle.status,active:s.active,complete:false,rows:[...positions,...pairs,...orders],market:{mark:oracle.mark,volatility:oracle.volatility,riskCap,maxReserve,maxNotional:v2?[l.maxPositionNotional,s.riskV2.stressPositionNotional,s.riskV2.stressGrossOi>s.longOi+s.shortOi?s.riskV2.stressGrossOi-s.longOi-s.shortOi:0n].reduce((a,b)=>a<b?a:b):l.maxPositionNotional,openInterest:s.longOi+s.shortOi,...(v2?{policyVersion:2,stressGrossOi:s.riskV2.stressGrossOi,policyExpiresAtSlot:s.riskV2.expiresAtSlot}: {})},executionAuthorized:false}));
  }
  function checkOpening(s,r,execute){
-  if(!execute||!pilotOpeningReady||r.action&&r.action!=="place-order")return;
+  if(!execute||r.action&&r.action!=="place-order")return;
+  if(release===4){req(executionOpeningReady?.(r.mint.toBase58())===true,"Multivenue market not armed for openings");return;}
+  if(!pilotOpeningReady)return;
   req(pilotOpeningReady()===true,"Pilot workers not ready for new exposure");
   req(!s.positions.some(p=>eq(p.owner,r.owner))&&!s.pairs.some(p=>eq(p.maker,r.owner)||eq(p.taker,r.owner))&&!s.orders.some(o=>eq(o.maker,r.owner)),"Close or cancel existing pilot exposure first");
  }
@@ -203,7 +210,7 @@ function gateway({connection,readSnapshot,deploymentPin,now=Date.now,submitRevie
   req(safeSlot(block.context.slot)&&block.context.slot>=s.context&&safeSlot(block.value.lastValidBlockHeight),"Invalid blockhash context");
   const packet=compile(r.owner,block.value.blockhash,plan);
   const networkFee=await fee(connection,packet.message,block.context.slot);
-  const review=descriptionFor(s,r,plan,intent,v2,release),description=json(review),digest=hash(Buffer.concat([Buffer.from(release===4?"DARDO_HYBRID_MULTIVENUE_REVIEW_V2\0":release===3?"DARDO_HYBRID_SINGLE_SOURCE_REVIEW_V2\0":release?"DARDO_HYBRID_RELEASE_REVIEW_V2\0":v2?"DARDO_HYBRID_REVIEW_V2\0":execute?"DARDO_HYBRID_EXECUTION_V1\0":"DARDO_HYBRID_REVIEW_V1\0"),Buffer.from(description),packet.bytes]));
+  const review=descriptionFor(s,r,plan,intent,v2,release),description=json(review),digest=hash(Buffer.concat([Buffer.from(release===4?(execute?"DARDO_HYBRID_MULTIVENUE_EXECUTION_V2\0":"DARDO_HYBRID_MULTIVENUE_REVIEW_V2\0"):release===3?"DARDO_HYBRID_SINGLE_SOURCE_REVIEW_V2\0":release?"DARDO_HYBRID_RELEASE_REVIEW_V2\0":v2?"DARDO_HYBRID_REVIEW_V2\0":execute?"DARDO_HYBRID_EXECUTION_V1\0":"DARDO_HYBRID_REVIEW_V1\0"),Buffer.from(description),packet.bytes]));
   clean();req(reviews.size<MAX_REVIEWS,"Review capacity");
   const id=randomBytes(24).toString("hex"),deadline=now()+TTL;
   reviews.set(id,{r,intent,description,digest,bytes:packet.bytes,blockhash:block.value.blockhash,lastValidBlockHeight:block.value.lastValidBlockHeight,context:block.context.slot,deadline,networkFee,execute});

@@ -6,19 +6,29 @@ import {lstatSync,openSync,closeSync,constants} from "node:fs";
 import {dirname,isAbsolute} from "node:path";
 import {createHash} from "node:crypto";
 import {utils} from "@coral-xyz/anchor";
-import {verifyHybridDeployment,HYBRID_ELF_SHA} from "./review-gateway.mjs";
+import {verifyHybridDeployment,verifyHybridMultivenueDeployment,HYBRID_ELF_SHA} from "./review-gateway.mjs";
+import {MULTIVENUE_ELF_SHA} from "../../packages/sdk/hybrid-risk-v2.ts";
+import {isHybridMultivenueManifest} from "./manifest.mjs";
 const req=(x,m)=>{if(!x)throw Error(m)};
 const key=v=>typeof v==="string"&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v);
 const sig=v=>typeof v==="string"&&/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(v);
 const hex=(v,n)=>typeof v==="string"&&v.length===n&&/^[0-9a-f]+$/.test(v);
 const safe=n=>Number.isSafeInteger(n)&&n>=0;
 const GENESIS="EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
-export function openOwnerSubmission({path,create=false,approval,allowedOwners,deploymentPin,sendExact,assertArmed,assertOpeningReady,now=Date.now}){
+export function openOwnerSubmission(options){return openSubmission(options,false);}
+export function openMultivenueOwnerSubmission(options){
+ req(options&&isHybridMultivenueManifest(options.manifest)&&typeof options.assertOpeningReady==="function","Explicit multivenue submission manifest required");
+ const {manifest,...rest}=options;
+ return openSubmission({...rest,allowedOwners:manifest.allowedOwners,deploymentPin:manifest.deployment,marketMints:manifest.markets.map(m=>m.mint.toBase58())},true);
+}
+function openSubmission({path,create=false,approval,allowedOwners,deploymentPin,sendExact,assertArmed,assertOpeningReady,marketMints,now=Date.now},multivenue){
+ const verifyPin=multivenue?verifyHybridMultivenueDeployment:verifyHybridDeployment;
+ const markets=multivenue?new Set(marketMints):null;
  req(approval&&hex(approval.id,64)&&safe(approval.expiresAt)&&approval.expiresAt<=now()+3600000&&Number.isInteger(approval.maxAttempts)&&approval.maxAttempts>=1&&approval.maxAttempts<=64,"Bounded owner submission approval required");
  req(Array.isArray(allowedOwners)&&allowedOwners.length>=1&&allowedOwners.length<=64&&allowedOwners.every(key)&&new Set(allowedOwners).size===allowedOwners.length,"Owner submission allowlist required");
- req(deploymentPin?.elfSha===HYBRID_ELF_SHA&&typeof sendExact==="function"&&typeof assertArmed==="function","Private submission dependencies required");
+ req(deploymentPin?.elfSha===(multivenue?MULTIVENUE_ELF_SHA:HYBRID_ELF_SHA)&&typeof sendExact==="function"&&typeof assertArmed==="function","Private submission dependencies required");
  const pin=Object.freeze({...deploymentPin}),lease=Object.freeze({...approval}),owners=new Set(allowedOwners);
- const policy=createHash("sha256").update(JSON.stringify({id:lease.id,expiresAt:lease.expiresAt,maxAttempts:lease.maxAttempts,owners:[...owners].sort(),pin})).digest("hex");
+ const policy=createHash("sha256").update(JSON.stringify({id:lease.id,expiresAt:lease.expiresAt,maxAttempts:lease.maxAttempts,owners:[...owners].sort(),pin,...(multivenue?{revision:4,markets:[...markets].sort()}: {})})).digest("hex");
  const armed=()=>req(now()<lease.expiresAt&&assertArmed()===true,"Owner submission disarmed");
  req(typeof path==="string"&&isAbsolute(path),"Absolute private owner journal required");
  const dir=lstatSync(dirname(path)),uid=process.getuid?.();
@@ -38,16 +48,17 @@ export function openOwnerSubmission({path,create=false,approval,allowedOwners,de
  async function submitReviewed(e){
   e.signal?.throwIfAborted();assertReady(e.owner);
   req(key(e.mint)&&hex(e.reviewId,48)&&hex(e.digest,64)&&safe(e.context)&&safe(e.lastValidBlockHeight)&&safe(e.deadline)&&now()<e.deadline&&safe(e.networkFee)&&e.networkFee>0&&e.networkFee<=20000&&e.wire instanceof Uint8Array&&e.wire.length<=1232&&e.signature instanceof Uint8Array&&e.signature.length===64,"Invalid reviewed submission");
+  req(!multivenue||markets.has(e.mint),"Owner market not approved");
   req(JSON.stringify(e.pin)===JSON.stringify(pin),"Owner deployment pin changed");
   const signature=utils.bytes.bs58.encode(e.signature);
   req(sig(signature),"Invalid reviewed signature");
-  await verifyHybridDeployment(e.connection,pin);
+  await verifyPin(e.connection,pin);
   const height=await e.connection.getBlockHeight({commitment:"confirmed",minContextSlot:e.context});
   req(safe(height)&&height<=e.lastValidBlockHeight&&now()<e.deadline,"Owner review expired before send");
   e.signal?.throwIfAborted();
   atomic(()=>{
    assertReady(e.owner);
-   if(assertOpeningReady&&e.opensExposure===true){req(assertOpeningReady()===true,"Pilot workers not ready");req(db.prepare("SELECT count(*) AS n FROM receipts").get().n<lease.maxAttempts-4,"Keep four attempts available for exits");}
+   if(assertOpeningReady&&e.opensExposure===true){req((multivenue?assertOpeningReady(e.mint):assertOpeningReady())===true,"Pilot workers not ready");req(db.prepare("SELECT count(*) AS n FROM receipts").get().n<lease.maxAttempts-4,"Keep four attempts available for exits");}
    db.prepare("INSERT INTO receipts VALUES(?,?,?,?,?,?,?,?,'PENDING',NULL)").run(e.reviewId,signature,e.owner,e.mint,e.digest,e.context,e.lastValidBlockHeight,e.networkFee);
   });
   // The intent is durable before the one allowed transport call. Lost

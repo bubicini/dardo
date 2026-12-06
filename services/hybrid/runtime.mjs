@@ -1,7 +1,7 @@
 // Single-process, request-scoped RPC context. Optional separately armed owner submission.
 import {AsyncLocalStorage} from "node:async_hooks";
 import {createHybridPrivateHost} from "./private-host.mjs";
-import {createHybridReviewGateway,createHybridReleaseReviewGateway,createHybridSingleSourceReviewGateway,createHybridMultivenueReviewGateway} from "./review-gateway.mjs";
+import {createHybridReviewGateway,createHybridReleaseReviewGateway,createHybridSingleSourceReviewGateway,createHybridMultivenueReviewGateway,createHybridMultivenueExecutionGateway} from "./review-gateway.mjs";
 import {isHybridReleaseManifest,isHybridSingleSourceManifest,isHybridMultivenueManifest} from "./manifest.mjs";
 import {candidateCoder,candidateReleaseCoder,candidateSingleSourceCoder,candidateMultivenueCoder,hybridRentSizes,discoverHybridCandidates,readHybridSnapshot} from "./snapshot.mjs";
 const methods=["getGenesisHash","getMultipleAccountsInfoAndContext","getProgramAccounts","getMinimumBalanceForRentExemption","getLatestBlockhashAndContext","getFeeForMessage","getBlockHeight","simulateTransaction"];
@@ -15,10 +15,14 @@ export function createHybridSingleSourceReviewRuntime(options){
  return runtime(options,3);
 }
 export function createHybridMultivenueReviewRuntime(options){
- if(!options||!isHybridMultivenueManifest(options.manifest)||options.ownerSubmission!==undefined||options.pilotOpeningReady!==undefined)throw Error("Multivenue review only");
+ if(!options||!isHybridMultivenueManifest(options.manifest)||options.ownerSubmission!==undefined||options.pilotOpeningReady!==undefined||options.executionOpeningReady!==undefined)throw Error("Multivenue review only");
  return runtime(options,4);
 }
-function runtime({manifest,origin,idlBytes,connectionFor,ownerSubmission,pilotOpeningReady,now=Date.now},release){
+export function createHybridMultivenueExecutionRuntime(options){
+ if(!options||!isHybridMultivenueManifest(options.manifest)||!options.ownerSubmission||typeof options.executionOpeningReady!=="function"||options.pilotOpeningReady!==undefined)throw Error("Explicit multivenue execution runtime required");
+ return runtime(options,4);
+}
+function runtime({manifest,origin,idlBytes,connectionFor,ownerSubmission,pilotOpeningReady,executionOpeningReady,now=Date.now},release){
  if(!release&&isHybridReleaseManifest(manifest))throw Error("Release manifest requires release runtime");
  if(typeof connectionFor!=="function")throw Error("Private transport required");
  if(ownerSubmission&&!["assertReady","submitReviewed","pending","receipt"].every(k=>typeof ownerSubmission[k]==="function"))throw Error("Invalid private submission dependency");
@@ -28,7 +32,7 @@ function runtime({manifest,origin,idlBytes,connectionFor,ownerSubmission,pilotOp
   return s.connection[name](...args);
  }])));
  const registry=new Map(manifest.markets.map(m=>[m.mint.toBase58(),m]));
- const gateway=(release===4?createHybridMultivenueReviewGateway:release===3?createHybridSingleSourceReviewGateway:release?createHybridReleaseReviewGateway:createHybridReviewGateway)({connection,deploymentPin:manifest.deployment,now,pilotOpeningReady,...(ownerSubmission?{submitReviewed:e=>{scope.getStore().signal.throwIfAborted();return ownerSubmission.submitReviewed({...e,signal:scope.getStore().signal});}}:{}),readSnapshot:async({mint,owner,minContextSlot})=>{
+ const gateway=(release===4?(ownerSubmission?createHybridMultivenueExecutionGateway:createHybridMultivenueReviewGateway):release===3?createHybridSingleSourceReviewGateway:release?createHybridReleaseReviewGateway:createHybridReviewGateway)({connection,deploymentPin:manifest.deployment,now,pilotOpeningReady,executionOpeningReady,...(ownerSubmission?{submitReviewed:e=>{scope.getStore().signal.throwIfAborted();return ownerSubmission.submitReviewed({...e,signal:scope.getStore().signal});}}:{}),readSnapshot:async({mint,owner,minContextSlot})=>{
   const market=registry.get(mint.toBase58());if(!market)throw Error("Unreviewed market");
   const s=scope.getStore();if(!s)throw Error("RPC outside request");
   s.rents??=Promise.all(hybridRentSizes.map(async size=>{
