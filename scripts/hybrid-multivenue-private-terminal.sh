@@ -3,7 +3,7 @@ set -euo pipefail
 set +x
 umask 077
 cd "$(git rev-parse --show-toplevel)"
-[[ $# -eq 0 ]]
+[[ $# -eq 0 || ( $# -eq 1 && "$1" == --renew ) ]]
 test "${CODESPACES:-}" = true
 [[ "${CODESPACE_NAME:-}" =~ ^[a-z0-9-]+$ ]]
 test "${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-}" = app.github.dev
@@ -29,7 +29,11 @@ export DARDO_HYBRID_ORIGIN="https://${CODESPACE_NAME}-3000.app.github.dev"
 export DARDO_HYBRID_MULTIVENUE_HEALTH="$ROOT" DARDO_HYBRID_MANIFEST="$ROOT/manifest.json" DARDO_HYBRID_IDL="$ROOT/adaptive_perps.json"
 export DARDO_HYBRID_EXECUTION_APPROVAL="$ROOT/owner-approval.json" DARDO_HYBRID_OWNER_JOURNAL="$ROOT/owner.sqlite"
 export DARDO_MARKET_DATA_PORT=3180 DARDO_SOURCE_PINS="$PWD/services/market-data/census-observed-pins.json" DARDO_PARTIAL_RECEIPT_CHART=1
-node --experimental-strip-types services/hybrid/multivenue-operational-prepare.mjs
+if [[ "${1:-}" == --renew ]]; then
+ node --experimental-strip-types services/hybrid/multivenue-operational-renew.mjs
+else
+ node --experimental-strip-types services/hybrid/multivenue-operational-prepare.mjs
+fi
 # Both services share the same private configuration and governor. Stop both
 # on supervisor exit; no detached background processes or restart loops.
 worker="" web=""
