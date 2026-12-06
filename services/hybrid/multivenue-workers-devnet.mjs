@@ -6,6 +6,7 @@ import {homedir} from "node:os";
 import {VersionedTransaction} from "@solana/web3.js";
 import {configuredGovernor} from "../market-data/governor.mjs";
 import {finitePilotOpeningReady} from "../market-data/v4-finite-credit.mjs";
+import {nextScopedOracleDelay} from "./v4-cadence.mjs";
 import {mainnetRead,compatibility} from "../market-data/source.mjs";
 import {DLMM} from "../live/meteora-observation.mjs";
 import {readReleaseSourceBatch,DLMM_REVISION} from "../live/release-source-batch.mjs";
@@ -92,15 +93,15 @@ async function main(){
   write("oracle",empty);write("keeper",empty);
   const warmupStarted=Date.now();let warmupCheckpoint=false,everReady=false,lastWarmupMarkets=empty;
   const runOracle=async()=>{while(armed()){
-   const start=Date.now();let recovery=true;
-   try{const r=await oracle.tick({signal:AbortSignal.any([abort.signal,AbortSignal.timeout(18000)])});write("oracle",r.markets);log("DARDO_V4_ORACLE_TICK",{...r,tickMillis:Date.now()-start,elapsedSeconds:Math.floor((Date.now()-warmupStarted)/1000)});recovery=r.results.some(x=>x.state!=="submitted");
+   const start=Date.now();let recovery=true,results=[];
+   try{const r=await oracle.tick({signal:AbortSignal.any([abort.signal,AbortSignal.timeout(18000)])});write("oracle",r.markets);log("DARDO_V4_ORACLE_TICK",{...r,tickMillis:Date.now()-start,elapsedSeconds:Math.floor((Date.now()-warmupStarted)/1000)});results=r.results;recovery=r.results.some(x=>x.state!=="submitted");
     lastWarmupMarkets=r.markets;everReady ||= r.markets.some(m=>ready(m.mint,m.evidenceHash));}
    catch(e){write("oracle",empty);log("DARDO_V4_ORACLE_BLOCKED",{reason:"source-or-publish-unavailable"});if(!armed())break;}
    if(!warmupCheckpoint&&Date.now()-warmupStarted>=480000){warmupCheckpoint=true;log("DARDO_V4_WARMUP_CHECKPOINT",{everReady,readyMints:lastWarmupMarkets.filter(m=>ready(m.mint,m.evidenceHash)).map(m=>m.mint),lastSuccessfulAssessment:lastWarmupMarkets,journal:oracle.status(),executionAuthorized:false});}
    // Aim inside the on-chain 5–10s interval, not exactly at its lower edge.
    // Early source snapshots, pending intents and local denials get an earlier
    // fresh read; publish still checks source timestamp, slot and journal.
-   if(armed())await pause(Math.max(1000,(recovery?2500:6500)-(Date.now()-start)));
+   if(armed())await pause(activeMarkets.length===1?nextScopedOracleDelay(Date.now()-start,results):Math.max(1000,(recovery?2500:6500)-(Date.now()-start)));
   }};
   const runKeeper=async()=>{while(armed()){
    try{

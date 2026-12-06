@@ -1,5 +1,6 @@
 // Explicit bounded publisher. Mainnet reads only; signer/transport exclusively Devnet.
 import {readClockBatch} from "./clock-batch.mjs";
+import {observationCadence,oracleSendOutcome} from "./v4-cadence.mjs";
 import {oracleMarketScope,scopeOracleHealth} from "./v4-single-market-scope.mjs";
 import {DatabaseSync} from "node:sqlite";
 import {lstatSync,openSync,closeSync,constants} from "node:fs";
@@ -108,7 +109,8 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
   const s=await state(m,pin.context);
   if(prior)req(b(s.feed.latest.sequence)===BigInt(prior.sequence)&&b(s.feed.sourceSlot)===BigInt(prior.sourceSlot),"Oracle journal/feed divergence");
   const obs=approvedObservation(row,s,policyRow,Math.floor(now()/1000));
-  if(!obs)return {mint,state:"cadence"};
+  const cadence=observationCadence(row,s);
+  if(!obs)return {mint,state:"cadence",cadence};
   req(obs.mark<=PRICE_MAX&&s.balance>=20000000+MAX_FEE*activeMarkets.length,"Oracle balance/mark");
   const ix=await program.methods.updatePrice({...obs,sourceSlot:bn(obs.sourceSlot),timestamp:bn(obs.timestamp),sequence:bn(obs.sequence),mark:bn(obs.mark),depth:bn(obs.depth)}).accountsStrict({feed:s.feedKey,source:s.source,publisher:s.publisher}).instruction();
   req(ix.programId.equals(HYBRID_PROGRAM_ID)&&ix.keys.filter(k=>k.isWritable).length===1&&ix.keys.some(k=>k.isWritable&&k.pubkey.equals(s.feedKey)),"Unexpected price instruction");
@@ -122,8 +124,9 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
   signal.throwIfAborted();arm();
   if(Math.floor(now()/1000)<row.timestamp||Math.floor(now()/1000)-row.timestamp>15)return {mint,state:"stale"};
   atomic(()=>{const n=stats();req(n.attempts<approval.maxWrites&&n.fees+MAX_FEE<=approval.budgetLamports,"Oracle budget exhausted");req(latest(mint)?.signature===prior?.signature,"Oracle attempt changed");db.prepare("INSERT INTO attempts VALUES(?,?,?,?,?,?,?,'PENDING')").run(signature,mint,String(obs.sequence),String(obs.sourceSlot),sim.context.slot,block.value.lastValidBlockHeight,MAX_FEE);});
-  try{await sendExact(Uint8Array.from(wire),{skipPreflight:false,maxRetries:0,preflightCommitment:"confirmed",minContextSlot:sim.context.slot},signal);}catch{/* exact signature remains pending; never resend */}
-  return {mint,state:"submitted",signature};
+  let sendOutcome="rpc-returned";
+  try{await sendExact(Uint8Array.from(wire),{skipPreflight:false,maxRetries:0,preflightCommitment:"confirmed",minContextSlot:sim.context.slot},signal);}catch(error){sendOutcome=oracleSendOutcome(error);/* exact signature remains pending; never resend */}
+  return {mint,state:"submitted",signature,sendOutcome,cadence};
  }
  async function readiness(pin,results){
   if(!rentCache||now()-rentCache.at>=60000){const values=await Promise.all(hybridRentSizes.map(async n=>[n,BigInt(await connection.getMinimumBalanceForRentExemption(n,"confirmed"))]));rentCache={at:now(),rents:new Map(values)};}
