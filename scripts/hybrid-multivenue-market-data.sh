@@ -20,18 +20,6 @@ for d in "$KEEPER" "$ROOT"; do
  test -d "$d" && test ! -L "$d"
  test "$(stat -c '%a:%u' "$d")" = "700:$(id -u)"
 done
-manifest="$ROOT/manifest.json"
-test -f "$manifest" && test ! -L "$manifest"
-test "$(stat -c '%a:%u' "$manifest")" = "600:$(id -u)"
-# Resolve catalog hints by exact approved manifest; never use them as execution permissions.
-DARDO_CATALOG_MINTS="$(node --experimental-strip-types --input-type=module -e '
-import {readFileSync} from "node:fs";
-import {parseHybridMultivenueManifest} from "./services/hybrid/manifest.mjs";
-const m=parseHybridMultivenueManifest(JSON.parse(readFileSync(process.argv[1],"utf8")));
-if(m.markets.length!==3) throw Error("Unexpected pilot scope");
-console.log(m.markets.map(x=>x.mint.toBase58()).join(","));
-' "$manifest")"
-export DARDO_CATALOG_MINTS
 if [[ "${1:-}" == --native-refresh ]]; then
  # Acquire the same custody fences as the private terminal. Never run
  # historical maintenance against an active oracle/trading session.
@@ -47,6 +35,18 @@ if [[ "${1:-}" == --native-refresh ]]; then
  unset DARDO_V4_FINITE_PILOT DARDO_V4_PILOT_CACHE_ONLY DARDO_V4_RPC_PACING
  export DARDO_NATIVE_REFRESH_LOCKED=1
 fi
+manifest="$ROOT/manifest.json"
+test -f "$manifest" && test ! -L "$manifest"
+test "$(stat -c '%a:%u' "$manifest")" = "600:$(id -u)"
+# Resolve catalog hints by exact approved manifest; never use them as execution permissions.
+DARDO_CATALOG_MINTS="$(node --experimental-strip-types --input-type=module -e '
+import {readFileSync} from "node:fs";
+import {parseHybridMultivenueManifest} from "./services/hybrid/manifest.mjs";
+const m=parseHybridMultivenueManifest(JSON.parse(readFileSync(process.argv[1],"utf8")));
+if(m.markets.length!==3) throw Error("Unexpected pilot scope");
+console.log(m.markets.map(x=>x.mint.toBase58()).join(","));
+' "$manifest")"
+export DARDO_CATALOG_MINTS
 # Reuse legacy market-worker lock so only one catalog writer can run.
 test ! -L "$KEEPER/review-market-worker.lock"
 exec 7>"$KEEPER/review-market-worker.lock"; flock -n 7
