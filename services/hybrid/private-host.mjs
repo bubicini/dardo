@@ -20,7 +20,8 @@ function cookie(request,name){
  const v=matches.length===1?matches[0].slice(name.length+1):"";
  return TOKEN.test(v)?v:null;
 }
-export function createHybridPrivateHost({origin,allowedOwners,gateway,now=Date.now,allowExecution=false}){
+export function createHybridPrivateHost({origin,allowedOwners,gateway,now=Date.now,allowExecution=false,sessionTtl=SESSION_TTL}){
+ if(![SESSION_TTL,1800000].includes(sessionTtl))throw Error("Invalid session TTL");
  const url=new URL(origin),secure=url.protocol==="https:";
  if(url.origin!==origin||(!secure&&!(url.protocol==="http:"&&["localhost","127.0.0.1","[::1]"].includes(url.hostname))))throw Error("Private origin required");
  if(!Array.isArray(allowedOwners)||allowedOwners.length===0||allowedOwners.length>MAX)throw Error("Explicit wallet allowlist required");
@@ -46,15 +47,23 @@ export function createHybridPrivateHost({origin,allowedOwners,gateway,now=Date.n
   const requestUrl=new URL(request.url),path=requestUrl.pathname;
   if(requestUrl.origin!==origin||request.headers.get("origin")!==origin)return fail(403,"ORIGIN_REJECTED");
   if(path.startsWith("/api/hybrid/review/"))return review(request);
-  if(!["/api/hybrid/auth/challenge","/api/hybrid/auth/verify","/api/hybrid/auth/logout"].includes(path))return fail(404,"NOT_FOUND");
+  if(!["/api/hybrid/auth/challenge","/api/hybrid/auth/verify","/api/hybrid/auth/logout","/api/hybrid/auth/resume"].includes(path))return fail(404,"NOT_FOUND");
   if(request.method!=="POST")return fail(405,"METHOD_NOT_ALLOWED");
   if(request.headers.get("content-type")?.split(";")[0].trim().toLowerCase()!=="application/json")return fail(415,"JSON_REQUIRED");
   if(inflight>=8)return fail(429,"BUSY");inflight++;
   try{
    let body;try{body=await readBody(request);}catch{return fail(400,"INVALID_BODY");}
    clean();const previous=cookie(request,sessionName),browser=cookie(request,challengeName);
+   if(path.endsWith("/resume")){
+    if(!exact(body,["owner"])||!allowed.has(body.owner))return fail(403,"WALLET_NOT_ALLOWED");
+    const s=sessions.get(previous);
+    if(!s||s.owner!==body.owner)return fail(401,"PROOF_REQUIRED");
+    // Resume the original proof without extending its expiry or granting signing rights.
+    return reply(200,{ok:true,result:{owner:s.owner,expiresAt:s.expiresAt}});
+   }
    if(path.endsWith("/logout")){
-    if(!exact(body,[]))return fail(400,"INVALID_BODY");
+    if(!exact(body,[])&&!exact(body,["owner"]))return fail(400,"INVALID_BODY");
+    if(Object.hasOwn(body,"owner")&&sessions.get(previous)?.owner!==body.owner)return reply(200,{ok:true});
     sessions.delete(previous);challenges.delete(browser);
     return reply(200,{ok:true},[setCookie(sessionName,"",0),setCookie(challengeName,"",0)]);
    }
@@ -75,9 +84,9 @@ export function createHybridPrivateHost({origin,allowedOwners,gateway,now=Date.n
    if(sig.length!==64||sig.toString("base64")!==body.signature||!verify(null,Buffer.from(c.text,"utf8"),allowed.get(c.owner),sig))return fail(401,"PROOF_REQUIRED");
    sessions.delete(previous);
    if(sessions.size>=MAX)return fail(429,"BUSY");
-   const id=token(),expiresAt=now()+SESSION_TTL;
+   const id=token(),expiresAt=now()+sessionTtl;
    sessions.set(id,{owner:c.owner,expiresAt});
-   return reply(200,{ok:true,result:{owner:c.owner,expiresAt}},[setCookie(sessionName,id,300),setCookie(challengeName,"",0)]);
+   return reply(200,{ok:true,result:{owner:c.owner,expiresAt}},[setCookie(sessionName,id,sessionTtl/1000),setCookie(challengeName,"",0)]);
   }catch{return fail(409,"AUTH_UNAVAILABLE");}
   finally{inflight--;}
  };
