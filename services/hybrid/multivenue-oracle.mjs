@@ -21,7 +21,7 @@ function privateJournal(path,create){
  const s=lstatSync(path);req(s.isFile()&&(s.mode&0o077)===0&&(uid===undefined||s.uid===uid),"Private oracle journal required");
  return new DatabaseSync(path);
 }
-export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerApprovalId,approval:raw,actor,connection,readSources,sendExact,assertArmed,journalPath,createJournal=false,now=Date.now}){
+export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerApprovalId,approval:raw,actor,connection,readSources,sendExact,assertArmed,journalPath,createJournal=false,warmupOnly=false,now=Date.now}){
  req(isHybridMultivenueManifest(manifest)&&actor?.publicKey instanceof PublicKey&&manifest.markets.every(m=>m.primary.publisher.equals(actor.publicKey))&&!manifest.allowedOwners.includes(String(actor.publicKey))&&manifest.deployment.authority!==String(actor.publicKey)&&typeof readSources==="function"&&typeof sendExact==="function"&&typeof assertArmed==="function","Explicit oracle dependencies required");
  const approval=parseMultivenueOracleApproval(raw,manifest,manifestSha,ownerApprovalId,now()),coder=candidateMultivenueCoder(idlBytes),program=new Program(JSON.parse(idlBytes.toString()),{});
  const arm=()=>req(now()<approval.expiresAt&&assertArmed()===true,"Oracle disarmed");
@@ -103,7 +103,7 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
    await reconcile();const batch=await readSources();
    req(batch?.sourceRevisionMatched===true&&batch.executionAuthorized===false&&Array.isArray(batch.rows)&&batch.rows.length<=4&&new Set(batch.rows.map(r=>r.mint)).size===batch.rows.length&&batch.rows.every(r=>r.sourceSlot===batch.slot&&r.timestamp===batch.time),"Unverified source batch");
    const settled=await Promise.allSettled(manifest.markets.map(m=>publish(m,batch.rows.find(r=>r.mint===String(m.mint)),pin,signal)));
-   const results=settled.map((x,i)=>x.status==="fulfilled"?x.value:{mint:String(manifest.markets[i].mint),state:"blocked"});
+   const results=settled.map((x,i)=>x.status==="fulfilled"?x.value:{mint:String(manifest.markets[i].mint),state:"blocked",reason:/^[A-Za-z0-9 :_-]{1,100}$/.test(x.reason?.message??"")?x.reason.message:"rpc-or-observation-unavailable"});
    // Poll the same signatures only; confirmation may arrive immediately or in a later tick.
    if(results.some(r=>r.state==="submitted")){
     for(let i=0;i<3;i++){
@@ -111,6 +111,12 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
      if(!db.prepare("SELECT 1 FROM attempts WHERE state='PENDING' LIMIT 1").get())break;
      if(i<2)await new Promise(resolve=>setTimeout(resolve,400));
     }
+   }
+   if(warmupOnly){
+    const feeds=await Promise.all(manifest.markets.map(async m=>{
+      const mint=String(m.mint);try{const s=await state(m,pin.context),a=assessHybridFeed(s.feed,s.now);return {mint,...a,samples:s.feed.len,historySeconds:s.feed.len?Number(b(s.feed.latest.timestamp)-b(s.feed.history[(s.feed.head+64-s.feed.len)%64].timestamp)):0,readyForTrading:false};}catch{return {mint,status:"Unavailable",readyForTrading:false};}
+    }));
+    return {results,feeds,markets:manifest.markets.map(m=>({mint:String(m.mint),evidenceHash:approval.markets.find(p=>p.mint===String(m.mint)).evidenceHash,ready:false})),journal:stats(),executionAuthorized:false};
    }
    return {results,markets:await readiness(pin,results),journal:stats(),executionAuthorized:false};
   }finally{busy=false;}

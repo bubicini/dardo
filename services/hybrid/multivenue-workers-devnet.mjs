@@ -62,7 +62,7 @@ async function main(){
  const word=create?"INITIALIZE_V4_WORKER_JOURNALS":"RUN_V4_DEVNET_WORKERS";
  try{req(await rl.question("Type "+word+": ")===word,"Approval declined");}finally{rl.close();}
  phase="journals";
- const oracle=createMultivenueOracle({manifest,idlBytes:files.idl,manifestSha:hashes.manifest,ownerApprovalId:owner.id,approval:rawOracle,actor:oracleKey,connection,readSources:()=>readReleaseSourceBatch({rpc,pumpGuard,dlmmCapture:{fingerprint:()=>dlmmGuard.check()}}),sendExact:t.sendExact,assertArmed:armed,journalPath:op,createJournal:create});
+ const oracle=createMultivenueOracle({manifest,idlBytes:files.idl,manifestSha:hashes.manifest,ownerApprovalId:owner.id,approval:rawOracle,actor:oracleKey,connection,readSources:()=>readReleaseSourceBatch({rpc,pumpGuard,dlmmCapture:{fingerprint:()=>dlmmGuard.check()},mints:manifest.markets.map(m=>String(m.mint))}),sendExact:t.sendExact,assertArmed:armed,journalPath:op,createJournal:create});
  let keeper;
  try{
   keeper=createHybridMultivenueKeeperExecution({manifest,idlBytes:files.idl,actor:keeperKey.publicKey,signWire:async wire=>{req(armed(),"Keeper disarmed");const tx=VersionedTransaction.deserialize(wire);tx.sign([keeperKey]);return tx.serialize();},connectionFor:t.connectionFor,sendExact:t.sendExact,assertArmed:armed,approval,journalPath:kp,createJournal:create});
