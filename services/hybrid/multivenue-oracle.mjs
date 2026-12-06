@@ -1,6 +1,7 @@
 // Explicit bounded publisher. Mainnet reads only; signer/transport exclusively Devnet.
 import {readClockBatch} from "./clock-batch.mjs";
 import {observationCadence,oracleSendOutcome} from "./v4-cadence.mjs";
+import {assertWarmupPermit,validateWarmupPermit} from "./v4-local-warmup.mjs";
 import {oracleMarketScope,scopeOracleHealth} from "./v4-single-market-scope.mjs";
 import {DatabaseSync} from "node:sqlite";
 import {lstatSync,openSync,closeSync,constants} from "node:fs";
@@ -24,17 +25,25 @@ function privateJournal(path,create){
  const s=lstatSync(path);req(s.isFile()&&(s.mode&0o077)===0&&(uid===undefined||s.uid===uid),"Private oracle journal required");
  return new DatabaseSync(path);
 }
-export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerApprovalId,approval:raw,actor,connection,readSources,sendExact,assertArmed,journalPath,createJournal=false,warmupOnly=false,recoverNonexecuted=false,now=Date.now}){
+export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerApprovalId,approval:raw,actor,connection,readSources,sendExact,assertArmed,journalPath,createJournal=false,warmupOnly=false,recoverNonexecuted=false,localWarmup=null,now=Date.now}){
  req(isHybridMultivenueManifest(manifest)&&actor?.publicKey instanceof PublicKey&&manifest.markets.every(m=>m.primary.publisher.equals(actor.publicKey))&&!manifest.allowedOwners.includes(String(actor.publicKey))&&manifest.deployment.authority!==String(actor.publicKey)&&typeof readSources==="function"&&typeof sendExact==="function"&&typeof assertArmed==="function","Explicit oracle dependencies required");
  const approval=parseMultivenueOracleApproval(raw,manifest,manifestSha,ownerApprovalId,now()),coder=candidateMultivenueCoder(idlBytes),program=new Program(JSON.parse(idlBytes.toString()),{});
  const activeMarkets=oracleMarketScope(manifest,approval);
- const arm=()=>req(now()<approval.expiresAt&&assertArmed()===true,"Oracle disarmed");
+ const hashApproval=a=>sha256(JSON.stringify({approval:a,actor:String(actor.publicKey),deployment:manifest.deployment}));
+ let priorApproval=null,policy=hashApproval(approval);
+ if(localWarmup){
+  req(warmupOnly===true&&createJournal===false&&JSON.stringify(raw)===JSON.stringify(localWarmup.permit?.approval),"Local warmup cannot authorize trading");
+  priorApproval=parseMultivenueOracleApproval(localWarmup.previous,manifest,manifestSha,ownerApprovalId,localWarmup.previous.expiresAt-1);
+  policy=hashApproval(priorApproval);validateWarmupPermit(localWarmup.permit,priorApproval,policy,now());
+ }
+ const arm=()=>{req(now()<approval.expiresAt&&assertArmed()===true,"Oracle disarmed");if(localWarmup)assertWarmupPermit(db,localWarmup.permit,priorApproval,policy,now());};
  if(createJournal)arm();
- const db=privateJournal(journalPath,createJournal),policy=sha256(JSON.stringify({approval,actor:String(actor.publicKey),deployment:manifest.deployment}));
+ const db=privateJournal(journalPath,createJournal);
  try{
   db.exec("PRAGMA busy_timeout=1000; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;");
   if(createJournal){db.exec("CREATE TABLE config(hash TEXT NOT NULL); CREATE TABLE attempts(signature TEXT PRIMARY KEY,mint TEXT NOT NULL,sequence TEXT NOT NULL,sourceSlot TEXT NOT NULL,context INTEGER NOT NULL,height INTEGER NOT NULL,fee INTEGER NOT NULL,state TEXT NOT NULL CHECK(state IN ('PENDING','CONFIRMED','FINALIZED','FAILED'))); CREATE UNIQUE INDEX one_pending_mint ON attempts(mint) WHERE state='PENDING';");db.prepare("INSERT INTO config VALUES(?)").run(policy);}
   req(db.prepare("SELECT hash FROM config").get()?.hash===policy,"Oracle journal approval mismatch");
+  if(localWarmup)assertWarmupPermit(db,localWarmup.permit,priorApproval,policy,now());
   db.exec("CREATE TABLE IF NOT EXISTS nonexecuted(signature TEXT PRIMARY KEY, reason TEXT NOT NULL CHECK(reason IN ('expired','finalized-error')), finalized_slot INTEGER NOT NULL, finalized_height INTEGER NOT NULL);");
  }catch(e){db.close();throw e;}
  const atomic=fn=>{db.exec("BEGIN IMMEDIATE");try{const v=fn();db.exec("COMMIT");return v;}catch(e){db.exec("ROLLBACK");throw e;}};
@@ -66,7 +75,10 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
   const rr=await connection.getSignatureStatuses([r.signature],{searchTransactionHistory:true});
   req(safe(rr?.context?.slot)&&rr.context.slot>=root&&rr.value.length===1,"Oracle reconciliation context");
   const status=rr.value[0];let reason;
-  if(status===null&&height>r.height)reason="expired";
+  if(status===null&&height>r.height){
+   const receipt=await connection.getTransaction(r.signature,{commitment:"finalized",maxSupportedTransactionVersion:0});
+   req(receipt===null,"Oracle transaction receipt exists");reason="expired";
+  }
   else if(status?.confirmationStatus==="finalized"&&status.confirmations===null&&status.err!==null&&safe(status.slot)&&status.slot>=r.context&&root>=status.slot){
    const receipt=await connection.getTransaction(r.signature,{commitment:"finalized",maxSupportedTransactionVersion:0});
    req(receipt?.meta?.err!=null&&receipt.slot===status.slot&&receipt.transaction.signatures[0]===r.signature&&safe(receipt.meta.fee)&&receipt.meta.fee<=r.fee,"Oracle failed receipt mismatch");
@@ -164,12 +176,15 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
    }
    if(warmupOnly){
     const feeds=await Promise.all(activeMarkets.map(async m=>{
-      const mint=String(m.mint);try{const s=await state(m,pin.context),a=assessHybridFeed(s.feed,s.now);return {mint,...a,samples:s.feed.len,historySeconds:s.feed.len?Number(b(s.feed.latest.timestamp)-b(s.feed.history[(s.feed.head+64-s.feed.len)%64].timestamp)):0,readyForTrading:false};}catch{return {mint,status:"Unavailable",readyForTrading:false};}
+      const mint=String(m.mint);try{const s=await state(m,pin.context),a=assessHybridFeed(s.feed,s.now);return {mint,...a,samples:s.feed.len,historySeconds:s.feed.len?Number(b(s.feed.latest.timestamp)-b(s.feed.history[(s.feed.head+64-s.feed.len)%64].timestamp)):0,latestAgeSeconds:String(s.now-b(s.feed.latest.timestamp)),lastIntent:latest(mint)?.state??null,readyForTrading:false};}catch{return {mint,status:"Unavailable",readyForTrading:false};}
     }));
     return {results,feeds,markets:manifest.markets.map(m=>({mint:String(m.mint),evidenceHash:approval.markets.find(p=>p.mint===String(m.mint)).evidenceHash,ready:false})),journal:stats(),executionAuthorized:false};
    }
    const publishedMillis=now()-started,markets=scopeOracleHealth(manifest,approval,await readiness(pin,results));
    return {results,markets,journal:stats(),timing:{sourceMillis,publishedMillis,readinessMillis:now()-started-publishedMillis},executionAuthorized:false};
   }finally{busy=false;}
+ },async reconcileLocalWarmup(){
+  req(localWarmup&&warmupOnly&&!busy,"Local warmup reconciliation only");busy=true;
+  try{await reconcile();return {journal:stats(),unresolved:db.prepare("SELECT count(*) n FROM attempts WHERE state IN ('PENDING','CONFIRMED','FAILED') AND signature NOT IN (SELECT signature FROM nonexecuted)").get().n,executionAuthorized:false};}finally{busy=false;}
  },close(){req(!busy,"Oracle busy");db.close();}});
 }

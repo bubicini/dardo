@@ -43,12 +43,13 @@ def locked(stage):
         raise
 
 def main():
-    require(sys.platform=='darwin' and len(sys.argv)==2 and sys.stdin.isatty() and not os.environ.get('CODESPACES') and not os.environ.get('VERCEL'),'Run on local Mac only')
+    require(sys.platform=='darwin' and (len(sys.argv)==2 or (len(sys.argv)==3 and sys.argv[2]=='--warmup-plan')) and sys.stdin.isatty() and not os.environ.get('CODESPACES') and not os.environ.get('VERCEL'),'Run on local Mac only')
+    warmup_plan=len(sys.argv)==3
     stage,root=stage_path(Path.home(),sys.argv[1])
     fd=locked(stage)
     try:
         cwd=Path(__file__).resolve().parent.parent
-        env={'PATH':os.environ['PATH'],'HOME':str(Path.home()),'DARDO_HELIUS_BUDGET_DB':str(stage/'helius.sqlite')}
+        env={'PATH':os.environ['PATH'],'HOME':str(Path.home()),'DARDO_HELIUS_BUDGET_DB':str(stage/'helius.sqlite'),'DARDO_V4_STAGE_LOCK_FD':str(fd)}
         def run(name,*args):
             subprocess.run(['node','--experimental-strip-types',str(cwd/'scripts'/name),*map(str,args)],cwd=cwd,env=env,check=True,pass_fds=(fd,))
         run('hybrid-v4-mac-audit.mjs',stage)
@@ -62,6 +63,9 @@ def main():
             key=getpass.getpass('Existing Helius API key (hidden, never saved): ').strip()
         require(1<=len(key)<=256 and not any(c.isspace() for c in key),'Invalid Helius API key')
         env['HELIUS_API_KEY']=key
+        if warmup_plan:
+            run('hybrid-v4-mac-warmup-plan.mjs',root)
+            return 0
         run('hybrid-v4-expired-oracle-recovery.mjs',root,'--apply')
         run('hybrid-multivenue-renewal-check.mjs',root,'--recovery-read-only')
         print('DARDO_V4_MAC_RECOVERY_INSPECTED executionAuthorized=false liveCustodyInstalled=false')
