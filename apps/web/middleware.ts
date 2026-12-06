@@ -1,25 +1,10 @@
-import { NextResponse, type NextRequest } from "next/server";
-
-export function middleware(request: NextRequest) {
-  const nonce = crypto.randomUUID().replaceAll("-", "");
-  const development = process.env.NODE_ENV === "development";
-  const policy = [
-    "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}'${development ? " 'unsafe-eval'" : ""}`,
-    "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data:",
-    "connect-src 'self' http://127.0.0.1:3899",
-    "object-src 'none'",
-    "base-uri 'none'",
-    "frame-ancestors 'none'",
-    "form-action 'self'",
-  ].join("; ");
-
-  const headers = new Headers(request.headers);
-  headers.set("Content-Security-Policy", policy);
-  const response = NextResponse.next({ request: { headers } });
-  response.headers.set("Content-Security-Policy", policy);
-  return response;
+import {NextResponse,type NextRequest} from "next/server";
+export function middleware(request:NextRequest){
+ const pathname=request.nextUrl.pathname;
+ if(pathname.startsWith("/api/")&&(!["/api/alpha/catalog","/api/alpha/candles"].includes(pathname)||!["GET","HEAD"].includes(request.method)))return new NextResponse(null,{status:404});
+ const nonce=crypto.randomUUID().replaceAll("-","");
+ const policy=["default-src 'self'",`script-src 'self' 'nonce-${nonce}'${process.env.NODE_ENV==="development"?" 'unsafe-eval'":""}`,"style-src 'self' 'unsafe-inline'","img-src 'self' data:","connect-src 'self'","object-src 'none'","base-uri 'none'","frame-ancestors 'none'","form-action 'self'"].join("; ");
+ const headers=new Headers(request.headers);headers.set("Content-Security-Policy",policy);
+ const response=NextResponse.next({request:{headers}});response.headers.set("Content-Security-Policy",policy);return response;
 }
-
-export const config = { matcher: ["/", "/inspect", "/preview"] };
+export const config={matcher:["/","/api/:path*"]};
