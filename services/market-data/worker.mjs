@@ -104,7 +104,7 @@ async function main() {
 
   const store = storeAt(shadow ? ":memory:" : path);
   const file = shadow ? env.DARDO_SOURCE_SHADOW_PINS : pathToPins;
-  const dataGovernor=env.DARDO_V4_READONLY_DATA==="1"&&governor?{take:(method,params,priority)=>governor.take(method,params,Math.max(2,priority??2))}:governor;
+  const dataGovernor=env.DARDO_V4_READONLY_DATA==="1"&&governor?{take:(method,params,priority)=>governor.take(method,params,Math.max(2,priority??2),env.DARDO_V4_RPC_PACING==="1"?12:32)}:governor;
   const rpc = env.HELIUS_API_KEY && governor && file ? mainnetRead(env.HELIUS_API_KEY, dataGovernor) : null;
   const pins = rpc ? JSON.parse(readFileSync(file, "utf8")) : null;
   let server;
