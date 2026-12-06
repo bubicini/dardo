@@ -88,5 +88,5 @@ function openSubmission({path,create=false,approval,allowedOwners,deploymentPin,
   }
   return publicRow(row);
  }
- return Object.freeze({assertReady,submitReviewed,receipt,pending:owner=>{req(owners.has(owner),"Owner receipt scope");const row=pending(owner);return row?publicRow(row):null;},close:()=>db.close()});
+ return Object.freeze({assertReady,submitReviewed,receipt,hasReceipt:(owner,id)=>{req(owners.has(owner)&&hex(id,48),"Owner receipt scope");return Boolean(db.prepare("SELECT 1 FROM receipts WHERE review=?").get(id));},pending:owner=>{req(owners.has(owner),"Owner receipt scope");const row=pending(owner);return row?publicRow(row):null;},close:()=>db.close()});
 }
