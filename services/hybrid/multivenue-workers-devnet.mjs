@@ -85,10 +85,13 @@ async function main(){
   const keeperHealth=new Map(),rents=new Map(await Promise.all(hybridRentSizes.map(async n=>[n,BigInt(await connection.getMinimumBalanceForRentExemption(n,"confirmed"))])));
   write("oracle",empty);write("keeper",empty);
   const runOracle=async()=>{while(armed()){
-   const start=Date.now();
-   try{const r=await oracle.tick({signal:AbortSignal.any([abort.signal,AbortSignal.timeout(18000)])});write("oracle",r.markets);log("DARDO_V4_ORACLE_TICK",r);}
+   const start=Date.now();let recovery=true;
+   try{const r=await oracle.tick({signal:AbortSignal.any([abort.signal,AbortSignal.timeout(18000)])});write("oracle",r.markets);log("DARDO_V4_ORACLE_TICK",r);recovery=r.results.some(x=>x.state!=="submitted");}
    catch(e){write("oracle",empty);log("DARDO_V4_ORACLE_BLOCKED",{reason:"source-or-publish-unavailable"});if(!armed())break;}
-   if(armed())await pause(Math.max(250,5000-(Date.now()-start)));
+   // Aim inside the on-chain 5–10s interval, not exactly at its lower edge.
+   // Early source snapshots, pending intents and local denials get an earlier
+   // fresh read; publish still checks source timestamp, slot and journal.
+   if(armed())await pause(Math.max(1000,(recovery?2500:6500)-(Date.now()-start)));
   }};
   const runKeeper=async()=>{while(armed()){
    try{
