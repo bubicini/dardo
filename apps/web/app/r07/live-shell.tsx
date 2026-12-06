@@ -311,7 +311,7 @@ export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnl
           health={hybridMode ? (hybridSnapshot?.oracleStatus ?? (hybridExecution ? "Data unavailable" : "Private review")) : watchOnly ? "Watch only" : health} watchOnly={watchOnly}
           hybridMode={hybridMode} hybridTicket={hybridMode ? <HybridReviewTicket active={view==="trade"} onMarket={setHybridInventory} marketLabel={marketLabel} entryLabel={price=>marketLevelText(price,capBasis)} allowExecution={hybridExecution} key={terminal.mint} mint={terminal.mint} session={wallet.session} assertCurrent={wallet.assertCurrent} connect={() => setPicking(true)} disabled={terminal.busy || terminal.pending || wallet.switching} /> : undefined}
           picker={{ active: view === "trade", market, markets, onSelect: selectMarket, onResolve: catalog.resolve, lookup: catalog.lookup }}
-          nativeChart={<NativeChart key={market.mint} mint={market.mint ?? executionMint} active={view === "trade"} overlays={overlays} marks={state?.oracleMarks} markStatus={stale ? "Stale" : state?.oracle.status} />}
+          nativeChart={<NativeChart key={market.mint} referencePool={hybridExecution?nativeMarket?.pool:undefined} mint={market.mint ?? executionMint} active={view === "trade"} overlays={overlays} marks={state?.oracleMarks} markStatus={stale ? "Stale" : state?.oracle.status} />}
           chart={{ active: view === "trade", market, candles: [], depthRows: [],
             liveDepth: usableMark ? compactSol(state.oracle.depth) : "Unavailable", onRisk: () => navigate("risk") }}
           positions={{ live: { rows: positions, stale, empty: !owner ? "Connect a wallet to view positions" :
