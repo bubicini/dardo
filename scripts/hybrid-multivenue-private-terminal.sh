@@ -3,7 +3,7 @@ set -euo pipefail
 set +x
 umask 077
 cd "$(git rev-parse --show-toplevel)"
-[[ $# -eq 0 || ( $# -eq 1 && "$1" == --renew ) ]]
+[[ $# -eq 0 || ( $# -eq 1 && "${1:-}" == --renew ) ]]
 test "${CODESPACES:-}" = true
 [[ "${CODESPACE_NAME:-}" =~ ^[a-z0-9-]+$ ]]
 test "${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-}" = app.github.dev
