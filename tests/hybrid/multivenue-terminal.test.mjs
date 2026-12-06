@@ -24,12 +24,25 @@ test("readiness is bound to both workers, exact policy, manifest and fresh times
  now=120000;rows.oracle.at=now;rows.keeper.at=now;assert.equal(ready(mint,evidenceHash),false);
  now=119999;rows.oracle.at=now;rows.keeper.at=now;assert.equal(ready(mint,evidenceHash),true);
 });
-test("wallet review rejects reduced or substituted absolute reserve before signing",async()=>{
- const body={owner,mint,side:"long",margin:String(S/100n),leverage:100,vaultProfitReserve:String(2n*S)};
- const correct={...body,profitCap:body.vaultProfitReserve,legs:[{kind:"vault",coClose:false,side:body.side,margin:body.margin,leverage:100,notional:String(S),profitCap:body.vaultProfitReserve}]};
- let review=correct;
- const client=createHybridReviewClient({connectedOwner:()=>owner,now:()=>1000,fetcher:async()=>Response.json({ok:true,result:{review,executionAuthorized:false,id:"a".repeat(48),digest:"b".repeat(64),unsignedWire:"AAAA",expiresAt:20000}})});
+test("wallet review accepts complete absolute reserve terms and rejects substitutions before signing",async()=>{
+ const body={owner,mint,side:"long",margin:String(S/100n),leverage:100,limitPrice:m.mark,allowPair:false,allowVault:true,vaultProfitReserve:String(2n*S),minProfitCap:String(2n*S),minMatchedNotional:"0",maxTotalOpenFee:"600000"};
+ const openingFees="600000",rent="1305525",networkFeeBudget="20000",networkFee="5000";
+ const correct={owner,mint,side:body.side,margin:body.margin,leverage:body.leverage,limitPrice:body.limitPrice,profitCap:body.vaultProfitReserve,openingFees,rent,networkFeeBudget,maxWalletDebit:String(BigInt(body.margin)+BigInt(openingFees)+BigInt(rent)+BigInt(networkFeeBudget)),legs:[{kind:"vault",coClose:false,side:body.side,margin:body.margin,leverage:body.leverage,notional:String(S),profitCap:body.vaultProfitReserve}]};
+ let review=correct,fee=networkFee;
+ const client=createHybridReviewClient({connectedOwner:()=>owner,now:()=>1000,fetcher:async()=>Response.json({ok:true,result:{review,networkFee:fee,executionAuthorized:false,id:"a".repeat(48),digest:"b".repeat(64),unsignedWire:"AAAA",expiresAt:20000}})});
  assert.equal((await client.prepare(body)).review.profitCap,body.vaultProfitReserve);
- review={...correct,profitCap:String(S)};await assert.rejects(client.prepare(body),/Absolute reserve review changed/);
- review={...correct,legs:[{...correct.legs[0],kind:"pair"}]};await assert.rejects(client.prepare(body),/Absolute reserve review changed/);
+ for(const patch of [
+  {profitCap:String(S)},
+  {legs:[{...correct.legs[0],kind:"pair"}]},
+  {limitPrice:String(BigInt(body.limitPrice)+1n)},
+  {openingFees:"600001"},
+  {maxWalletDebit:String(BigInt(correct.maxWalletDebit)+1n)},
+  {rent:undefined},
+  {legs:[{...correct.legs[0],notional:String(S-1n)}]},
+  {legs:[{...correct.legs[0],profitCap:String(S)}]}
+ ]){
+  review={...correct,...patch};await assert.rejects(client.prepare(body),/Absolute reserve review changed/);
+ }
+ review=correct;fee="20001";await assert.rejects(client.prepare(body),/Absolute reserve review changed/);
+ fee=networkFee;assert.equal((await client.prepare(body)).review.maxWalletDebit,correct.maxWalletDebit);
 });
