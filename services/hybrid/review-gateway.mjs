@@ -1,6 +1,7 @@
 // H4.2a server-side review boundary. Deliberately no submission method,
 // no public HTTP endpoint, no private keys, no environment-based auto-enable.
 import {createHash,createPublicKey,randomBytes,verify} from "node:crypto";
+import {matchesReviewedWalletMessage} from "./v4-wallet-message.mjs";
 import {PublicKey,ComputeBudgetProgram,Transaction,VersionedTransaction,PACKET_DATA_SIZE} from "@solana/web3.js";
 import {HYBRID_PROGRAM_ID,hybridPairAddress} from "../../packages/sdk/hybrid.ts";
 import {splitPair} from "../../packages/sdk/hybrid-math.ts";
@@ -115,15 +116,16 @@ function compile(owner,blockhash,plan,priority=0){
  req(msg.header.numRequiredSignatures===1&&eq(msg.accountKeys[0],owner)&&unsigned.length<=PACKET_DATA_SIZE,"Invalid reviewed packet");
  return {message:msg,unsigned:Buffer.from(unsigned),bytes:Buffer.from(msg.serialize())};
 }
-function decodeSigned(wire,expected,owner){
+function decodeSigned(wire,expected,owner,priority=0){
  req(typeof wire==="string"&&wire.length<=4*Math.ceil(PACKET_DATA_SIZE/3),"Invalid signed packet");
  const bytes=Buffer.from(wire,"base64");
  req(bytes.length>0&&bytes.length<=PACKET_DATA_SIZE&&bytes.toString("base64")===wire,"Invalid signed packet");
  const tx=VersionedTransaction.deserialize(bytes),message=tx.message;
  req(message.version==="legacy"&&Buffer.from(tx.serialize()).equals(bytes)&&message.header.numRequiredSignatures===1&&tx.signatures.length===1&&eq(message.accountKeys[0],owner),"Invalid signed packet");
- req(Buffer.from(message.serialize()).equals(expected),"Reviewed message changed");
+ const actual=Buffer.from(message.serialize());
+ req(matchesReviewedWalletMessage(expected,actual,priority),"Reviewed message changed");
  const pub=createPublicKey({key:Buffer.concat([Buffer.from("302a300506032b6570032100","hex"),owner.toBuffer()]),format:"der",type:"spki"});
- req(verify(null,expected,pub,Buffer.from(tx.signatures[0])),"Invalid wallet signature");
+ req(verify(null,actual,pub,Buffer.from(tx.signatures[0])),"Invalid wallet signature");
  return tx;
 }
 async function fee(connection,message,context,budget=FEE_BUDGET){
@@ -234,7 +236,7 @@ function gateway({connection,readSnapshot,deploymentPin,now=Date.now,submitRevie
   reviews.delete(body.id);
   req(x.execute===execute,"Review purpose mismatch");
   req(body.digest===x.digest,"Review digest mismatch");
-  const tx=decodeSigned(body.signedWire,x.bytes,x.r.owner);
+  const tx=decodeSigned(body.signedWire,x.bytes,x.r.owner,release===4&&execute?x.priority:0);
   // Finalized deployment read need not be ahead of a confirmed quote;
   // the confirmed financial snapshot must be at or beyond both contexts.
   const deployment=await verifyPin(connection,pin);
@@ -251,14 +253,16 @@ function gateway({connection,readSnapshot,deploymentPin,now=Date.now,submitRevie
   const settlementEstimate=({mark,pnl,closeFee,payout,reason,...fixed})=>fixed;
   const sameDescription=release===4&&execute&&x.r.action==="close-position"?json(settlementEstimate(freshDescription))===json(settlementEstimate(JSON.parse(x.description))):json(freshDescription)===x.description;
   req(rebuilt.bytes.equals(x.bytes)&&sameDescription,"Route changed: review again");
-  req(await fee(connection,rebuilt.message,s.context,x.feeBudget)===x.networkFee,"Network fee changed");
+  const signedFee=await fee(connection,tx.message,s.context,x.feeBudget);
+ const exactMessage=Buffer.from(tx.message.serialize()).equals(x.bytes);
+ req(exactMessage?signedFee===x.networkFee:release===4&&execute&&signedFee<=x.networkFee,"Network fee changed");
   const sim=await connection.simulateTransaction(tx,{sigVerify:true,replaceRecentBlockhash:false,commitment:"confirmed",minContextSlot:s.context});
   req(safeSlot(sim.context.slot)&&sim.context.slot>=s.context&&sim.value.err===null&&safeSlot(sim.value.unitsConsumed)&&sim.value.unitsConsumed>0&&sim.value.unitsConsumed<=COMPUTE_UNITS,"Signed simulation rejected");
   req(now()<x.deadline,"Review expired");
   if(execute){
    req(submitReviewed,"Submission disabled");
    checkOpening(s,x.r,execute);
-   const receipt=await submitReviewed({opensExposure:!x.r.action||x.r.action==="place-order",...(release===4?{evidenceHash:s.riskV2.evidenceHash}:{}),owner:x.r.owner.toBase58(),mint:x.r.mint.toBase58(),reviewId:body.id,digest:x.digest,wire:Uint8Array.from(tx.serialize()),signature:Uint8Array.from(tx.signatures[0]),context:sim.context.slot,lastValidBlockHeight:x.lastValidBlockHeight,deadline:x.deadline,networkFee:Number(x.networkFee),connection,pin});
+   const receipt=await submitReviewed({opensExposure:!x.r.action||x.r.action==="place-order",...(release===4?{evidenceHash:s.riskV2.evidenceHash}:{}),owner:x.r.owner.toBase58(),mint:x.r.mint.toBase58(),reviewId:body.id,digest:x.digest,wire:Uint8Array.from(tx.serialize()),signature:Uint8Array.from(tx.signatures[0]),context:sim.context.slot,lastValidBlockHeight:x.lastValidBlockHeight,deadline:x.deadline,networkFee:Number(signedFee),connection,pin});
    return {validated:true,reviewId:body.id,context:sim.context.slot,unitsConsumed:sim.value.unitsConsumed,executionAuthorized:false,receipt};
   }
   return {validated:true,reviewId:body.id,context:sim.context.slot,unitsConsumed:sim.value.unitsConsumed,executionAuthorized:false};
