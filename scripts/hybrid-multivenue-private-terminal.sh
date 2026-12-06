@@ -36,8 +36,8 @@ elif [[ "${1:-}" == --renew ]]; then
 else
  node --experimental-strip-types services/hybrid/multivenue-operational-prepare.mjs
 fi
-# Both services share the same private configuration and governor. Stop both
-# on supervisor exit; no detached background processes or restart loops.
+# Services share the governor. A chart/frontend failure must not stop the
+# protective workers during an active execution lease. No restart loops.
 worker="" web="" data=""
 cleanup(){ trap - EXIT INT TERM; for p in "$worker" "$web" "$data"; do if [[ -n "$p" ]]; then kill -TERM -- "-$p" 2>/dev/null || true; fi; done; for p in "$worker" "$web" "$data"; do if [[ -n "$p" ]]; then wait "$p" 2>/dev/null || true; fi; done; }
 trap cleanup EXIT
@@ -49,4 +49,4 @@ if [[ "${1:-}" != --review ]]; then
 fi
 setsid corepack pnpm --filter @adaptive-perps/web dev --hostname 127.0.0.1 --port 3000 & web=$!
 printf 'DARDO_V4_PRIVATE_TERMINAL origin=%s\n' "$DARDO_HYBRID_ORIGIN"
-if [[ -n "$worker" ]]; then wait -n "$worker" "$web" "$data"; else wait -n "$web" "$data"; fi
+if [[ -n "$worker" ]]; then wait "$worker"; else wait -n "$web" "$data"; fi
