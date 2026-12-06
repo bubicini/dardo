@@ -38,7 +38,7 @@ export function createHybridReviewClient({fetcher=globalThis.fetch,now=Date.now,
  const receiptStates=["PENDING","PENDING_UNKNOWN","EXPIRED_UNRESOLVED","FINALIZED_OK","FINALIZED_ERR"];
  function validReceipt(r,owner,id){return r&&r.owner===owner&&key(r.mint)&&isHex(r.reviewId,48)&&(!id||r.reviewId===id)&&typeof r.signature==="string"&&/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(r.signature)&&receiptStates.includes(r.state)&&(!r.state.startsWith("FINALIZED_")||(Number.isSafeInteger(r.slot)&&r.slot>=0));}
  async function call(action,body){
-  const response=await fetcher("/api/hybrid/review/"+action,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
+  const response=await fetcher("/api/hybrid/review/"+action,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"content-type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(action==="submit"?45000:20000)});
   if(!response.ok)throw Error("Review unavailable; request a new review");
   const data=await response.json();
   if(data?.ok!==true||data.result?.executionAuthorized!==false)throw Error("Unexpected execution mode");
