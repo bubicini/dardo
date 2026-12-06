@@ -18,6 +18,6 @@ mkdir -p .dardo-data
 exec 9> .dardo-data/release-native-discovery.lock
 flock -n 9
 node --experimental-strip-types services/market-data/release-native-discovery.mjs --discover
-node services/market-data/release-catalog-review.mjs .dardo-data/release-native-477469907.sqlite
+node services/market-data/release-catalog-review.mjs .dardo-data/release-native-477469907.sqlite --strict-native
 node services/market-data/release-coherence-review.mjs .dardo-data/release-native-477469907.sqlite
 echo DARDO_RELEASE_NATIVE_REVIEW_COMPLETE
