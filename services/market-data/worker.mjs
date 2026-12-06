@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { configuredGovernor } from "./governor.mjs";
 import { v4CatalogGovernor } from "./v4-pilot-budget.mjs";
 import { finitePilotCatalogAllowed } from "./v4-finite-credit.mjs";
-import { boundedNativeRefreshGovernor, refreshNativeMarkets } from "./native-pilot-refresh.mjs";
+import { assertNativeRefreshScope, nativeWorkerExecutionMints, boundedNativeRefreshGovernor, refreshNativeMarkets } from "./native-pilot-refresh.mjs";
 import { readSolUsd } from "./native-usd.mjs";
 import { historicalUsdStep } from "./historical-usd.mjs";
 import { compatibility, mainnetRead, sourceEngine } from "./source.mjs";
@@ -15,7 +15,9 @@ import { TROLL, asAddress } from "./wire.mjs";
 import { catalogInventoryStep, readPairs, fromMint, reviewedInventoryRevision } from "./inventory.mjs";
 
 const env = process.env;
-const configured = new Set(executionMints(env.DARDO_EXECUTION_MINTS));
+const mode = process.argv[2] ?? "serve";
+const nativeRefresh=mode==="native-refresh";
+const configured = new Set(nativeWorkerExecutionMints(mode,env.DARDO_EXECUTION_MINTS,executionMints));
 const partialCandidate=env.DARDO_PARTIAL_RECEIPT_CHART==="1" && env.DARDO_PRIVATE_RPC==="1";
 // Catalog hints are never execution permissions. Resolve independently from the on-chain migration proof.
 const browseSeeds=partialCandidate?[...new Set((env.DARDO_CATALOG_MINTS??"").split(",").map(x=>x.trim()).filter(Boolean))]:[];
@@ -23,12 +25,10 @@ if(browseSeeds.length>12||!browseSeeds.every(asAddress))throw Error("invalid-cat
 const browse=new Set(browseSeeds);
 const path = partialCandidate ? ".dardo-data/gate6g-partial-477469907.sqlite" : env.DARDO_MARKET_DB || ".dardo-data/markets.sqlite";
 const port = Number(env.DARDO_MARKET_DATA_PORT || 3180);
-const mode = process.argv[2] ?? "serve";
-const nativeRefresh=mode==="native-refresh";
 const pathToPins = env.DARDO_SOURCE_PINS;
 const shadow = mode === "shadow";
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
-const messages = new Set(["unapproved-program-revision", "source-elf-mismatch", "source-elf-changed", "credit_budget",
+const messages = new Set(["invalid-native-refresh-scope","native-refresh-execution-configured","native-refresh-lock-required","native-refresh-budget-unconfigured","native-refresh-mint-scope","invalid-catalog-seeds","configuration","unapproved-program-revision", "source-elf-mismatch", "source-elf-changed", "credit_budget",
   "rpc-response-too-large", "source-elf-size", "stale-compatibility-context", "invalid-deployment-slot", "invalid-account-encoding", "rpc-envelope", "mainnet-rpc-rejected", "rate_budget",
   "rpc-circuit-open", "mainnet-rpc-http-401", "mainnet-rpc-http-403", "mainnet-rpc-http-429", "mainnet-rpc-http-503",
   "mainnet-rpc-transport", "wrong-mainnet-genesis", "missing-finalized-receipt", "historical-program-revision-unverified", "history-anchor-unavailable",
@@ -106,7 +106,7 @@ async function main() {
     return;
   }
 
-  if(nativeRefresh&&!(partialCandidate&&env.DARDO_V4_READONLY_DATA==="1"&&env.DARDO_NATIVE_REFRESH_LOCKED==="1"&&browseSeeds.length===3&&configured.size===0&&governor&&!env.DARDO_HYBRID_EXECUTION&&!env.DARDO_V4_FINITE_PILOT&&!env.DARDO_V4_PILOT_CACHE_ONLY))throw Error("invalid-native-refresh-scope");
+  if(nativeRefresh)assertNativeRefreshScope({env,partialCandidate,browseSeeds,configured,governor});
   const store = storeAt(shadow ? ":memory:" : path);
   const file = shadow ? env.DARDO_SOURCE_SHADOW_PINS : pathToPins;
   const baseDataGovernor=env.DARDO_V4_READONLY_DATA==="1"&&governor?v4CatalogGovernor(governor,{execution:env.DARDO_V4_RPC_PACING==="1"}):governor;

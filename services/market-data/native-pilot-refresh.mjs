@@ -32,3 +32,18 @@ export async function refreshNativeMarkets({source,store,mints,budget}){
  }
  return {rows,budget:budget.report(),executionAuthorized:false};
 }
+
+// The SDK supplies DEFAULT_MINT even for an empty operator list. Maintenance
+// has no execution consumers and must not inherit that implicit default.
+export function nativeWorkerExecutionMints(mode,value,resolve){
+ if(mode!=="native-refresh")return resolve(value);
+ req(!value,"native-refresh-execution-configured");
+ return [];
+}
+export function assertNativeRefreshScope({env,partialCandidate,browseSeeds,configured,governor}){
+ req(partialCandidate&&env.DARDO_V4_READONLY_DATA==="1"&&!env.DARDO_HYBRID_EXECUTION&&!env.DARDO_V4_FINITE_PILOT&&!env.DARDO_V4_PILOT_CACHE_ONLY,"invalid-native-refresh-scope");
+ req(env.DARDO_NATIVE_REFRESH_LOCKED==="1","native-refresh-lock-required");
+ req(!env.DARDO_EXECUTION_MINTS&&configured.size===0,"native-refresh-execution-configured");
+ req(Array.isArray(browseSeeds)&&browseSeeds.length===3&&new Set(browseSeeds).size===3,"native-refresh-mint-scope");
+ req(governor&&typeof governor.take==="function","native-refresh-budget-unconfigured");
+}
