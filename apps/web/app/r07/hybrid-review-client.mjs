@@ -39,7 +39,7 @@ export function createHybridReviewClient({fetcher=globalThis.fetch,now=Date.now,
  function validReceipt(r,owner,id){return r&&r.owner===owner&&key(r.mint)&&isHex(r.reviewId,48)&&(!id||r.reviewId===id)&&typeof r.signature==="string"&&/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(r.signature)&&receiptStates.includes(r.state)&&(!r.state.startsWith("FINALIZED_")||(Number.isSafeInteger(r.slot)&&r.slot>=0));}
  async function call(action,body){
   const response=await fetcher("/api/hybrid/review/"+action,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"content-type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(action==="submit"?45000:20000)});
-  if(!response.ok)throw Error("Review unavailable; request a new review");
+  if(!response.ok){if(action==="submit"&&response.status===409){const failure=await response.json();if(failure?.ok===false&&failure.code==="PRE_SEND_REJECTED"){const e=Error("Market or review changed. No transaction sent.");e.code="PRE_SEND_REJECTED";throw e;}}throw Error("Review unavailable; request a new review");}
   const data=await response.json();
   if(data?.ok!==true||data.result?.executionAuthorized!==false)throw Error("Unexpected execution mode");
   return data.result;
@@ -112,7 +112,7 @@ export function createHybridReviewClient({fetcher=globalThis.fetch,now=Date.now,
    unresolved={owner:r.review.owner,id:r.id};
    let result;
    try{result=await call("submit",{id:r.id,digest:r.digest,signedWire,acceptExecution:true,acceptCoClose:acceptCoClose===true});}
-   catch{throw Error("Submission outcome unknown; reconcile the reviewed transaction before continuing");}
+   catch(e){if(e?.code==="PRE_SEND_REJECTED"){unresolved=null;throw e;}throw Error("Submission outcome unknown; reconcile the reviewed transaction before continuing");}
    if(generation!==epoch||connectedOwner()!==r.review.owner)throw Error("Wallet changed; reconcile submission with original wallet");
    if(result.validated!==true||result.reviewId!==r.id||!validReceipt(result.receipt,r.review.owner,r.id)||result.receipt.mint!==r.review.mint)throw Error("Submission outcome unknown; reconcile the reviewed transaction before continuing");
    return freeze(result);
