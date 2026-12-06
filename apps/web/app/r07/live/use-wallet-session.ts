@@ -16,7 +16,7 @@ async function walletDeadline<T>(request: Promise<T>, ms: number, message: strin
   } finally { clearTimeout(timer); }
 }
 
-export function useWalletSession(chain: SigningChain, invalidate: () => void, verify?: () => Promise<void>) {
+export function useWalletSession(chain: SigningChain, invalidate: () => void, verify?: () => Promise<void>, onSessionEnd?: (owner:string)=>void) {
   const [version, setVersion] = useState(0);
   const [session, setSession] = useState<WalletSession | null>(null);
   const [available, setAvailable] = useState<WalletName[]>([]);
@@ -26,8 +26,19 @@ export function useWalletSession(chain: SigningChain, invalidate: () => void, ve
   const epoch = useRef(0);
   const connection = useRef<{ wallet: Provider; token: object; unsubscribe: () => void } | null>(null);
   const transition = useRef<object | null>(null);
+  const restoreAttempted=useRef(false);
+  const preferenceKey=`dardo:wallet-preference:${chain}`;
+  function remember(name:WalletName|null){try{if(name)localStorage.setItem(preferenceKey,name);else localStorage.removeItem(preferenceKey);}catch{}}
 
   function replace(wallet: Provider | null, account?: WalletSession["account"]) {
+    const old=current.current;
+    const sameList=(a:readonly string[],b:readonly string[])=>a.length===b.length&&a.every(x=>b.includes(x));
+    if(old&&wallet===old.wallet&&account&&old.owner===account.address&&sameList(old.account.chains,account.chains)&&sameList(old.account.features,account.features)){
+      // Wallet Standard may announce equivalent accounts repeatedly. Preserve
+      // the owner session while using the current account object for signing.
+      old.account=account;return;
+    }
+    if(old)onSessionEnd?.(old.owner);
     epoch.current++;
     setVersion(epoch.current);
     current.current = wallet && account ? { wallet, account, owner: account.address } : null;
@@ -45,7 +56,12 @@ export function useWalletSession(chain: SigningChain, invalidate: () => void, ve
         active.unsubscribe();
         connection.current = null;
         replace(null);
-        setError(`${active.wallet.name} disconnected.`);
+        remember(null);setError(`${active.wallet.name} disconnected.`);
+      }
+      if(!restoreAttempted.current&&!connection.current&&!transition.current){
+        let saved:string|null=null;try{saved=localStorage.getItem(preferenceKey);}catch{}
+        const candidate=providers.find(p=>p.name===saved&&selectedAccount(p,chain));
+        if(candidate){restoreAttempted.current=true;void select(candidate.name,true);}
       }
     }
     const registered = registry.on("register", update);
@@ -61,7 +77,7 @@ export function useWalletSession(chain: SigningChain, invalidate: () => void, ve
     };
   }, []);
 
-  async function select(name: WalletName | null) {
+  async function select(name: WalletName | null, restoring=false) {
     if (transition.current) return;
     const next = name ? getProviders().find(wallet => wallet.name === name) : undefined;
     if (name && !next) {
@@ -73,6 +89,7 @@ export function useWalletSession(chain: SigningChain, invalidate: () => void, ve
       setError("");
       return;
     }
+    if(!restoring){restoreAttempted.current=true;remember(null);}
     const token = {};
     transition.current = token;
     setSwitching(true);
@@ -95,7 +112,9 @@ export function useWalletSession(chain: SigningChain, invalidate: () => void, ve
       if (!next || transition.current !== token) return;
       await verify?.();
       if (transition.current !== token) return;
-      const result = await walletDeadline(next.features["standard:connect"].connect({ silent: false }), 45_000,
+      const existing=restoring?selectedAccount(next,chain):null;
+      if(restoring&&!existing)return;
+      const result = existing?{accounts:[existing]}:await walletDeadline(next.features["standard:connect"].connect({ silent: false }), 45_000,
         "Connection timed out. Close the wallet prompt and try again.");
       if (transition.current !== token) return;
       if (!getProviders().includes(next)) throw new Error("The wallet is unavailable.");
@@ -118,10 +137,10 @@ export function useWalletSession(chain: SigningChain, invalidate: () => void, ve
         connection.current.unsubscribe();
         connection.current = null;
         replace(null);
-        setError(`${next.name} disconnected or changed its signing capabilities.`);
+        remember(null);setError(`${next.name} disconnected or changed its signing capabilities.`);
       });
       connection.current = { wallet: next, token, unsubscribe };
-      replace(next, account);
+      replace(next, account);remember(next.name);
     } catch (error) {
       if (next && transition.current === token) setError(walletError(error, next.name, "Could not connect."));
     } finally {
