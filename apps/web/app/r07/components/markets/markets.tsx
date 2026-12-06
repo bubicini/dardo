@@ -59,6 +59,7 @@ export function Markets({
             <tr>
               <th>Market</th>
               <th>{liveMarketCap ? "Market cap · USD" : "Mark · SOL"}</th>
+              {liveMarketCap && <><th>Price · SOL</th><th>24h volume</th><th>Liquidity</th><th>Pool age</th></>}
               <th>24h change</th>
               <th>Max leverage</th>
               <th>Market type</th>
@@ -76,11 +77,13 @@ export function Markets({
                   </button>
                 </td>
                 <td className="mono">{market.price}</td>
+                {liveMarketCap && <><td className="mono">{market.unitPrice??"—"}</td><td className="mono">{market.volume24h??"—"}</td><td className="mono">{market.liquidity??"—"}</td><td>{market.poolAge??"—"}</td></>}
                 <td className={changeClass(market)}>{market.change}</td>
                 <td>{market.max ? `${market.max}×` : "—"}</td>
                 <td>{market.watchOnly ? "Watch only" : "Isolated SOL"}</td>
                 <td>
                   <button
+                    type="button"
                     className="trade-link"
                     onClick={event => {event.stopPropagation();onTrade(market.mint ?? market.symbol);}}
                   >
@@ -91,6 +94,7 @@ export function Markets({
             ))}
           </tbody>
         </table>
+        {liveMarketCap && <p className="muted tiny market-data-note">~ Indexed volume is partial. — Data not verified or unavailable.</p>}
         <p id="noMarket" className="muted" hidden={visibleMarkets.length > 0}>
           No markets match your search.
         </p>
