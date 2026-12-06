@@ -153,6 +153,9 @@ export async function readHybridSnapshot({connection,coder,rents,registry,owner=
  }else feed=get("feed","priceFeed");
  req(eq(feed.market,market)&&eq(feed.source,sourceKey)&&eq(feed.publisher,source.publisher)&&b(feed.sourceCreatedAt)===created,"Wrong feed identity");
  const oracle=assessHybridFeed(feed,now);
+ // Diagnostic only: do not change feed assessment or economic admission.
+ const history=multivenue&&Number.isInteger(feed.len)&&feed.len>=1&&feed.len<=64&&Number.isInteger(feed.head)&&feed.head>=0&&feed.head<64?Array.from({length:feed.len},(_,i)=>feed.history[(feed.head+64-feed.len+i)%64]):null;
+ const feedHistory=history?{samples:history.length,spanSeconds:String(b(history.at(-1).timestamp)-b(history[0].timestamp)),oldestAgeSeconds:String(now-b(history[0].timestamp)),latestAgeSeconds:String(now-b(history.at(-1).timestamp)),maxGapSeconds:String(history.slice(1).reduce((largest,x,i)=>max(largest,b(x.timestamp)-b(history[i].timestamp)),0n)),feedStatus:feed.status}:null;
  const sourceCap=mode==="dual"?book.maxLeverage:single?oracle.status==="Active"&&oracle.spotFast<=25n&&oracle.fastSlow<=40n?100:10:pilot&&oracle.status==="Active"&&oracle.volatility<=25n&&oracle.spotFast<=10n&&oracle.fastSlow<=20n?100:10;
  const riskV2=single?Object.freeze({...rawRisk,approvedStressPositionNotional:rawRisk.stressPositionNotional,approvedStressGrossOi:rawRisk.stressGrossOi,stressPositionNotional:min(rawRisk.stressPositionNotional,oracle.depth),stressGrossOi:min(rawRisk.stressGrossOi,2n*oracle.depth)}):rawRisk;
  let walletSol=null,traderNonce=null;
@@ -179,7 +182,7 @@ export async function readHybridSnapshot({connection,coder,rents,registry,owner=
  });
  req(sum(open.map(p=>p.reserve))<=bucketReserved&&sum(matched.map(p=>p.notional))<=paired&&sum(open.map(p=>p.margin))+sum(matched.map(p=>p.terms.makerMargin+p.terms.takerMargin))<=locked,"Candidate liabilities exceed ledger");
  for(const side of ["long","short"])req(sum(open.filter(p=>p.side===side).map(p=>p.notional))+sum(matched.map(p=>p.notional))<=(side==="long"?longOi:shortOi),"Candidate OI exceeds ledger");
- return {market,mode,owner,context:context.slot,slot,now,active:bucket.active,oracle,sourceCap,publishers,...(v2?{riskV2}:{}),...(release?{releaseRevision:multivenue?MULTIVENUE_ELF_SHA:singleRevision?SINGLE_SOURCE_IDL_SHA:RELEASE_SCALING_IDL_SHA}:{}),...(single?{legacyBookCap:book.maxLeverage}:{}),globalCap:config.maxLeverage,bookCap:single?ceilings.maxLeverage:book.maxLeverage,limits,capital,reserved,floor,bucketReserved,longOi,shortOi,paired,locked,walletSol,traderNonce,orders:funded,positions:open,pairs:matched,rents,executionAuthorized:false};
+ return {market,mode,owner,context:context.slot,slot,now,active:bucket.active,oracle,...(multivenue?{feedHistory}:{}),sourceCap,publishers,...(v2?{riskV2}:{}),...(release?{releaseRevision:multivenue?MULTIVENUE_ELF_SHA:singleRevision?SINGLE_SOURCE_IDL_SHA:RELEASE_SCALING_IDL_SHA}:{}),...(single?{legacyBookCap:book.maxLeverage}:{}),globalCap:config.maxLeverage,bookCap:single?ceilings.maxLeverage:book.maxLeverage,limits,capital,reserved,floor,bucketReserved,longOi,shortOi,paired,locked,walletSol,traderNonce,orders:funded,positions:open,pairs:matched,rents,executionAuthorized:false};
 }
 
 // Discovery is advisory, never the source of financial account data. Bound
