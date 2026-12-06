@@ -1,0 +1,10 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {verifySettledOwnerReceipts as verify,assertFlatRenewalCapital as capital} from "./v4-settled-resume.mjs";
+const row={signature:"2".repeat(88),owner:"owner",mint:"pilot",context:10,fee:45000,state:"FINALIZED_OK",slot:11};
+const status={confirmationStatus:"finalized",confirmations:null,slot:11,err:null};
+const input={rows:[row],owners:["owner"],pilotMint:"pilot",maxAttempts:16,connection:{getSignatureStatuses:async()=>({context:{slot:12},value:[status]})}};
+test("finalized history independently matched without resetting attempts",async()=>{assert.deepEqual(await verify(input),[{signature:row.signature,state:"FINALIZED_OK",slot:11,recordedFeeLamports:45000}]);assert.deepEqual(await verify({...input,rows:[]}),[])});
+test("reject pending, foreign, duplicated or over-budget receipts",async()=>{for(const rows of [[{...row,state:"PENDING"}],[{...row,mint:"other"}],[{...row,owner:"other"}],[row,row],[{...row,fee:50001}]])await assert.rejects(verify({...input,rows}));});
+test("reject missing, changed or nonfinalized chain status",async()=>{for(const x of [null,{...status,err:{}},{...status,slot:12},{...status,confirmationStatus:"confirmed"}])await assert.rejects(verify({...input,connection:{getSignatureStatuses:async()=>({context:{slot:13},value:[x]})}}));});
+test("initial capital remains pinned; actual backed capital can change only after settled history",()=>{const a={capital:51002956689n,floor:5000000000n};assert.equal(capital([a,a,a],2),a.capital);assert.throws(()=>capital([a,a,a],0));assert.throws(()=>capital([a,a,{...a,capital:a.capital-1n}],2));assert.throws(()=>capital([{...a,floor:a.capital+1n},a,a],2));const b={...a,capital:51000000000n};assert.equal(capital([b,b,b],0),b.capital)});

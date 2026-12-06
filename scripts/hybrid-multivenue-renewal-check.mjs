@@ -11,6 +11,8 @@ import {configuredGovernor} from "../services/market-data/governor.mjs";
 import {planV4SingleMarket,v4CumulativeCap} from "../services/market-data/v4-pilot-budget.mjs";
 import {finitePilotAdmission,FINITE_OPENING_CREDITS,FINITE_ADMISSION_HEADROOM} from "../services/market-data/v4-finite-credit.mjs";
 import {APPROVED} from "../services/deploy/manifest.mjs";
+import {verifySettledOwnerReceipts} from "../services/hybrid/v4-settled-resume.mjs";
+import {CLAUDIA_PILOT_MINT} from "../services/hybrid/v4-single-market-scope.mjs";
 const root=process.argv[2],req=(v,m)=>{if(!v)throw Error(m)},emit=(kind,o)=>console.log(JSON.stringify({kind,...o},(_,v)=>typeof v==="bigint"?String(v):v));
 const file=n=>{const p=join(root,n),s=lstatSync(p);req(s.isFile()&&s.uid===process.getuid()&&(s.mode&511)===384,"Private artifact required");return p;};
 const bytes=n=>readFileSync(file(n)),read=n=>JSON.parse(bytes(n));
@@ -65,6 +67,10 @@ try{
  emit("DARDO_V4_RENEWAL_MARKETS",{markets,oracleBalance,keeperBalance,remainingOracleWrites,commitment:"confirmed market snapshots; finalized balances",chainWrites:0,journalWrites:0});
  phase="receipts";
  const height=await c.getBlockHeight("finalized");
+ if(recovery&&oracle.pilotMint===CLAUDIA_PILOT_MINT){
+  const settled=await verifySettledOwnerReceipts({connection:c,rows:w.prepare("SELECT signature,owner,mint,context,fee,state,slot FROM receipts WHERE state IN ('FINALIZED_OK','FINALIZED_ERR') ORDER BY slot,signature").all(),owners:manifest.allowedOwners,pilotMint:CLAUDIA_PILOT_MINT,maxAttempts:owner.maxAttempts});
+  emit("DARDO_V4_SETTLED_OWNER_HISTORY",{receipts:settled,chainWrites:0,journalWrites:0});
+ }
  for(const g of groups){
   req(g.rows.length<=128,"Unresolved receipt bound");
   const counts={finalizedOK:0,finalizedError:0,expiredUnresolved:0,pending:0};

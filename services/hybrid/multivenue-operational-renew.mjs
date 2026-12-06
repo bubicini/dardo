@@ -22,6 +22,7 @@ import {readGovernanceIntent,reconcileGovernanceIntent} from "./v4-governance-in
 import {verifiedPolicyReader} from "./v4-mac-governance.mjs";
 import {stageFence} from "./v4-mac-warmup.mjs";
 import {assertGovernanceTransitionMarket} from "./v4-governance-transition.mjs";
+import {verifySettledOwnerReceipts,assertFlatRenewalCapital} from "./v4-settled-resume.mjs";
 const req=(v,m)=>{if(!v)throw Error(m)},safe=v=>Number.isSafeInteger(v)&&v>=0;
 const json=v=>JSON.stringify(v,(_,x)=>typeof x==="bigint"?String(x):x);
 const emit=(kind,v)=>console.log(json({kind,...v}));
@@ -78,7 +79,7 @@ async function main(){
  function stats(){
   const o=db.prepare("SELECT count(*) attempts,coalesce(sum(fee),0) fees FROM main.attempts").get(),w=db.prepare("SELECT count(*) attempts FROM ownerdb.receipts").get(),k=db.prepare("SELECT count(*) attempts,coalesce(sum(reserved),0) reserved FROM keeperdb.attempts").get();
   req(!db.prepare("SELECT 1 FROM main.attempts WHERE state IN ('PENDING','CONFIRMED','FAILED') AND signature NOT IN (SELECT signature FROM main.nonexecuted) LIMIT 1").get()&&!db.prepare("SELECT 1 FROM ownerdb.receipts WHERE state='PENDING' LIMIT 1").get()&&!db.prepare("SELECT 1 FROM keeperdb.attempts WHERE state='PENDING' LIMIT 1").get(),"Unresolved journal rows");
-  req(safe(o.attempts)&&o.fees===o.attempts*10000&&o.attempts<=old.oracle.maxWrites&&o.fees<=old.oracle.budgetLamports&&w.attempts===0&&k.attempts===0&&k.reserved===0,"Initial no-trade renewal only");
+  req(safe(o.attempts)&&o.fees===o.attempts*10000&&o.attempts<=old.oracle.maxWrites&&o.fees<=old.oracle.budgetLamports&&(resumeScoped?safe(w.attempts)&&w.attempts<=old.owner.maxAttempts-6:w.attempts===0)&&k.attempts===0&&k.reserved===0,"Bounded settled-owner renewal only");
   return {oracle:o,owner:w,keeper:k};
  }
  function verifyPrevious(){
@@ -104,21 +105,25 @@ async function main(){
   emit("DARDO_V4_GOVERNANCE_REVERIFIED",{...governance,chainWrites:0});
  }
  const rents=new Map();for(const n of hybridRentSizes)rents.set(n,BigInt(await c.getMinimumBalanceForRentExemption(n,"confirmed")));
- const markets=[];
+ const markets=[],capitalSnapshots=[];
+ const settled=resumeScoped?await verifySettledOwnerReceipts({connection:c,rows:db.prepare("SELECT signature,owner,mint,context,fee,state,slot FROM ownerdb.receipts ORDER BY slot,signature").all(),owners:manifest.allowedOwners,pilotMint:CLAUDIA_PILOT_MINT,maxAttempts:old.owner.maxAttempts}):[];
+ if(resumeScoped)emit("DARDO_V4_SETTLED_OWNER_HISTORY",{receipts:settled,chainWrites:0,journalWrites:0});
  for(const m of manifest.markets){
   const found=await discoverHybridCandidates({connection:c,coder,registry:m,minContextSlot:pin.context});
   const s=await readHybridSnapshot({connection:c,coder,rents,registry:m,...found,minContextSlot:Math.max(pin.context,found.minContextSlot??0)});
   const p=old.oracle.markets.find(x=>x.mint===String(m.mint));
   const mint=String(m.mint),pilot=mint===CLAUDIA_PILOT_MINT;
-  const flat=s.active&&s.bookCap===100&&s.capital===51000000000n&&[s.reserved,s.locked,s.longOi,s.shortOi,s.paired,s.bucketReserved].every(x=>x===0n)&&!s.orders.length&&!s.positions.length&&!s.pairs.length;
+  const flat=s.active&&s.bookCap===100&&[s.reserved,s.locked,s.longOi,s.shortOi,s.paired,s.bucketReserved].every(x=>x===0n)&&!s.orders.length&&!s.positions.length&&!s.pairs.length;
   req(flat&&p,"Exact flat market required");
   if(afterGovernance){
    assertGovernanceTransitionMarket({mint,pilotMint:CLAUDIA_PILOT_MINT,policy:s.riskV2,prior:p,receipt:governance,slot:s.slot});
   }else if(resumeScoped){
    req(s.riskV2.evidenceHash===p.evidenceHash&&(pilot?s.riskV2.entryAllowed===true&&s.riskV2.expiresAtSlot>s.slot+12000n:s.riskV2.entryAllowed===false&&s.riskV2.expiresAtSlot<=s.slot),"Renewed pilot or nonpilot fence mismatch");
   }else req(s.riskV2.entryAllowed===true&&s.riskV2.evidenceHash===p.evidenceHash&&s.riskV2.expiresAtSlot>s.slot+(singleMarket?12000n:5000n),"Current flat market and policy required");
-  markets.push({mint,status:s.oracle.status,sourceCap:s.sourceCap,slot:s.slot,openingScope:!singleMarket||pilot});
+  capitalSnapshots.push({capital:s.capital,floor:s.floor});
+  markets.push({mint,status:s.oracle.status,sourceCap:s.sourceCap,slot:s.slot,capital:s.capital,openingScope:!singleMarket||pilot});
  }
+ assertFlatRenewalCapital(capitalSnapshots,resumeScoped?settled.length:0);
  const balances=await c.getMultipleAccountsInfoAndContext([new PublicKey(APPROVED.oracle),new PublicKey(APPROVED.keeper)],{commitment:"finalized",minContextSlot:pin.context});
  req(balances.context.slot>=pin.context&&balances.value.length===2&&balances.value.every(x=>safe(x?.lamports)),"Worker balances unavailable");
  const [oracleBalance,keeperBalance]=balances.value.map(x=>x.lamports);
@@ -134,7 +139,7 @@ async function main(){
  req(cumulativeCap-baseline.oracle.attempts>=minimumWrites,"Cumulative budget insufficient for scoped 30 minutes");
  req(duration>=1800000&&keeperBalance>=12000000,"Insufficient 30 minute window; inspect preflight");
  const offeredAt=Date.now();
- emit("DARDO_V4_RENEWAL_OFFER",{markets,finiteCreditPolicy:singleMarket?{openingCredits:FINITE_OPENING_CREDITS,requiredHeadroom:FINITE_ADMISSION_HEADROOM,protectiveHeadroom:FINITE_PROTECTIVE_HEADROOM,monthlyForecastUnchanged:true}:null,oracleMints:singleMarket?[CLAUDIA_PILOT_MINT]:manifest.markets.map(m=>String(m.mint)),baseline,oracleBalance,keeperBalance,replaceStopped,previousExpiresAt:old.owner.expiresAt,additionalWrites:extra,cumulativeCap,cumulativeWrites:baseline.oracle.attempts+extra,cumulativeFeeBudget:baseline.oracle.fees+extra*10000,durationSeconds:duration/1000,openingCutoffSeconds:duration/1000-180,ownerAttempts:16,keeperBudgetLamports:2000000,chainWrites:0,devnetOnly:true});
+ emit("DARDO_V4_RENEWAL_OFFER",{markets,finiteCreditPolicy:singleMarket?{openingCredits:FINITE_OPENING_CREDITS,requiredHeadroom:FINITE_ADMISSION_HEADROOM,protectiveHeadroom:FINITE_PROTECTIVE_HEADROOM,monthlyForecastUnchanged:true}:null,oracleMints:singleMarket?[CLAUDIA_PILOT_MINT]:manifest.markets.map(m=>String(m.mint)),baseline,oracleBalance,keeperBalance,replaceStopped,previousExpiresAt:old.owner.expiresAt,additionalWrites:extra,cumulativeCap,cumulativeWrites:baseline.oracle.attempts+extra,cumulativeFeeBudget:baseline.oracle.fees+extra*10000,durationSeconds:duration/1000,openingCutoffSeconds:duration/1000-180,ownerAttempts:old.owner.maxAttempts-baseline.owner.attempts,keeperBudgetLamports:2000000,chainWrites:0,devnetOnly:true});
  const rl=createInterface({input:process.stdin,output:process.stdout});
  const word=resumeScoped?"RESUME_V4_CLAUDIA_45MIN_DEVNET":singleMarket?"RENEW_V4_CLAUDIA_FINITE_DEVNET":replaceStopped?"REPLACE_STOPPED_V4_DEVNET":"RENEW_V4_LONG_DEVNET";
  try{req(await rl.question("Verify port 3000 PRIVATE. Type "+word+": ")===word,"Approval declined");}finally{rl.close();}
