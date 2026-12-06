@@ -9,6 +9,7 @@ export type Token = {
   mint: string; pool: string; symbol: string; name: string;
   time?:number; decimals?:number; metadataUri?:string|null;
   indexedVolume24h?:{lamports:string|null;complete:boolean}|null;
+  change24hBps?:string|null;
   reference?: { price: string; depth: string; slot: number; base?:string; quote?:string; observedAt?:number };
   usdCap?:NativeUsdCap|null;
 };
