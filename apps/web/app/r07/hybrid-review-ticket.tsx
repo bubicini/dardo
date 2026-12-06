@@ -52,6 +52,9 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
   const [busy, setBusy] = useState(false);
   const [authPhase,setAuthPhase]=useState<"idle"|"verify"|"inventory">("idle");
   const [status, setStatus] = useState("");
+  const [notice,setNotice]=useState<{text:string;error:boolean;signature?:string}|null>(null);
+  const notifiedReceipt=useRef<string|null>(null);
+  useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(null),10000);return()=>clearTimeout(t);},[notice]);
   const [clock, setClock] = useState(0);
   const [receipt, setReceipt] = useState<HybridReceipt | null>(null);
   const [receiptHistory,setReceiptHistory]=useState<HybridReceipt[]>([]);
@@ -76,6 +79,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
   },[historyKey,receipt,session,mint]);
   const [receiptChecked, setReceiptChecked] = useState(false);
   const [executionConsent, setExecutionConsent] = useState(false);
+  useEffect(()=>{if(!receipt||!receipt.state.startsWith("FINALIZED_")||notifiedReceipt.current===receipt.signature)return;notifiedReceipt.current=receipt.signature;setNotice({text:receipt.state==="FINALIZED_OK"?"Transaction confirmed":"Transaction failed",error:receipt.state==="FINALIZED_ERR",signature:receipt.signature});},[receipt]);
 
   useEffect(() => {
     inventoryLatest.current=null;inventoryAtRef.current=0;setInventoryAt(0);
@@ -176,15 +180,20 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
         if (!authenticated || !valid || unresolved) return;
         clearReview();
         const prepare = instance.execution?.prepareExecution ?? instance.client.prepare;
-        const fresh=await instance.client.inventory({owner:session.owner,mint});if(!live())return;acceptInventory(fresh);
-        if(!fresh.market||leverage>fresh.market.riskCap||notional>BigInt(fresh.market.maxNotional)){setStatus(fresh.oracleStatus==="Active"?"Current risk limits or worker readiness changed.":"Market "+fresh.oracleStatus+" · wait for a fresh Active feed.");return;}
-        const quote=hybridAutoTerms(margin,leverage,side,fresh.market);if((!quote.absolute&&quote.bps<=0n)||quote.cap<=0n||quote.limit<=0n||quote.limit>PRICE_MAX)throw Error("Capacity unavailable");
+        // Use the displayed limit/reserve rather than silently rebasing the user price protection.
+        // Gateway independently reads fresh accounts and enforces all admission rules.
+        const quote=terms!;if((!quote.absolute&&quote.bps<=0n)||quote.cap<=0n||quote.limit<=0n||quote.limit>PRICE_MAX)throw Error("Capacity unavailable");
         const result = await prepare({
           owner:session.owner,mint,side,margin:String(margin),leverage,limitPrice:String(quote.limit),
           allowPair:!quote.absolute,allowVault:true,...(quote.absolute?{vaultProfitReserve:String(quote.cap)}:{vaultProfitBps:String(quote.bps)}),minProfitCap:quote.absolute?String(quote.cap):"0",minMatchedNotional:"0",
           maxTotalOpenFee: String((notional * 6n + 9999n) / 10000n + 3n),
         });
-        if (live()) setReview(result);
+        if(!live())return;
+        if(instance.execution&&quote.absolute&&result.review.legs.length===1&&result.review.legs[0].kind==="vault"&&!result.review.legs[0].coClose){
+          setStatus("Approve the transaction in your wallet.");
+          const sent=await instance.execution.signAndSubmit({review:result,acceptedDigest:result.digest,acceptCoClose:false,acceptExecution:true,signWire:instance.adapter.signWire});
+          if(live()){setReceipt(sent.receipt);setReceiptChecked(true);inventoryAtRef.current=0;setInventoryAt(0);setStatus("Checking transaction confirmation…");setNotice({text:"Transaction submitted · confirming",error:false,signature:sent.receipt.signature});}
+        }else setReview(result);
       } else if (action === "inventory") {
         if (!authenticated) return;
         clearReview(); setTarget(null);
@@ -208,8 +217,8 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
       } else {
         clearReview(); setInventory(null); setTarget(null); setSessionExpiry(0); setReceiptChecked(false); setReceipt(null); await instance.adapter.logout();
       }
-    } catch {
-      if (live()) { clearReview(); if(instance.execution?.pendingReview() || (allowExecution && action==="receipt")){setReceiptChecked(false);setStatus("Submission status unresolved. Check receipt before continuing; do not resend.");}else if(action==="prepare"){inventoryAtRef.current=0;setInventoryAt(0);setStatus("Review unavailable · updating market readiness. No order submitted.");}else setStatus("Private review unavailable. Check the wallet, deployment and market eligibility, then review again."); }
+    } catch (error) {
+      if (live()) { clearReview(); if(instance.execution?.pendingReview() || (allowExecution && action==="receipt")){setReceiptChecked(false);setStatus("Submission status unresolved. Check receipt before continuing; do not resend.");setNotice({text:"Checking previous transaction · do not resend",error:true});}else if(action==="prepare"){inventoryAtRef.current=0;setInventoryAt(0);const message=error instanceof Error&&error.message==="Market or review changed. No transaction sent."?error.message:"Trade not sent · market or wallet review unavailable.";setStatus(message);setNotice({text:message,error:true});}else setStatus("Private review unavailable. Check the wallet, deployment and market eligibility, then review again."); }
     } finally { actionInFlight.current=false;if (live()) setBusy(false); }
   }
   const frozen = busy || disabled;
@@ -256,7 +265,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
             <div className="row between"><span>{terms?.absolute?"Funded profit reserve":"Estimated vault profit cap"}</span><b className="green">{terms&&margin>0n?sol(terms.cap):"—"}</b></div>
             <div className="row between"><span>Price protection</span><b>0.5%</b></div>
           </div>
-          <button className="primary hybrid-open" type="button" disabled={!session?disabled:!authenticated?frozen:tradeFrozen||!valid} onClick={()=>{if(!session)connect();else if(!authenticated)void run("auth");else void run("prepare");}}>{!session?"Connect wallet":busy?(authPhase==="verify"?"Verify wallet…":authPhase==="inventory"?"Syncing account…":"Working…"):!authenticated?"Reconnect wallet session":riskCap===0?"Market unavailable":leverage>riskCap?"Reduce leverage":`Review ${side==="long"?"Long":"Short"}`}</button>
+          <button className="primary hybrid-open" type="button" disabled={!session?disabled:!authenticated?frozen:tradeFrozen||!valid} onClick={()=>{if(!session)connect();else if(!authenticated)void run("auth");else void run("prepare");}}>{!session?"Connect wallet":busy?(authPhase==="verify"?"Verify wallet…":authPhase==="inventory"?"Syncing account…":"Working…"):!authenticated?"Reconnect wallet session":riskCap===0?"Market unavailable":leverage>riskCap?"Reduce leverage":`${allowExecution&&terms?.absolute?"Open":"Review"} ${side==="long"?"Long":"Short"}`}</button>
           <div className="row between tiny muted"><span>{allowExecution?"Devnet · Test SOL":"Simulation only"}</span>{authenticated&&<button type="button" disabled={frozen} onClick={()=>void run("inventory")}>Refresh</button>}</div>
           {authenticated&&riskCap===0&&<p className="detail-note">{!freshInventory?"Updating market availability…":`New positions unavailable · ${inventory?.oracleStatus==="Active"?"risk limits":inventory?.oracleStatus}`}</p>}
           {authenticated&&allowExecution&&(unresolved||receipt)&&<div className="quote"><span>{receipt?receipt.state.replaceAll("_"," "):"Check previous transaction"}</span><button type="button" disabled={frozen} onClick={()=>void run("receipt")}>Check receipt</button>{receipt&&<a href={"https://explorer.solana.com/tx/"+receipt.signature+"?cluster=devnet"} target="_blank" rel="noreferrer">View transaction</a>}</div>}
@@ -306,6 +315,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
           </dialog>}
         </>
       {status && !modalOpen && <p className="detail-note" role="status">{status}</p>}
+      {notice&&createPortal(<div className="r07 r07-live hybrid-toast-root"><div className="transaction-notice" data-tone={notice.error?"error":"success"} role="status"><div className="toast-content"><b>{notice.text}</b>{notice.signature&&<a href={"https://explorer.solana.com/tx/"+notice.signature+"?cluster=devnet"} target="_blank" rel="noreferrer">View transaction ↗</a>}</div><button type="button" className="notice-close" aria-label="Dismiss notification" onClick={()=>setNotice(null)}>×</button><span className="notice-countdown" aria-hidden="true"><span style={{animation:"hybrid-notice-countdown 10s linear forwards"}}/></span></div></div>,document.body)}
     </aside>
   );
 }
