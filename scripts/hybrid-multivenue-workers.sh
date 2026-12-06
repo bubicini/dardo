@@ -6,6 +6,10 @@ cd "$(git rev-parse --show-toplevel)"
 case "${1:-}" in
   --verify)
     node --experimental-strip-types --test tests/hybrid/multivenue-workers.test.mjs
+    OUT="$PWD/.dardo-data/hybrid-multivenue"
+    export DARDO_HYBRID_IDL="$OUT/adaptive_perps.json" DARDO_HYBRID_ELF="$OUT/adaptive_perps.so"
+    printf '%s  %s\n' dcba47ae3debd45d8506071cf572b905ff1266ce50eaebffb9c7c86b4bfd27ee "$DARDO_HYBRID_ELF" c4eef8fad5f5eeff97ffad85c111740fde70f22740d607ba689a465949530a1d "$DARDO_HYBRID_IDL" | sha256sum -c -
+    node --experimental-strip-types --test tests/integration/hybrid-multivenue-oracle.test.cjs
     echo DARDO_MULTIVENUE_WORKERS_LOCAL_PASS
     ;;
   --init-journals|--run)

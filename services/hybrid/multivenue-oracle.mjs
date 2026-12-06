@@ -90,7 +90,7 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
   const rows=[],rents=new Map(await Promise.all(hybridRentSizes.map(async n=>[n,BigInt(await connection.getMinimumBalanceForRentExemption(n,"confirmed"))])));
   for(const m of manifest.markets){const mint=String(m.mint),p=approval.markets.find(x=>x.mint===mint);let ready=false;
    try{const s=await readHybridSnapshot({connection,coder,rents,registry:m,minContextSlot:pin.context});const last=latest(mint);
-    ready=!!last&&["CONFIRMED","FINALIZED"].includes(last.state)&&s.oracle.sequence===BigInt(last.sequence)&&results.some(r=>r.mint===mint&&r.state==="cadence")&&s.active&&s.oracle.status==="Active"&&s.oracle.depth>=s.limits.minDepth&&s.riskV2.entryAllowed===true&&s.riskV2.evidenceHash===p.evidenceHash&&stats().attempts+manifest.markets.length*3<=approval.maxWrites&&stats().fees+manifest.markets.length*3*MAX_FEE<=approval.budgetLamports;
+    ready=!!last&&["CONFIRMED","FINALIZED"].includes(last.state)&&s.oracle.sequence===BigInt(last.sequence)&&results.some(r=>r.mint===mint&&["cadence","submitted"].includes(r.state))&&s.active&&s.oracle.status==="Active"&&s.oracle.depth>=s.limits.minDepth&&s.riskV2.entryAllowed===true&&s.riskV2.evidenceHash===p.evidenceHash&&stats().attempts+manifest.markets.length*3<=approval.maxWrites&&stats().fees+manifest.markets.length*3*MAX_FEE<=approval.budgetLamports;
    }catch{/* pre-activation or unavailable: not ready */}
    rows.push({mint,evidenceHash:p.evidenceHash,ready});
   }return rows;
@@ -104,6 +104,14 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
    req(batch?.sourceRevisionMatched===true&&batch.executionAuthorized===false&&Array.isArray(batch.rows)&&batch.rows.length<=4&&new Set(batch.rows.map(r=>r.mint)).size===batch.rows.length&&batch.rows.every(r=>r.sourceSlot===batch.slot&&r.timestamp===batch.time),"Unverified source batch");
    const settled=await Promise.allSettled(manifest.markets.map(m=>publish(m,batch.rows.find(r=>r.mint===String(m.mint)),pin,signal)));
    const results=settled.map((x,i)=>x.status==="fulfilled"?x.value:{mint:String(manifest.markets[i].mint),state:"blocked"});
+   // Poll the same signatures only; confirmation may arrive immediately or in a later tick.
+   if(results.some(r=>r.state==="submitted")){
+    for(let i=0;i<3;i++){
+     signal.throwIfAborted();await reconcile();
+     if(!db.prepare("SELECT 1 FROM attempts WHERE state='PENDING' LIMIT 1").get())break;
+     if(i<2)await new Promise(resolve=>setTimeout(resolve,400));
+    }
+   }
    return {results,markets:await readiness(pin,results),journal:stats(),executionAuthorized:false};
   }finally{busy=false;}
  },close(){req(!busy,"Oracle busy");db.close();}});
