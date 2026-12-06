@@ -1,3 +1,4 @@
+import {readClockBatch} from "./clock-batch.mjs";
 import {multivenueSourceAllowed} from "./multivenue-scope.mjs";
 // H4.1 read-only candidate. A trusted Devnet RPC and reviewed source pins
 // are prerequisites, not claims of economic independence or deployment approval.
@@ -110,7 +111,8 @@ export async function readHybridSnapshot({connection,coder,rents,registry,owner=
   for(const key of keys){req(validKey(key),"Invalid candidate address");requests.push([kind+":"+key.toBase58(),key]);}
  }
  req(requests.length<=90&&new Set(requests.map(x=>x[1].toBase58())).size===requests.length,"Duplicate or excessive snapshot accounts");
- const {context,value}=await connection.getMultipleAccountsInfoAndContext(requests.map(x=>x[1]),{commitment:"confirmed",minContextSlot});
+ const keys=requests.map(x=>x[1]);
+ const {context,value}=multivenueCoders.has(coder)?await readClockBatch(connection,keys,{commitment:"confirmed",minContextSlot,clockIndex:requests.findIndex(x=>x[0]==="clock")}):await connection.getMultipleAccountsInfoAndContext(keys,{commitment:"confirmed",minContextSlot});
  req(Number.isSafeInteger(context.slot)&&context.slot>=0&&(minContextSlot===undefined||context.slot>=minContextSlot)&&value.length===requests.length,"Inconsistent RPC context");
  const rows=new Map(requests.map(([name],i)=>[name,value[i]])),get=(name,kind)=>decode(coder,kind,rows.get(name));
  const config=get("config","globalConfig"),m=get("market","market"),book=get("book","marketBook"),v=get("master","hybridMasterVault"),margin=get("margin","hybridMarginVault"),treasury=get("treasury","hybridTreasury"),bucket=get("bucket","hybridMarketBucket");
