@@ -61,3 +61,23 @@ test("a transient resume failure does not solicit another wallet signature",asyn
  const adapter=createHybridWalletAdapter({session,assertCurrent:()=>{},origin:"https://pilot.example.test",allowExecution:true,resumeSession:true,fetcher:async()=>new Response("",{status:503})});
  await assert.rejects(adapter.authenticate(),/authentication unavailable/);
 });
+
+test("unanswered login prompt times out without allowing a duplicate signature",async t=>{
+ const f=setup(),owner=f.a.owner;
+ let prompts=0,settle,started;
+ const pending=new Promise(resolve=>{settle=resolve;});
+ const opened=new Promise(resolve=>{started=resolve;});
+ const session={owner,account:{address:owner,chains:["solana:devnet"],features:["solana:signMessage"]},wallet:{features:{"solana:signMessage":{signMessage:()=>{prompts++;started();return pending;}}}}};
+ const make=()=>createHybridWalletAdapter({session,assertCurrent:()=>{},origin:"https://pilot.example.test",fetcher:f.fetcher,now:()=>1700000000000,allowExecution:true,resumeSession:true});
+ t.mock.timers.enable({apis:["setTimeout"]});
+ try{
+  const first=make(),request=first.authenticate();
+  const rejected=assert.rejects(request,/verification timed out/);
+  await opened;t.mock.timers.tick(45000);await rejected;
+  first.invalidate();
+  await assert.rejects(make().authenticate(),/previous wallet verification prompt/);
+  assert.equal(prompts,1);
+  settle([]);await pending;await Promise.resolve();
+  assert.equal((await f.post("resume",{owner})).status,401);
+ }finally{t.mock.timers.reset();}
+});
