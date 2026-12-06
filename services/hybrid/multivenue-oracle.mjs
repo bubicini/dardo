@@ -125,11 +125,12 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
  async function readiness(pin,results){
   if(!rentCache||now()-rentCache.at>=60000){const values=await Promise.all(hybridRentSizes.map(async n=>[n,BigInt(await connection.getMinimumBalanceForRentExemption(n,"confirmed"))]));rentCache={at:now(),rents:new Map(values)};}
   const rents=rentCache.rents;
-  return Promise.all(manifest.markets.map(async m=>{const mint=String(m.mint),p=approval.markets.find(x=>x.mint===mint);let ready=false;
+  return Promise.all(manifest.markets.map(async m=>{const mint=String(m.mint),p=approval.markets.find(x=>x.mint===mint);let ready=false,diagnostic={status:"Unavailable"};
    try{const s=await readHybridSnapshot({connection,coder,rents,registry:m,minContextSlot:pin.context});const last=latest(mint);
+    diagnostic={status:s.oracle.status,sourceCap:s.sourceCap,sequence:String(s.oracle.sequence),spotFast:String(s.oracle.spotFast),fastSlow:String(s.oracle.fastSlow),depth:String(s.oracle.depth),lastIntent:last?.state??null};
     ready=!!last&&["CONFIRMED","FINALIZED"].includes(last.state)&&s.oracle.sequence===BigInt(last.sequence)&&results.some(r=>r.mint===mint&&["cadence","submitted"].includes(r.state))&&s.active&&s.oracle.status==="Active"&&s.oracle.depth>=s.limits.minDepth&&s.riskV2.entryAllowed===true&&s.riskV2.evidenceHash===p.evidenceHash&&stats().attempts+manifest.markets.length*3<=approval.maxWrites&&stats().fees+manifest.markets.length*3*MAX_FEE<=approval.budgetLamports;
    }catch{/* pre-activation or unavailable: not ready */}
-   return {mint,evidenceHash:p.evidenceHash,ready};
+   return {mint,evidenceHash:p.evidenceHash,ready,...diagnostic};
   }));
  }
  return Object.freeze({status:stats,async tick({signal=AbortSignal.timeout(18000)}={}){
