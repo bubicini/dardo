@@ -20,6 +20,7 @@ export function Ticket({
   maxEnabled = true,
   capacityReserved = false,
   marketCap = false,
+  compactDemo = false,
 }: {
   side: Side;
   margin: string;
@@ -39,7 +40,26 @@ export function Ticket({
   maxEnabled?: boolean;
   capacityReserved?: boolean;
   marketCap?: boolean;
+  compactDemo?: boolean;
 }) {
+  if(compactDemo)return <aside className="panel ticket hybrid-ticket" aria-label="Alpha trade ticket">
+    <div className="ticket-head"><h2>Trade</h2><span className="muted tiny">Isolated margin</span></div>
+    <div className="seg"><button id="long" type="button" aria-pressed={side==="long"} onClick={()=>onSide("long")}>Long</button><button id="short" type="button" className="short" aria-pressed={side==="short"} onClick={()=>onSide("short")}>Short</button></div>
+    <label className="field hybrid-amount"><span>Margin · SOL</span><input id="margin" aria-label="Margin in SOL" inputMode="decimal" placeholder="0.00" autoComplete="off" spellCheck={false} value={margin} onChange={e=>onMargin(e.target.value)}/></label>
+    <div className="row between tiny muted alpha-available"><span>{availableLabel} · {available}</span><button id="max" disabled={!maxEnabled} onClick={onMax}>Max</button></div>
+    <div className="row between lev-head"><label htmlFor="levSlider">Leverage</label><b className="green" id="leverageText">{leverage}×</b></div>
+    <div className="hybrid-detent-slider"><input className="slider" id="levSlider" type="range" min={1} max={Math.max(1,limit)} step={1} value={leverage} aria-label="Leverage" aria-valuetext={leverage+" times"} onChange={e=>onLeverage(e.target.valueAsNumber)}/></div>
+    <div className="quote hybrid-summary">
+      <div className="row between"><span>Position size</span><b id="qNotional">{quote.notional}</b></div>
+      <div className="row between"><span>Max loss + opening fee</span><b id="qLoss">{quote.loss}</b></div>
+      <div className="row between"><span>Funded profit reserve</span><b className="green" id="qProfit">{quote.profit}</b></div>
+      <div className="row between"><span>Est. liquidation price</span><b id="qKO">{quote.liquidation}</b></div>
+    </div>
+    <button className={`primary hybrid-open${side==="short"?" is-short":""}`} id="submit" type="button" disabled={quote.disabled} onClick={onReview}>{quote.action}</button>
+    <div className="row between tiny muted"><span>Simulation only · Virtual SOL</span><span>{limit}× max</span></div>
+    <details id="quoteDetails"><summary><span>Fees &amp; details</span><span id="qFeeTotal" className="muted">{quote.totalFee}</span></summary><div className="stack" style={{paddingTop:12}}><div className="row between"><span>Open / close fee est.</span><b id="qFee">{quote.fee}</b></div><div className="row between"><span>Profit cap price</span><b id="qCap">{quote.capPrice}</b></div><p className="detail-note">Virtual amounts. Gross profit reserve before fees; not guaranteed. Settlement uses the simulated mark.</p></div></details>
+    {walletActions}
+  </aside>;
   return (
     <aside className="panel ticket">
       <div className="ticket-head">

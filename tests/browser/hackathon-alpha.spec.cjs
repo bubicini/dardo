@@ -13,6 +13,7 @@ test("Alpha 100x lifecycle, scenario liquidation and explicit simulation boundar
  await page.getByRole("button",{name:"Open demo position"}).click();
  const positions=page.locator("#trade .live-positions");
  await expect(positions.locator("tbody tr")).toHaveCount(1);
+ await page.getByRole("button",{name:"Test price",exact:true}).click();
  await page.getByRole("button",{name:"+0.4%",exact:true}).click();
  await page.getByRole("button",{name:"Close",exact:true}).click();
  await expect(page.locator("#dialogSummary")).toContainText("Net PnL");

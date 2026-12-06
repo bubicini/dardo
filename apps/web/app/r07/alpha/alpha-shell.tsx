@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Header, Footer } from "../components/layout/chrome";
 import { PreviewDialog, type DialogContent } from "../components/layout/preview-dialog";
 import { Landing } from "../components/landing/landing";
@@ -44,7 +44,8 @@ export function AlphaShell(){
   const [symbol,setSymbol]=useState<string>("CLAUDIA"),[side,setSide]=useState<Side>("long");
   const [margin,setMargin]=useState("0.05"),[leverage,setLeverage]=useState(100);
   const [dialog,setDialog]=useState<DialogContent|null>(null);
-  const [notice,setNotice]=useState("Your demo account is ready.");
+  const [notice,setNotice]=useState("");
+  useEffect(()=>{if(!notice)return;const id=setTimeout(()=>setNotice(""),10000);return()=>clearTimeout(id);},[notice]);
   const {catalog,status,refresh}=useReferenceCatalog(view==="trade"||view==="markets");
   const scenarios=useMemo(()=>marketsAt(ledger.marks,external),[ledger.marks,external]),scenario=scenarios.find(m=>m.scenarioKey===symbol)!;
   const reference=external[symbol];
@@ -115,7 +116,7 @@ export function AlphaShell(){
         picker={{active:view==="trade",market,markets:rows,onSelect:selectMarket}} chart={chart}
         nativeChart={<><ReferenceChart key={symbol} market={reference} active={view==="trade"} scenario={charts[symbol]} simulatedMark={price(ledger.marks[symbol])} mode={reference?chartMode:"scenario"} onMode={setChartMode} onStep={step} onRisk={()=>navigate("risk")}/></>}
         positions={{live:{rows:ledger.positions.map(p=>({id:p.id,market:displayMarket(p.market)+" / SOL",side:p.side.toUpperCase(),size:money(p.notional)+" · "+p.leverage+"×",entry:price(p.entry),pnl:signed(value(ledger,p).pnl),disabled:false,close:()=>closeReview(p.id),actionLabel:"Close"})),empty:"No demo positions. Open a Long or Short to begin.",history,latestReceipt:<span className="muted tiny">{ledger.history.length} settled</span>}}}
-        ticket={{side,margin,available:money(ledger.balance),availableLabel:"Demo balance",leverage,limit:100,quote,onSide:setSide,onMargin:setMargin,onLeverage:setLeverage,onMax:()=>setMargin(money(maxMargin(current.current,symbol,leverage)).replace(" SOL","")),onReview:review,session:"Simulation only",walletActions:<div className="alpha-ticket-note" role="status">{notice}</div>}}/>
+        ticket={{compactDemo:true,side,margin,available:money(ledger.balance),availableLabel:"Demo balance",leverage,limit:100,quote,onSide:setSide,onMargin:setMargin,onLeverage:setLeverage,onMax:()=>setMargin(money(maxMargin(current.current,symbol,leverage)).replace(" SOL","")),onReview:review,session:"Simulation only",walletActions:notice?<div className="alpha-ticket-note" role="status">{notice}</div>:undefined}}/>
       <Landing active={view==="landing"} navigate={navigate} alpha/>
       <Markets active={view==="markets"} navigate={navigate} markets={rows} liveMarketCap onTrade={id=>{selectMarket(id);navigate("trade");}} tableLabel="Trending markets" referenceMode extra={<div className="row between alpha-market-status"><p className="tiny muted" role="status">{status||(catalog?catalog.markets.length+" reference markets · "+catalog.pages+"/"+catalog.requestedPages+" pages · "+new Date(catalog.retrievedAt).toLocaleTimeString():"Market references loading")} · GeckoTerminal · $10k+ reported liquidity</p><button onClick={refresh}>Refresh</button></div>}/>
       <Vaults active={view==="vaults"} navigate={navigate} example={vault} marketLabel="shared virtual capital" status="Simulation" alpha controls={<div className="row"><button disabled>Deposit liquidity</button><button disabled>Withdraw liquidity</button></div>}/>

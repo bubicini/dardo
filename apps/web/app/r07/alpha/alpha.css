@@ -48,3 +48,9 @@
 .alpha-shell .native-chart .native-denomination{flex-wrap:wrap}
 .alpha-shell .native-chart-body{min-height:0}
 @media(min-width:1061px){.alpha-shell .workspace{height:calc(100dvh - 128px);min-height:590px}}
+
+.alpha-shell .hybrid-ticket .hybrid-amount{margin-bottom:4px}
+.alpha-shell .alpha-available{margin:0 0 12px}
+.alpha-shell .alpha-available button{font-size:10px;padding:3px 6px}
+.alpha-shell .hybrid-ticket .hybrid-summary{font-size:12px}
+.alpha-shell .alpha-ticket-note{min-height:0;padding:8px 0}
