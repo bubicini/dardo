@@ -4761,6 +4761,7 @@ body:has(> .r07) {
 
 .r07-live .token {position:relative;overflow:hidden;}
 
+ .hybrid-toast-root { position:fixed; inset:0; pointer-events:none; z-index:50; }
 @keyframes hybrid-notice-countdown { from { transform:scaleX(1); } to { transform:scaleX(0); } }
 /* R4L market browsing and single-outline margin field. */
 .r07 .market-menu .market:hover,.r07 .market-menu .market:focus-visible { background:rgba(0,255,141,.06); border-color:rgba(0,255,141,.24); }
