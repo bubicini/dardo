@@ -87,14 +87,17 @@ async function main(){
  const balances=await c.getMultipleAccountsInfoAndContext([new PublicKey(APPROVED.oracle),new PublicKey(APPROVED.keeper)],{commitment:"finalized",minContextSlot:pin.context});
  req(balances.context.slot>=pin.context&&balances.value.length===2&&balances.value.every(x=>safe(x?.lamports)),"Worker balances unavailable");
  const [oracleBalance,keeperBalance]=balances.value.map(x=>x.lamports);
- // Keep 0.0001 SOL extra for balance/context variation. Absolute historical cap unchanged.
- const extra=Math.min(2400-baseline.oracle.attempts,Math.floor((oracleBalance-20100000)/10000));
- const duration=Math.min(1800000,Math.floor(extra/3)*5000-60000);
- req(extra>=240&&duration>=600000&&keeperBalance>=12000000,"Insufficient warmup and exit window");
+ // Explicit long pilot: retain all historical charges, raise only the approved cumulative Devnet fee ceiling.
+ const extra=Math.min(4000-baseline.oracle.attempts,Math.floor((oracleBalance-20100000)/10000));
+ const duration=Math.min(2700000,Math.floor(extra/3)*5000-60000);
+ const minimumWrites=3*Math.ceil((1800000+60000)/5000),targetWrites=3*Math.ceil((2700000+60000)/5000);
+ emit("DARDO_V4_LONG_WINDOW_PREFLIGHT",{historicalAttempts:baseline.oracle.attempts,oracleBalance,keeperBalance,availableWrites:extra,minimumWrites,targetWrites,minimumAdditionalLamports:Math.max(0,20100000+minimumWrites*10000-oracleBalance),targetAdditionalLamports:Math.max(0,20100000+targetWrites*10000-oracleBalance),cumulativeCap:4000,chainWrites:0});
+ req(4000-baseline.oracle.attempts>=minimumWrites,"Cumulative budget insufficient for 30 minutes");
+ req(duration>=1800000&&keeperBalance>=12000000,"Insufficient 30 minute window; inspect preflight");
  const offeredAt=Date.now();
- emit("DARDO_V4_RENEWAL_OFFER",{markets,baseline,oracleBalance,keeperBalance,additionalWrites:extra,durationSeconds:duration/1000,openingCutoffSeconds:duration/1000-180,ownerAttempts:16,keeperBudgetLamports:2000000,chainWrites:0,devnetOnly:true});
+ emit("DARDO_V4_RENEWAL_OFFER",{markets,baseline,oracleBalance,keeperBalance,additionalWrites:extra,cumulativeWrites:baseline.oracle.attempts+extra,cumulativeFeeBudget:baseline.oracle.fees+extra*10000,durationSeconds:duration/1000,openingCutoffSeconds:duration/1000-180,ownerAttempts:16,keeperBudgetLamports:2000000,chainWrites:0,devnetOnly:true});
  const rl=createInterface({input:process.stdin,output:process.stdout});
- try{req(await rl.question("Verify port 3000 PRIVATE. Type RENEW_V4_PRIVATE_DEVNET: ")==="RENEW_V4_PRIVATE_DEVNET","Approval declined");}finally{rl.close();}
+ try{req(await rl.question("Verify port 3000 PRIVATE. Type RENEW_V4_LONG_DEVNET: ")==="RENEW_V4_LONG_DEVNET","Approval declined");}finally{rl.close();}
  req(Date.now()-offeredAt<60000,"Offer expired; rerun inspection");
  const expiresAt=Date.now()+duration,id=randomBytes(32).toString("hex");
  const plan={version:1,previous:old.oracle,oracle:{...old.oracle,ownerApprovalId:id,expiresAt,maxWrites:baseline.oracle.attempts+extra,budgetLamports:baseline.oracle.fees+extra*10000},owner:{...old.owner,id,expiresAt},keeper:{...old.keeper,ownerApprovalId:id,id:randomBytes(32).toString("hex"),expiresAt},baseline:baseline.oracle};
