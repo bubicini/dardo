@@ -34,6 +34,7 @@ import {verifyHybridMultivenueDeployment} from "./services/hybrid/review-gateway
 import {candidateMultivenueCoder,readHybridSnapshot,hybridRentSizes,discoverHybridCandidates} from "./services/hybrid/snapshot.mjs";
 import {helius,requireCluster} from "./services/live/runtime.mjs";
 import {configuredGovernor} from "./services/market-data/governor.mjs";
+import {planV4SingleMarket} from "./services/market-data/v4-pilot-budget.mjs";
 import {APPROVED} from "./services/deploy/manifest.mjs";
 const root=process.argv[2],req=(v,m)=>{if(!v)throw Error(m)},emit=(kind,o)=>console.log(JSON.stringify({kind,...o},(_,v)=>typeof v==="bigint"?String(v):v));
 const file=n=>{const p=join(root,n),s=lstatSync(p);req(s.isFile()&&s.uid===process.getuid()&&(s.mode&511)===384,"Private artifact required");return p;};
@@ -108,6 +109,7 @@ try{
  }
  const minimumWrites=1116,targetWrites=1656,remainingCumulative=4000-oracleStats.attempts;
  emit("DARDO_V4_LONG_WINDOW_PREFLIGHT",{remainingCumulative,minimumWrites,targetWrites,minimumAdditionalLamports:Math.max(0,20100000+minimumWrites*10000-oracleBalance),targetAdditionalLamports:Math.max(0,20100000+targetWrites*10000-oracleBalance),minimumFeasible:remainingCumulative>=minimumWrites&&keeperBalance>=12000000,targetFeasible:remainingCumulative>=targetWrites&&keeperBalance>=12000000,chainWrites:0});
+ emit("DARDO_V4_SINGLE_MARKET_PREFLIGHT",planV4SingleMarket({attempts:oracleStats.attempts,fees:oracleStats.fees,oracleBalance,keeperBalance,budget:governor.status()}));
  emit("DARDO_V4_RENEWAL_CHECK",{flat:markets.every(m=>m.flat),policiesCurrent:markets.every(m=>m.entryAllowed&&m.policyMatches&&m.slot<m.policyExpiresAtSlot),remainingOracleWrites,ownerAttemptsRemaining:owner.maxAttempts-ownerStats.attempts,keeperBudgetRemaining:keeper.budgetLamports-keeperStats.reserved,unresolvedJournalRows:groups.reduce((n,g)=>n+g.rows.length,0),renewalAuthorized:false,chainWrites:0,journalWrites:0});
 }catch(e){emit("DARDO_V4_RENEWAL_CHECK_BLOCKED",{phase,reason:/^[A-Za-z0-9 :_-]{1,120}$/.test(e?.message??"")?e.message:"rpc-or-artifact-unavailable",renewalAuthorized:false});process.exitCode=1;}
 finally{for(const d of dbs)d.close();governor?.close();}
