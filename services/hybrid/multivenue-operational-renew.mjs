@@ -1,4 +1,4 @@
-// One explicit expired V4 lease transition. No signer, chain writes, budget reset,
+// One explicit expired or stopped-flat V4 lease transition. No signer, chain writes, budget reset,
 // or automatic extension. Caller holds all private supervisor custody locks.
 import {DatabaseSync} from "node:sqlite";
 import {lstatSync,readFileSync,openSync,closeSync,writeFileSync,fsyncSync,renameSync,existsSync} from "node:fs";
@@ -39,14 +39,15 @@ function hashes(plan,manifest,manifestSha){
 }
 let governor,db,phase="preflight";
 async function main(){
- req(process.argv.length===2&&process.stdin.isTTY&&process.env.DARDO_HYBRID_MULTIVENUE_HEALTH===root,"Interactive private renewal required");
+ const replaceStopped=process.argv.length===3&&process.argv[2]==="--replace-stopped";
+ req((process.argv.length===2||replaceStopped)&&process.stdin.isTTY&&process.env.DARDO_HYBRID_MULTIVENUE_HEALTH===root,"Interactive private renewal required");
  priv(root,true);
  const origin=process.env.DARDO_HYBRID_ORIGIN;
  req(process.env.CODESPACES==="true"&&/^[a-z0-9-]+$/.test(process.env.CODESPACE_NAME??"")&&origin==="https://"+process.env.CODESPACE_NAME+"-3000.app.github.dev","Private Codespaces origin required");
  const mb=bytes("manifest.json"),manifestSha=sha256(mb),manifest=parseHybridMultivenueManifest(JSON.parse(mb)),coder=candidateMultivenueCoder(bytes("adaptive_perps.json"));
  const old=read("operational-plan.json");
  req(old.version===1&&Object.entries(names).every(([role,n])=>bytes(n).equals(Buffer.from(json(old[role])))),"Prior approval mismatch; inspect preserved renewal record");
- req(old.owner.origin===origin&&old.owner.mode==="devnet-multivenue-owner-execution"&&old.owner.manifestSha===manifestSha&&old.owner.journalPath===join(root,"owner.sqlite")&&old.owner.maxAttempts===16&&old.keeper.mode==="devnet-multivenue-keeper-execution"&&old.keeper.manifestSha===manifestSha&&old.keeper.ownerApprovalId===old.owner.id&&old.keeper.budgetLamports===2000000&&old.oracle.expiresAt===old.owner.expiresAt&&old.owner.expiresAt===old.keeper.expiresAt&&old.owner.expiresAt<=Date.now(),"Expired matching V4 approval required");
+ req(old.owner.origin===origin&&old.owner.mode==="devnet-multivenue-owner-execution"&&old.owner.manifestSha===manifestSha&&old.owner.journalPath===join(root,"owner.sqlite")&&old.owner.maxAttempts===16&&old.keeper.mode==="devnet-multivenue-keeper-execution"&&old.keeper.manifestSha===manifestSha&&old.keeper.ownerApprovalId===old.owner.id&&old.keeper.budgetLamports===2000000&&old.oracle.expiresAt===old.owner.expiresAt&&old.owner.expiresAt===old.keeper.expiresAt&&(replaceStopped||old.owner.expiresAt<=Date.now()),"Expired or explicitly stopped matching V4 approval required");
  req(manifest.markets.length===3&&manifest.markets.every(m=>String(m.primary.publisher)===APPROVED.oracle),"Approved worker scope required");
  const record="renewal-"+old.owner.id+".json";
  req(!existsSync(join(root,record)),"Existing renewal record; manual recovery required, do not reset");
@@ -87,7 +88,7 @@ async function main(){
  const balances=await c.getMultipleAccountsInfoAndContext([new PublicKey(APPROVED.oracle),new PublicKey(APPROVED.keeper)],{commitment:"finalized",minContextSlot:pin.context});
  req(balances.context.slot>=pin.context&&balances.value.length===2&&balances.value.every(x=>safe(x?.lamports)),"Worker balances unavailable");
  const [oracleBalance,keeperBalance]=balances.value.map(x=>x.lamports);
- // Explicit long pilot: retain all historical charges, raise only the approved cumulative Devnet fee ceiling.
+ // Retain all historical charges and the already established cumulative Devnet ceiling.
  const extra=Math.min(4000-baseline.oracle.attempts,Math.floor((oracleBalance-20100000)/10000));
  const duration=Math.min(2700000,Math.floor(extra/3)*5000-60000);
  const minimumWrites=3*Math.ceil((1800000+60000)/5000),targetWrites=3*Math.ceil((2700000+60000)/5000);
@@ -95,9 +96,10 @@ async function main(){
  req(4000-baseline.oracle.attempts>=minimumWrites,"Cumulative budget insufficient for 30 minutes");
  req(duration>=1800000&&keeperBalance>=12000000,"Insufficient 30 minute window; inspect preflight");
  const offeredAt=Date.now();
- emit("DARDO_V4_RENEWAL_OFFER",{markets,baseline,oracleBalance,keeperBalance,additionalWrites:extra,cumulativeWrites:baseline.oracle.attempts+extra,cumulativeFeeBudget:baseline.oracle.fees+extra*10000,durationSeconds:duration/1000,openingCutoffSeconds:duration/1000-180,ownerAttempts:16,keeperBudgetLamports:2000000,chainWrites:0,devnetOnly:true});
+ emit("DARDO_V4_RENEWAL_OFFER",{markets,baseline,oracleBalance,keeperBalance,replaceStopped,previousExpiresAt:old.owner.expiresAt,additionalWrites:extra,cumulativeWrites:baseline.oracle.attempts+extra,cumulativeFeeBudget:baseline.oracle.fees+extra*10000,durationSeconds:duration/1000,openingCutoffSeconds:duration/1000-180,ownerAttempts:16,keeperBudgetLamports:2000000,chainWrites:0,devnetOnly:true});
  const rl=createInterface({input:process.stdin,output:process.stdout});
- try{req(await rl.question("Verify port 3000 PRIVATE. Type RENEW_V4_LONG_DEVNET: ")==="RENEW_V4_LONG_DEVNET","Approval declined");}finally{rl.close();}
+ const word=replaceStopped?"REPLACE_STOPPED_V4_DEVNET":"RENEW_V4_LONG_DEVNET";
+ try{req(await rl.question("Verify port 3000 PRIVATE. Type "+word+": ")===word,"Approval declined");}finally{rl.close();}
  req(Date.now()-offeredAt<60000,"Offer expired; rerun inspection");
  const expiresAt=Date.now()+duration,id=randomBytes(32).toString("hex");
  const plan={version:1,previous:old.oracle,oracle:{...old.oracle,ownerApprovalId:id,expiresAt,maxWrites:baseline.oracle.attempts+extra,budgetLamports:baseline.oracle.fees+extra*10000},owner:{...old.owner,id,expiresAt},keeper:{...old.keeper,ownerApprovalId:id,id:randomBytes(32).toString("hex"),expiresAt},baseline:baseline.oracle};
