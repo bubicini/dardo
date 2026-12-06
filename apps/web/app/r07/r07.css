@@ -4760,3 +4760,12 @@ body:has(> .r07) {
 .r07-live .native-scale-corner button {padding:1px 4px;min-height:20px;line-height:16px;font-size:10px;}
 
 .r07-live .token {position:relative;overflow:hidden;}
+
+/* R4L market browsing and single-outline margin field. */
+.r07 .market-table tbody tr:hover,.r07 .market-table tbody tr:focus-within { background: rgba(0,255,141,.045); }
+.r07 .market-table tbody tr:hover td:first-child { box-shadow: inset 2px 0 #00ff8d; }
+.r07 .market-table .trade-link { display:inline-flex; align-items:center; justify-content:center; min-width:88px; padding:8px 13px; border:1px solid rgba(0,255,141,.26); border-radius:6px; background:rgba(0,255,141,.07); color:#00ff8d; font-weight:600; cursor:pointer; transition:background .15s,border-color .15s; }
+.r07 .market-table .trade-link:hover,.r07 .market-table .trade-link:focus-visible { background:rgba(0,255,141,.16); border-color:#00ff8d; }
+.r07 .market-table .market-data-note { margin:10px 14px; }
+.r07-live .hybrid-ticket .hybrid-amount:focus-within { border-color:#00ff8d; }
+.r07-live .hybrid-ticket .hybrid-amount input,.r07-live .hybrid-ticket .hybrid-amount input:focus-visible { border:0; outline:none; box-shadow:none; background:transparent; }
