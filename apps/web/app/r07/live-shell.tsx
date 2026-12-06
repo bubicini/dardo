@@ -121,7 +121,8 @@ export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnl
       : marketCapacity ? Math.max(availableLeverage(marketCapacity, "long", 0n), availableLeverage(marketCapacity, "short", 0n)) : 0,
   };
   // The market table is denominated in USD market cap, never token mark in SOL.
-  const markets = marketRows.map(row => row.mint === market.mint ? {...market, price:row.price} : row);
+  const caps=new Map(discovery.flatMap(token=>validUsdCap(token.usdCap)?[[token.mint,token.usdCap!.marketCapUsd] as const]:[]));
+  const markets = marketRows.map(row => row.mint === market.mint ? {...market, price:row.price} : row).sort((a,b)=>(caps.get(b.mint??"")??-1)-(caps.get(a.mint??"")??-1));
   const marketLabel = `${market.symbol} / SOL`;
   function selectMarket(mint: string) {
     const next = markets.find(row => row.mint === mint);

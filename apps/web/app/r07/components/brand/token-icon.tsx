@@ -38,6 +38,6 @@ export function TokenIcon({market,id}:{market:PreviewMarket;id?:string}){
  const image=(market.icon?["/r07/"+market.icon+".svg",...candidates]:candidates).find((value):value is string=>!!value&&!failed.includes(value))??null;
  return <span id={id} className={`token ${market.color}`}>
   <span aria-hidden="true" style={{visibility:image&&loaded===image?"hidden":"visible"}}>{market.symbol[0]}</span>
-  {image&&<img key={image} src={image} alt="" width={34} height={34} referrerPolicy="no-referrer" style={{position:"absolute",inset:0,visibility:loaded===image?"visible":"hidden"}} onLoad={e=>{if(e.currentTarget.naturalWidth>0)setLoaded(image);}} onError={()=>{setFailed(old=>[...old,image]);}}/>}
+  {image&&<img key={image} src={image} alt="" width={34} height={34} referrerPolicy="no-referrer" style={{position:"absolute",inset:0,width:"100%",height:"100%",objectFit:"cover",borderRadius:"inherit",visibility:loaded===image?"visible":"hidden"}} onLoad={e=>{if(e.currentTarget.naturalWidth>0)setLoaded(image);}} onError={()=>{setFailed(old=>[...old,image]);}}/>}
  </span>;
 }

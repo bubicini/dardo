@@ -4772,3 +4772,16 @@ body:has(> .r07) {
 .r07 .market-table .market-data-note { margin:10px 14px; }
 .r07-live .hybrid-ticket .hybrid-amount:focus-within { border-color:#00ff8d; }
 .r07-live .hybrid-ticket .hybrid-amount input,.r07-live .hybrid-ticket .hybrid-amount input:focus-visible { border:0; outline:none; box-shadow:none; background:transparent; }
+
+/* Beta: restore approved R07 presentation; no execution or risk changes. */
+.r07-live .live-positions td[data-side="LONG"]{color:var(--green)}
+.r07-live .live-positions td[data-side="SHORT"]{color:var(--red)}
+.r07-live.hybrid-toast-root .transaction-notice{display:grid;grid-template-columns:30px minmax(0,1fr);align-items:start;justify-items:stretch;gap:10px;width:min(340px,calc(100vw - 32px));padding:13px 32px 13px 13px;border-radius:12px;background:#111513;pointer-events:auto}
+.r07-live.hybrid-toast-root .transaction-notice[data-tone="pending"]{border-color:var(--line)}
+.r07-live.hybrid-toast-root [data-tone="pending"] .toast-symbol{color:var(--muted);background:#ffffff0a}
+.r07-live.hybrid-toast-root [data-tone="error"] .toast-symbol{color:var(--red);background:#ff776b19}
+.r07-live.hybrid-toast-root .toast-content{min-width:0;overflow-wrap:normal;word-break:normal}
+.r07-live.hybrid-toast-root .toast-content a{white-space:nowrap}
+.r07-live .hybrid-receipts a{color:var(--muted);font-size:11px;white-space:nowrap}
+.r07-live .hybrid-receipts a:hover{color:var(--green)}
+.r07-live .hybrid-ticket .hybrid-open.is-short:not(:disabled){background:var(--red);border-color:var(--red)}
