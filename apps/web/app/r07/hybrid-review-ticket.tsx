@@ -190,9 +190,9 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
         });
         if(!live())return;
         if(instance.execution&&quote.absolute&&result.review.legs.length===1&&result.review.legs[0].kind==="vault"&&!result.review.legs[0].coClose){
-          setStatus("Approve the transaction in your wallet.");
+          setStatus("Approve in your wallet · maximum debit "+showSol(result.review.maxWalletDebit)+". Includes rent and network fee.");
           const sent=await instance.execution.signAndSubmit({review:result,acceptedDigest:result.digest,acceptCoClose:false,acceptExecution:true,signWire:instance.adapter.signWire});
-          if(live()){setReceipt(sent.receipt);setReceiptChecked(true);inventoryAtRef.current=0;setInventoryAt(0);setStatus("Checking transaction confirmation…");setNotice({text:"Transaction submitted · confirming",error:false,signature:sent.receipt.signature});}
+          if(live()){setReceipt(sent.receipt);setReceiptChecked(true);inventoryAtRef.current=0;setInventoryAt(0);setStatus("Checking transaction confirmation…");setNotice({text:sent.receipt.state==="PENDING_UNKNOWN"?"Submission uncertain · checking receipt":"Checking transaction confirmation…",error:sent.receipt.state==="PENDING_UNKNOWN",signature:sent.receipt.signature});}
         }else setReview(result);
       } else if (action === "inventory") {
         if (!authenticated) return;
