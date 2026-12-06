@@ -185,15 +185,20 @@ function gateway({connection,readSnapshot,deploymentPin,now=Date.now,submitRevie
   const base=Math.min(s.sourceCap,s.globalCap,s.bookCap,l.maxLeverage);
   const opening=s.active&&oracle.status==="Active"&&oracle.depth>=l.minDepth&&oracle.age>=l.minAge&&(v2?s.riskV2.entryAllowed===true&&s.slot<s.riskV2.expiresAtSlot:oracle.volatility<=BigInt(l.maxVolatilityBps))&&!s.publishers.some(p=>eq(p,r.owner));
   let riskCap=0;
-  if(opening)for(let i=1;i<=base;i++){const t=tiers.find(t=>i<=t[0]);if(t&&oracle.age>=t[1]&&(v2||oracle.volatility<=t[2]))riskCap=i;}
+  if(opening&&!(release===4&&submitReviewed&&executionOpeningReady?.(r.mint.toBase58(),s.riskV2.evidenceHash)!==true))for(let i=1;i<=base;i++){const t=tiers.find(t=>i<=t[0]);if(t&&oracle.age>=t[1]&&(v2||oracle.volatility<=t[2]))riskCap=i;}
   const free=s.capital>s.floor+s.reserved?s.capital-s.floor-s.reserved:0n;
   const bucketFree=l.maxTotalReserved>s.bucketReserved?l.maxTotalReserved-s.bucketReserved:0n;
   const maxReserve=[l.maxPositionReserve,free,bucketFree].reduce((a,b)=>a<b?a:b);
-  return JSON.parse(json({owner:body.owner,mint:body.mint,context:s.context,slot:s.slot,oracleStatus:oracle.status,active:s.active,complete:false,rows:[...positions,...pairs,...orders],market:{mark:oracle.mark,volatility:oracle.volatility,riskCap,maxReserve,maxNotional:v2?[l.maxPositionNotional,s.riskV2.stressPositionNotional,s.riskV2.stressGrossOi>s.longOi+s.shortOi?s.riskV2.stressGrossOi-s.longOi-s.shortOi:0n].reduce((a,b)=>a<b?a:b):l.maxPositionNotional,openInterest:s.longOi+s.shortOi,...(v2?{policyVersion:2,stressGrossOi:s.riskV2.stressGrossOi,policyExpiresAtSlot:s.riskV2.expiresAtSlot}: {})},executionAuthorized:false}));
+  const reserveByTier=Object.fromEntries([[5,3000],[10,4000],[25,5000],[50,5500],[100,6000]].map(([tier,bps])=>{
+   const ceiling=s.capital*BigInt(Math.min(bps,l.utilizationBps))/10000n;
+   const available=ceiling>s.reserved?ceiling-s.reserved:0n;
+   return [tier,available<maxReserve?available:maxReserve];
+  }));
+  return JSON.parse(json({owner:body.owner,mint:body.mint,context:s.context,slot:s.slot,oracleStatus:oracle.status,active:s.active,complete:false,rows:[...positions,...pairs,...orders],market:{mark:oracle.mark,volatility:oracle.volatility,riskCap,maxReserve,...(release===4?{absoluteReserve:true,reserveByTier}:{}),maxNotional:v2?[l.maxPositionNotional,s.riskV2.stressPositionNotional,s.riskV2.stressGrossOi>s.longOi+s.shortOi?s.riskV2.stressGrossOi-s.longOi-s.shortOi:0n].reduce((a,b)=>a<b?a:b):l.maxPositionNotional,openInterest:s.longOi+s.shortOi,...(v2?{policyVersion:2,stressGrossOi:s.riskV2.stressGrossOi,policyExpiresAtSlot:s.riskV2.expiresAtSlot}: {})},executionAuthorized:false}));
  }
  function checkOpening(s,r,execute){
   if(!execute||r.action&&r.action!=="place-order")return;
-  if(release===4){req(executionOpeningReady?.(r.mint.toBase58())===true,"Multivenue market not armed for openings");return;}
+  if(release===4){req(executionOpeningReady?.(r.mint.toBase58(),s.riskV2.evidenceHash)===true,"Multivenue market not armed for openings");return;}
   if(!pilotOpeningReady)return;
   req(pilotOpeningReady()===true,"Pilot workers not ready for new exposure");
   req(!s.positions.some(p=>eq(p.owner,r.owner))&&!s.pairs.some(p=>eq(p.maker,r.owner)||eq(p.taker,r.owner))&&!s.orders.some(o=>eq(o.maker,r.owner)),"Close or cancel existing pilot exposure first");
@@ -243,7 +248,7 @@ function gateway({connection,readSnapshot,deploymentPin,now=Date.now,submitRevie
   if(execute){
    req(submitReviewed,"Submission disabled");
    checkOpening(s,x.r,execute);
-   const receipt=await submitReviewed({opensExposure:!x.r.action||x.r.action==="place-order",owner:x.r.owner.toBase58(),mint:x.r.mint.toBase58(),reviewId:body.id,digest:x.digest,wire:Uint8Array.from(tx.serialize()),signature:Uint8Array.from(tx.signatures[0]),context:sim.context.slot,lastValidBlockHeight:x.lastValidBlockHeight,deadline:x.deadline,networkFee:Number(x.networkFee),connection,pin});
+   const receipt=await submitReviewed({opensExposure:!x.r.action||x.r.action==="place-order",...(release===4?{evidenceHash:s.riskV2.evidenceHash}:{}),owner:x.r.owner.toBase58(),mint:x.r.mint.toBase58(),reviewId:body.id,digest:x.digest,wire:Uint8Array.from(tx.serialize()),signature:Uint8Array.from(tx.signatures[0]),context:sim.context.slot,lastValidBlockHeight:x.lastValidBlockHeight,deadline:x.deadline,networkFee:Number(x.networkFee),connection,pin});
    return {validated:true,reviewId:body.id,context:sim.context.slot,unitsConsumed:sim.value.unitsConsumed,executionAuthorized:false,receipt};
   }
   return {validated:true,reviewId:body.id,context:sim.context.slot,unitsConsumed:sim.value.unitsConsumed,executionAuthorized:false};

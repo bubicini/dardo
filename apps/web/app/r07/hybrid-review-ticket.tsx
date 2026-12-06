@@ -152,7 +152,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
     return()=>{cancelled=true;clearTimeout(timer);window.removeEventListener("focus",wake);document.removeEventListener("visibilitychange",wake);};
   },[active,authenticated,session,mint,busy,modalOpen,disabled,unresolved]);
   const validDecimal = (v: string, parsed: bigint) => /^\d{1,20}(\.\d{0,9})?$/.test(v) && (parsed > 0n || /^0+(\.0*)?$/.test(v));
-  const valid=Boolean(market&&terms&&margin>=10000000n&&notional<=U64_MAX&&notional<=BigInt(market.maxNotional)&&leverage<=riskCap&&terms.limit>0n&&terms.limit<=PRICE_MAX&&terms.bps>0n&&terms.cap>0n);
+  const valid=Boolean(market&&terms&&margin>=10000000n&&notional<=U64_MAX&&notional<=BigInt(market.maxNotional)&&leverage<=riskCap&&terms.limit>0n&&terms.limit<=PRICE_MAX&&(terms.absolute||terms.bps>0n)&&terms.cap>0n);
   const payout = amount(minimumPayout, "sol"), cap = amount(makerCap, "sol");
   const makerValid = valid&&cap>0n&&cap<=margin&&makerConsent;
   function clearReview() {
@@ -179,10 +179,10 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
         const prepare = instance.execution?.prepareExecution ?? instance.client.prepare;
         const fresh=await instance.client.inventory({owner:session.owner,mint});if(!live())return;acceptInventory(fresh);
         if(!fresh.market||leverage>fresh.market.riskCap||notional>BigInt(fresh.market.maxNotional))throw Error("Market risk changed");
-        const quote=hybridAutoTerms(margin,leverage,side,fresh.market);if(quote.bps<=0n||quote.cap<=0n||quote.limit<=0n||quote.limit>PRICE_MAX)throw Error("Capacity unavailable");
+        const quote=hybridAutoTerms(margin,leverage,side,fresh.market);if((!quote.absolute&&quote.bps<=0n)||quote.cap<=0n||quote.limit<=0n||quote.limit>PRICE_MAX)throw Error("Capacity unavailable");
         const result = await prepare({
           owner:session.owner,mint,side,margin:String(margin),leverage,limitPrice:String(quote.limit),
-          allowPair:true,allowVault:true,vaultProfitBps:String(quote.bps),minProfitCap:"0",minMatchedNotional:"0",
+          allowPair:!quote.absolute,allowVault:true,...(quote.absolute?{vaultProfitReserve:String(quote.cap)}:{vaultProfitBps:String(quote.bps)}),minProfitCap:quote.absolute?String(quote.cap):"0",minMatchedNotional:"0",
           maxTotalOpenFee: String((notional * 6n + 9999n) / 10000n + 3n),
         });
         if (live()) setReview(result);
@@ -254,7 +254,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
           <div className="quote hybrid-summary">
             <div className="row between"><span>Position size</span><b>{margin>0n?sol(notional):"—"}</b></div>
             <div className="row between"><span>Est. max loss + opening fee</span><b>{margin>0n?sol(margin+(notional*6n+9999n)/10000n+3n):"—"}</b></div>
-            <div className="row between"><span>Estimated vault profit cap</span><b className="green">{terms&&margin>0n?sol(terms.cap):"—"}</b></div>
+            <div className="row between"><span>{terms?.absolute?"Funded profit reserve":"Estimated vault profit cap"}</span><b className="green">{terms&&margin>0n?sol(terms.cap):"—"}</b></div>
             <div className="row between"><span>Price protection</span><b>0.5%</b></div>
           </div>
           <button className="primary hybrid-open" type="button" disabled={!session?disabled:!authenticated?frozen:tradeFrozen||!valid} onClick={()=>{if(!session)connect();else if(!authenticated)void run("auth");else void run("prepare");}}>{!session?"Connect wallet":busy?"Working…":!authenticated?"Reconnect wallet session":riskCap===0?"Market unavailable":leverage>riskCap?"Reduce leverage":`Review ${side==="long"?"Long":"Short"}`}</button>

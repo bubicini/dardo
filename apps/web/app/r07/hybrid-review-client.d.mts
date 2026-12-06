@@ -1,7 +1,7 @@
 export type HybridOpeningRequest = {
   owner: string; mint: string; side: "long" | "short"; margin: string; leverage: number; limitPrice: string;
-  allowPair: boolean; allowVault: boolean; vaultProfitBps: string; minProfitCap: string; minMatchedNotional: string; maxTotalOpenFee: string;
-};
+  allowPair: boolean; allowVault: boolean; minProfitCap: string; minMatchedNotional: string; maxTotalOpenFee: string;
+} & ({vaultProfitBps:string;vaultProfitReserve?:never}|{vaultProfitReserve:string;vaultProfitBps?:never});
 export type HybridLeg = {
   kind: "pair" | "vault"; address: string; side: "long" | "short"; leverage: number; margin: string; notional: string;
   profitCap: string; openingFee: string; coClose: boolean; nonce: string; order?: string; maker?: string;
@@ -31,7 +31,7 @@ export type HybridLifecycleDescription = LifecycleDescription & (
 export type HybridLifecycleReview = Omit<HybridReview,"review"> & { review: HybridLifecycleDescription };
 type InventoryBase = { address: string; side: "long" | "short"; margin: string; leverage: number; notional: string; profitCap: string };
 export type HybridInventoryRow = InventoryBase & ({ kind: "position" | "pair"; entry: string } | { kind: "order"; escrow: string; limitPrice: string; expiresAtSlot: string });
-export type HybridInventory = { owner: string; mint: string; context: number; slot: string; oracleStatus: "Active" | "Reduce only" | "Warmup" | "Stale" | "Halted"; active: boolean; complete: false; rows: HybridInventoryRow[]; market?: {mark:string;volatility:string;riskCap:number;maxReserve:string;maxNotional:string;openInterest:string}; executionAuthorized: false };
+export type HybridInventory = { owner: string; mint: string; context: number; slot: string; oracleStatus: "Active" | "Reduce only" | "Warmup" | "Stale" | "Halted"; active: boolean; complete: false; rows: HybridInventoryRow[]; market?: {mark:string;volatility:string;riskCap:number;maxReserve:string;maxNotional:string;openInterest:string;absoluteReserve?:true;reserveByTier?:Record<string,string>}; executionAuthorized: false };
 export type HybridReceipt = { owner:string; mint:string; reviewId:string; signature:string; state:"PENDING"|"PENDING_UNKNOWN"|"EXPIRED_UNRESOLVED"|"FINALIZED_OK"|"FINALIZED_ERR"; slot?:number };
 type ClientOptions = { fetcher?: typeof fetch; now?: () => number; connectedOwner: () => string | null };
 type ReviewResult = { validated: true; executionAuthorized: false; reviewId: string; context: number; unitsConsumed: number };

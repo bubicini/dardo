@@ -58,7 +58,7 @@ function openSubmission({path,create=false,approval,allowedOwners,deploymentPin,
   e.signal?.throwIfAborted();
   atomic(()=>{
    assertReady(e.owner);
-   if(assertOpeningReady&&e.opensExposure===true){req((multivenue?assertOpeningReady(e.mint):assertOpeningReady())===true,"Pilot workers not ready");req(db.prepare("SELECT count(*) AS n FROM receipts").get().n<lease.maxAttempts-4,"Keep four attempts available for exits");}
+   if(assertOpeningReady&&e.opensExposure===true){req((multivenue?assertOpeningReady(e.mint,e.evidenceHash):assertOpeningReady())===true,"Pilot workers not ready");req(db.prepare("SELECT count(*) AS n FROM receipts").get().n<lease.maxAttempts-4,"Keep four attempts available for exits");}
    db.prepare("INSERT INTO receipts VALUES(?,?,?,?,?,?,?,?,'PENDING',NULL)").run(e.reviewId,signature,e.owner,e.mint,e.digest,e.context,e.lastValidBlockHeight,e.networkFee);
   });
   // The intent is durable before the one allowed transport call. Lost

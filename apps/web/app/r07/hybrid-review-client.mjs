@@ -25,6 +25,7 @@ function lifecycleMatches(r,b){
  return false;
 }
 function validInventory(r,b){
+ if(r?.market?.absoluteReserve!==undefined&&(r.market.absoluteReserve!==true||!r.market.reserveByTier||Object.keys(r.market.reserveByTier).length!==5||![5,10,25,50,100].every(t=>integer(r.market.reserveByTier[t])&&r.market.reserveByTier[t].length<=20&&BigInt(r.market.reserveByTier[t])<=BigInt(r.market.maxReserve))))return false;
  return (r?.market===undefined||(numeric(r.market,["mark","volatility","maxReserve","maxNotional","openInterest"])&&Number.isInteger(r.market.riskCap)&&r.market.riskCap>=0&&r.market.riskCap<=100))&&r?.owner===b.owner&&r.mint===b.mint&&r.complete===false&&r.executionAuthorized===false&&Number.isSafeInteger(r.context)&&r.context>=0&&integer(r.slot)&&typeof r.active==="boolean"&&["Active","Reduce only","Warmup","Stale","Halted"].includes(r.oracleStatus)&&Array.isArray(r.rows)&&r.rows.length<=72&&new Set(r.rows.map(x=>x?.address)).size===r.rows.length&&r.rows.every(x=>x&&key(x.address)&&side(x.side)&&lev(x.leverage)&&numeric(x,["margin","notional","profitCap"])&&(["position","pair"].includes(x.kind)?integer(x.entry):x.kind==="order"&&numeric(x,["escrow","limitPrice","expiresAtSlot"])));
 }
 function freeze(value){
@@ -60,6 +61,7 @@ export function createHybridReviewClient({fetcher=globalThis.fetch,now=Date.now,
    if((r.submissionRequested===true)!==execute)throw Error("Review purpose mismatch");
    const opening=!Object.hasOwn(body,"action");
    const matches=opening?r.review?.side===body.side&&r.review?.margin===body.margin&&r.review?.leverage===body.leverage&&Array.isArray(r.review.legs)&&r.review.legs.length>0&&r.review.legs.every(l=>["pair","vault"].includes(l.kind)&&l.coClose===(l.kind==="pair")):lifecycleMatches(r.review,body)&&integer(r.networkFee);
+   if(opening&&Object.hasOwn(body,"vaultProfitReserve")&&(!integer(body.vaultProfitReserve)||r.review?.profitCap!==body.vaultProfitReserve||r.review?.legs?.length!==1||r.review.legs[0].kind!=="vault"||r.review.legs[0].profitCap!==body.vaultProfitReserve||r.review.legs[0].notional!==String(BigInt(body.margin)*BigInt(body.leverage))||r.review.legs[0].margin!==body.margin||r.review.legs[0].leverage!==body.leverage||r.review.legs[0].side!==body.side))throw Error("Absolute reserve review changed");
    if(epoch!==generation||connectedOwner()!==owner||r.review?.owner!==owner||r.review?.mint!==body.mint||!matches||!isHex(r.id,48)||!isHex(r.digest,64)||!wire(r.unsignedWire)||!Number.isSafeInteger(r.expiresAt)||r.expiresAt<=now())throw Error("Invalid or expired review");
    current=freeze(r);return current;
   }finally{busy=false;}

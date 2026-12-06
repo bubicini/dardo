@@ -1,1 +1,1 @@
-export function hybridAutoTerms(margin:bigint,leverage:number,side:"long"|"short",market:{mark:string;maxReserve:string}):{limit:bigint;bps:bigint;cap:bigint};
+export function hybridAutoTerms(margin:bigint,leverage:number,side:"long"|"short",market:{mark:string;maxReserve:string;absoluteReserve?:true;reserveByTier?:Record<string,string>}):{limit:bigint;bps:bigint;cap:bigint;absolute:boolean};
