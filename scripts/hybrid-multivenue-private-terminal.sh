@@ -3,7 +3,7 @@ set -euo pipefail
 set +x
 umask 077
 cd "$(git rev-parse --show-toplevel)"
-[[ $# -eq 0 || ( $# -eq 1 && "${1:-}" == --renew ) ]]
+[[ $# -eq 0 || ( $# -eq 1 && ( "${1:-}" == --renew || "${1:-}" == --review ) ) ]]
 test "${CODESPACES:-}" = true
 [[ "${CODESPACE_NAME:-}" =~ ^[a-z0-9-]+$ ]]
 test "${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-}" = app.github.dev
@@ -29,19 +29,24 @@ export DARDO_HYBRID_ORIGIN="https://${CODESPACE_NAME}-3000.app.github.dev"
 export DARDO_HYBRID_MULTIVENUE_HEALTH="$ROOT" DARDO_HYBRID_MANIFEST="$ROOT/manifest.json" DARDO_HYBRID_IDL="$ROOT/adaptive_perps.json"
 export DARDO_HYBRID_EXECUTION_APPROVAL="$ROOT/owner-approval.json" DARDO_HYBRID_OWNER_JOURNAL="$ROOT/owner.sqlite"
 export DARDO_MARKET_DATA_PORT=3180 DARDO_SOURCE_PINS="$PWD/services/market-data/census-observed-pins.json" DARDO_PARTIAL_RECEIPT_CHART=1
-if [[ "${1:-}" == --renew ]]; then
+if [[ "${1:-}" == --review ]]; then
+ unset DARDO_HYBRID_EXECUTION DARDO_HYBRID_EXECUTION_APPROVAL DARDO_HYBRID_OWNER_JOURNAL
+elif [[ "${1:-}" == --renew ]]; then
  node --experimental-strip-types services/hybrid/multivenue-operational-renew.mjs
 else
  node --experimental-strip-types services/hybrid/multivenue-operational-prepare.mjs
 fi
 # Both services share the same private configuration and governor. Stop both
 # on supervisor exit; no detached background processes or restart loops.
-worker="" web=""
-cleanup(){ trap - EXIT INT TERM; for p in "$worker" "$web"; do if [[ -n "$p" ]]; then kill -TERM -- "-$p" 2>/dev/null || true; fi; done; for p in "$worker" "$web"; do if [[ -n "$p" ]]; then wait "$p" 2>/dev/null || true; fi; done; }
+worker="" web="" data=""
+cleanup(){ trap - EXIT INT TERM; for p in "$worker" "$web" "$data"; do if [[ -n "$p" ]]; then kill -TERM -- "-$p" 2>/dev/null || true; fi; done; for p in "$worker" "$web" "$data"; do if [[ -n "$p" ]]; then wait "$p" 2>/dev/null || true; fi; done; }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-setsid node --experimental-strip-types services/hybrid/multivenue-workers-devnet.mjs --run-prepared & worker=$!
+setsid bash scripts/hybrid-multivenue-market-data.sh & data=$!
+if [[ "${1:-}" != --review ]]; then
+ setsid node --experimental-strip-types services/hybrid/multivenue-workers-devnet.mjs --run-prepared & worker=$!
+fi
 setsid corepack pnpm --filter @adaptive-perps/web dev --hostname 127.0.0.1 --port 3000 & web=$!
 printf 'DARDO_V4_PRIVATE_TERMINAL origin=%s\n' "$DARDO_HYBRID_ORIGIN"
-wait -n "$worker" "$web"
+if [[ -n "$worker" ]]; then wait -n "$worker" "$web" "$data"; else wait -n "$web" "$data"; fi
