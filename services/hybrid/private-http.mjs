@@ -84,7 +84,9 @@ export function createPrivateHybridHttp({gateway,authenticate,origin,now=Date.no
    // Consume the HTTP capability before the asynchronous core validation.
    // A failed or concurrent request never gets a second signing attempt.
    pending.delete(body.id);
-   const result=await (execute?gateway.submit({id:body.id,digest:body.digest,signedWire:body.signedWire}):gateway.validate(body));
+   let result;
+   try{result=await (execute?gateway.submit({id:body.id,digest:body.digest,signedWire:body.signedWire},identity.owner):gateway.validate(body));}
+   catch(e){if(execute&&e?.code==="PRE_SEND_REJECTED")return fail(409,"PRE_SEND_REJECTED");throw e;}
    if(result?.validated!==true||result.executionAuthorized!==false||result.reviewId!==body.id)return fail(409,"REVIEW_UNAVAILABLE");
    if(execute&&(!result.receipt||result.receipt.owner!==identity.owner||result.receipt.reviewId!==body.id))return fail(409,"REVIEW_UNAVAILABLE");
    return ok(result);
