@@ -67,13 +67,13 @@ export function Markets({
           </thead>
           <tbody id="marketTable">
             {visibleMarkets.map((market) => (
-              <tr key={market.mint ?? market.symbol}>
+              <tr key={market.mint ?? market.symbol} onClick={() => onTrade(market.mint ?? market.symbol)} style={{cursor:"pointer"}}>
                 <td>
-                  <div className="row">
+                  <button type="button" className="row" aria-label={`Open ${market.symbol} market`} style={{background:"transparent",border:0,padding:0,color:"inherit",cursor:"pointer",textAlign:"left"}} onClick={event=>{event.stopPropagation();onTrade(market.mint ?? market.symbol);}}>
                     <TokenIcon market={market} />
                     <b>{market.symbol} / SOL</b>
                     {market.watchOnly && market.mint && <small className="muted" title={market.mint}>{market.mint.slice(0, 4)}…{market.mint.slice(-4)}</small>}
-                  </div>
+                  </button>
                 </td>
                 <td className="mono">{market.price}</td>
                 <td className={changeClass(market)}>{market.change}</td>
@@ -82,7 +82,7 @@ export function Markets({
                 <td>
                   <button
                     className="trade-link"
-                    onClick={() => onTrade(market.mint ?? market.symbol)}
+                    onClick={event => {event.stopPropagation();onTrade(market.mint ?? market.symbol);}}
                   >
                     {market.watchOnly ? "Observe →" : "Trade →"}
                   </button>
