@@ -84,13 +84,13 @@ async function main(){
   };
   const keeperHealth=new Map(),rents=new Map(await Promise.all(hybridRentSizes.map(async n=>[n,BigInt(await connection.getMinimumBalanceForRentExemption(n,"confirmed"))])));
   write("oracle",empty);write("keeper",empty);
-  const warmupStarted=Date.now();let warmupCheckpoint=false,everReady=false;
+  const warmupStarted=Date.now();let warmupCheckpoint=false,everReady=false,lastWarmupMarkets=empty;
   const runOracle=async()=>{while(armed()){
    const start=Date.now();let recovery=true;
    try{const r=await oracle.tick({signal:AbortSignal.any([abort.signal,AbortSignal.timeout(18000)])});write("oracle",r.markets);log("DARDO_V4_ORACLE_TICK",{...r,tickMillis:Date.now()-start,elapsedSeconds:Math.floor((Date.now()-warmupStarted)/1000)});recovery=r.results.some(x=>x.state!=="submitted");
-    everReady ||= r.markets.some(m=>ready(m.mint,m.evidenceHash));
-    if(!warmupCheckpoint&&Date.now()-warmupStarted>=480000){warmupCheckpoint=true;log("DARDO_V4_WARMUP_CHECKPOINT",{everReady,readyMints:r.markets.filter(m=>ready(m.mint,m.evidenceHash)).map(m=>m.mint),markets:r.markets,journal:r.journal,executionAuthorized:false});}}
+    lastWarmupMarkets=r.markets;everReady ||= r.markets.some(m=>ready(m.mint,m.evidenceHash));}
    catch(e){write("oracle",empty);log("DARDO_V4_ORACLE_BLOCKED",{reason:"source-or-publish-unavailable"});if(!armed())break;}
+   if(!warmupCheckpoint&&Date.now()-warmupStarted>=480000){warmupCheckpoint=true;log("DARDO_V4_WARMUP_CHECKPOINT",{everReady,readyMints:lastWarmupMarkets.filter(m=>ready(m.mint,m.evidenceHash)).map(m=>m.mint),lastSuccessfulAssessment:lastWarmupMarkets,journal:oracle.status(),executionAuthorized:false});}
    // Aim inside the on-chain 5–10s interval, not exactly at its lower edge.
    // Early source snapshots, pending intents and local denials get an earlier
    // fresh read; publish still checks source timestamp, slot and journal.
