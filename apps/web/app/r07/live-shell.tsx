@@ -38,7 +38,7 @@ const pilotSymbols: Readonly<Record<string,string>> = Object.freeze({
 
 export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnly = false }: { hybridMints?: string[]; hybridExecution?: boolean; hybridOnly?: boolean } = {}) {
   const { view, navigate } = useNavigation();
-  const terminal = useTerminal(hybridOnly ? hybridMints[0] : undefined);
+  const terminal = useTerminal(hybridOnly ? hybridMints[0] : undefined,hybridMints.length>0);
   const catalog = useCatalog(terminal.mint);
 
   const [selected, setSelected] = useState<PreviewMarket | null>(null);
