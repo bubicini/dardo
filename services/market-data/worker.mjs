@@ -178,10 +178,11 @@ async function main() {
         if(browseSeeds.length&&now>=nextBrowse&&governor.status().open){
           nextBrowse=now+8_000;
           const mint=browseSeeds[browseCursor++%browseSeeds.length];
-          if(!store.market(mint)){
-            try{const market=await source.resolve(mint);console.log(JSON.stringify({mode,state:"browse-seed",mint,discovered:Boolean(market),executionAuthorized:false}));}
-            catch(error){note(error);}
-          }
+          try{
+            const known=store.market(mint);
+            if(!known){const market=await source.resolve(mint);console.log(JSON.stringify({mode,state:"browse-seed",mint,discovered:Boolean(market),executionAuthorized:false}));}
+            else if(Date.now()-(known.reference?.observedAt??0)>30000)await source.refreshReference(mint);
+          }catch(error){note(error);}
         }
         for (const [mint, view] of watched) if (now - view.observed > 120_000) watched.delete(mint);
 
