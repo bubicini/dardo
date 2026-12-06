@@ -79,7 +79,9 @@ async function main(){
  }
  verifyPrevious();const baseline=stats();
  phase="devnet";
- governor=configuredGovernor();req(governor?.status().open,"Shared Helius budget required");
+ governor=configuredGovernor();const budget=governor?.status();
+ if(singleMarket)emit("DARDO_V4_HELIUS_BUDGET",{...budget,executionAuthorized:false});
+ req(budget?.open,"Shared Helius budget required");
  const rpc=helius("devnet");await requireCluster(rpc);const c=rpc.connection,pin=await verifyHybridMultivenueDeployment(c,manifest.deployment);
  const rents=new Map();for(const n of hybridRentSizes)rents.set(n,BigInt(await c.getMinimumBalanceForRentExemption(n,"confirmed")));
  const markets=[];

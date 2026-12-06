@@ -14,13 +14,15 @@ test("absolute reserve uses available funded capacity, not percentage or margin 
 });
 test("readiness is bound to both workers, exact policy, manifest and fresh timestamps",()=>{
  const manifestSha="a".repeat(64),approvalId="b".repeat(64),deploymentSha="c".repeat(64);
- const record=role=>({role,manifestSha,approvalId,deploymentSha,at:1000,expiresAt:50000,markets:[{mint,evidenceHash,ready:true}]});
+ const record=role=>({role,manifestSha,approvalId,deploymentSha,at:1000,expiresAt:300000,markets:[{mint,evidenceHash,ready:true}]});
  const rows={oracle:record("oracle"),keeper:record("keeper")};let now=1000;
  const ready=createMultivenueReadiness({root:"/private",manifestSha,approvalId,deploymentSha,now:()=>now,read:(_,role)=>rows[role]});
  assert.equal(ready(mint,evidenceHash),true);assert.equal(ready(mint,"d".repeat(64)),false);
  rows.keeper.markets[0].ready=false;assert.equal(ready(mint,evidenceHash),false);rows.keeper=record("keeper");
  rows.oracle.manifestSha="d".repeat(64);assert.equal(ready(mint,evidenceHash),false);rows.oracle=record("oracle");
  now=16001;assert.equal(ready(mint,evidenceHash),false);
+ now=120000;rows.oracle.at=now;rows.keeper.at=now;assert.equal(ready(mint,evidenceHash),false);
+ now=119999;rows.oracle.at=now;rows.keeper.at=now;assert.equal(ready(mint,evidenceHash),true);
 });
 test("wallet review rejects reduced or substituted absolute reserve before signing",async()=>{
  const body={owner,mint,side:"long",margin:String(S/100n),leverage:100,vaultProfitReserve:String(2n*S)};

@@ -24,6 +24,6 @@ test("publisher preserves source timestamp and slot, clamps depth, and rejects s
 });
 test("actual atomic health files require both roles and policy identity",()=>{
  const root=mkdtempSync(join(tmpdir(),"dardo-health-"));chmodSync(root,0o700);
- const common={root,manifestSha:hash,approvalId:id,deploymentSha:"d".repeat(64),expiresAt:50000,markets:[{mint:scope.mint,evidenceHash,ready:true}],now:1000};
+ const common={root,manifestSha:hash,approvalId:id,deploymentSha:"d".repeat(64),expiresAt:300000,markets:[{mint:scope.mint,evidenceHash,ready:true}],now:1000};
  try{const ready=createMultivenueReadiness({...common,now:()=>1000});writeMultivenueHealth({...common,role:"oracle"});assert.equal(ready(scope.mint,evidenceHash),false);writeMultivenueHealth({...common,role:"keeper"});assert.equal(ready(scope.mint,evidenceHash),true);assert.equal(ready(scope.mint,hash),false);writeMultivenueHealth({...common,role:"keeper",markets:[]});assert.equal(ready(scope.mint,evidenceHash),false);}finally{rmSync(root,{recursive:true,force:true});}
 });
