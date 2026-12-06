@@ -1,3 +1,4 @@
+import {multivenueSourceAllowed} from "./multivenue-scope.mjs";
 // H4.1 read-only candidate. A trusted Devnet RPC and reviewed source pins
 // are prerequisites, not claims of economic independence or deployment approval.
 import {createHash} from "node:crypto";
@@ -6,7 +7,7 @@ import {PublicKey,SystemProgram,SYSVAR_CLOCK_PUBKEY} from "@solana/web3.js";
 import {HYBRID_PROGRAM_ID,hybridMarketAccounts,hybridTraderAddress,hybridPositionAddress,hybridOrderAddress,hybridPairAddress,decodeFundedOrder} from "../../packages/sdk/hybrid.ts";
 import {HYBRID_TERMS,pairEconomics} from "../../packages/sdk/hybrid-math.ts";
 import {quote,PRICE_MAX} from "../../packages/sdk/quote.ts";
-import {decodeRiskV2Tail,decodeSingleSourceTail,RISK_V2_IDL_SHA,RELEASE_SCALING_IDL_SHA,SINGLE_SOURCE_IDL_SHA} from "../../packages/sdk/hybrid-risk-v2.ts";
+import {decodeRiskV2Tail,decodeSingleSourceTail,RISK_V2_IDL_SHA,RELEASE_SCALING_IDL_SHA,SINGLE_SOURCE_IDL_SHA,MULTIVENUE_ELF_SHA,MULTIVENUE_IDL_SHA} from "../../packages/sdk/hybrid-risk-v2.ts";
 export const CANDIDATE_IDL_SHA="7fd1fbd75a58d0242017b70136778f0a7d4a49e2ef459997dca639172c9f8348";
 const GENESIS="EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",WSOL=new PublicKey("So11111111111111111111111111111111111111112"),SYSVAR=new PublicKey("Sysvar1111111111111111111111111111111111111"),TROLL=new PublicKey("5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2");
 const req=(v,m)=>{if(!v)throw Error(m)},b=x=>BigInt(x.toString()),eq=(a,b)=>a instanceof PublicKey&&a.equals(b),validKey=x=>x instanceof PublicKey&&!x.equals(PublicKey.default),min=(a,b)=>a<b?a:b,max=(a,b)=>a>b?a:b,abs=x=>x<0n?-x:x;
@@ -21,7 +22,7 @@ export function candidateCoder(idlBytes){
  req(program.programId.equals(HYBRID_PROGRAM_ID),"Wrong IDL program");return program.coder.accounts;
 }
 // Separate coder identity; existing deployed V1 reader remains strict.
-const v2Coders=new WeakSet(),releaseCoders=new WeakSet(),singleCoders=new WeakSet();
+const v2Coders=new WeakSet(),releaseCoders=new WeakSet(),singleCoders=new WeakSet(),multivenueCoders=new WeakSet();
 export function candidateV2Coder(idlBytes){
  req(createHash("sha256").update(idlBytes).digest("hex")===RISK_V2_IDL_SHA,"Unreviewed V2 IDL");
  const program=new Program(JSON.parse(idlBytes.toString()),{});
@@ -39,6 +40,10 @@ export function candidateSingleSourceCoder(idlBytes){
  const program=new Program(JSON.parse(idlBytes.toString()),{});
  req(program.programId.equals(HYBRID_PROGRAM_ID),"Wrong single-source IDL program");
  const coder=program.coder.accounts;v2Coders.add(coder);releaseCoders.add(coder);singleCoders.add(coder);return coder;
+}
+export function candidateMultivenueCoder(idlBytes){
+ req(createHash("sha256").update(idlBytes).digest("hex")===MULTIVENUE_IDL_SHA,"Unreviewed multivenue IDL");
+ const coder=candidateSingleSourceCoder(idlBytes);multivenueCoders.add(coder);return coder;
 }
 const lamports=info=>{req(info&&Number.isSafeInteger(info.lamports)&&info.lamports>=0,"Unsafe lamports");return BigInt(info.lamports);};
 function decode(coder,kind,info){
@@ -109,7 +114,7 @@ export async function readHybridSnapshot({connection,coder,rents,registry,owner=
  req(Number.isSafeInteger(context.slot)&&context.slot>=0&&(minContextSlot===undefined||context.slot>=minContextSlot)&&value.length===requests.length,"Inconsistent RPC context");
  const rows=new Map(requests.map(([name],i)=>[name,value[i]])),get=(name,kind)=>decode(coder,kind,rows.get(name));
  const config=get("config","globalConfig"),m=get("market","market"),book=get("book","marketBook"),v=get("master","hybridMasterVault"),margin=get("margin","hybridMarginVault"),treasury=get("treasury","hybridTreasury"),bucket=get("bucket","hybridMarketBucket");
- const v2=v2Coders.has(coder),release=releaseCoders.has(coder),singleRevision=singleCoders.has(coder),policyInfo=rows.get("policy");
+ const v2=v2Coders.has(coder),release=releaseCoders.has(coder),singleRevision=singleCoders.has(coder),multivenue=multivenueCoders.has(coder),policyInfo=rows.get("policy");
  const single=singleRevision&&registry.singleSource===true;
  req(!registry.singleSource||single,"Single-source revision required");
  if(v2)req(policyInfo&&eq(policyInfo.owner,HYBRID_PROGRAM_ID)&&!policyInfo.executable&&policyInfo.data.length===166,"Invalid V2 policy account");
@@ -133,7 +138,7 @@ export async function readHybridSnapshot({connection,coder,rents,registry,owner=
   const pump=new PublicKey("6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"),amm=new PublicKey("pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA");
   const creator=PublicKey.findProgramAddressSync([Buffer.from("pool-authority"),registry.mint.toBuffer()],pump)[0];
   const pool=PublicKey.findProgramAddressSync([Buffer.from("pool"),Buffer.alloc(2),creator.toBuffer(),registry.mint.toBuffer(),WSOL.toBuffer()],amm)[0];
-  req(!pilot&&mode==="live"&&!registry.mint.equals(TROLL)&&eq(source.pool,pool)&&eq(source.sourceProgram,amm)&&[25,50,100].includes(limits.maxLeverage),"Single-source policy identity");
+  req(!pilot&&mode==="live"&&!registry.mint.equals(TROLL)&&(multivenue?multivenueSourceAllowed(registry.mint,source.pool,source.sourceProgram):eq(source.pool,pool)&&eq(source.sourceProgram,amm))&&[25,50,100].includes(limits.maxLeverage),"Single-source policy identity");
  }
  req(pilot?(registry.mint.equals(TROLL)&&mode==="live"&&book.maxLeverage===100):mode==="dual"?book.maxLeverage>10:book.maxLeverage<=10,"Wrong source mode");
  if(pilot)req(limits.maxPositionNotional<=100000000000n&&limits.maxGrossOi<=100000000000n&&limits.maxSkew<=100000000000n&&limits.maxTotalReserved<=10000000000n&&limits.minDepth>=10000000000n&&limits.minAge>=2592000n&&limits.maxVolatilityBps<=25&&limits.utilizationBps<=4000,"Pilot limits");
@@ -172,7 +177,7 @@ export async function readHybridSnapshot({connection,coder,rents,registry,owner=
  });
  req(sum(open.map(p=>p.reserve))<=bucketReserved&&sum(matched.map(p=>p.notional))<=paired&&sum(open.map(p=>p.margin))+sum(matched.map(p=>p.terms.makerMargin+p.terms.takerMargin))<=locked,"Candidate liabilities exceed ledger");
  for(const side of ["long","short"])req(sum(open.filter(p=>p.side===side).map(p=>p.notional))+sum(matched.map(p=>p.notional))<=(side==="long"?longOi:shortOi),"Candidate OI exceeds ledger");
- return {market,mode,owner,context:context.slot,slot,now,active:bucket.active,oracle,sourceCap,publishers,...(v2?{riskV2}:{}),...(release?{releaseRevision:singleRevision?SINGLE_SOURCE_IDL_SHA:RELEASE_SCALING_IDL_SHA}:{}),...(single?{legacyBookCap:book.maxLeverage}:{}),globalCap:config.maxLeverage,bookCap:single?ceilings.maxLeverage:book.maxLeverage,limits,capital,reserved,floor,bucketReserved,longOi,shortOi,paired,locked,walletSol,traderNonce,orders:funded,positions:open,pairs:matched,rents,executionAuthorized:false};
+ return {market,mode,owner,context:context.slot,slot,now,active:bucket.active,oracle,sourceCap,publishers,...(v2?{riskV2}:{}),...(release?{releaseRevision:multivenue?MULTIVENUE_ELF_SHA:singleRevision?SINGLE_SOURCE_IDL_SHA:RELEASE_SCALING_IDL_SHA}:{}),...(single?{legacyBookCap:book.maxLeverage}:{}),globalCap:config.maxLeverage,bookCap:single?ceilings.maxLeverage:book.maxLeverage,limits,capital,reserved,floor,bucketReserved,longOi,shortOi,paired,locked,walletSol,traderNonce,orders:funded,positions:open,pairs:matched,rents,executionAuthorized:false};
 }
 
 // Discovery is advisory, never the source of financial account data. Bound

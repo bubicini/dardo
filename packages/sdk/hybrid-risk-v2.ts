@@ -23,3 +23,7 @@ function decodeTail(data:Uint8Array,limits:{maxPositionNotional:bigint;maxGrossO
  if(/^0+$/.test(evidenceHash)||stressPositionNotional===0n||stressPositionNotional>limits.maxPositionNotional||stressPositionNotional>stressGrossOi||stressGrossOi>limits.maxGrossOi||expiresAtSlot===0n)throw Error("Invalid V2 policy evidence");
  return Object.freeze({version:2 as const,evidenceHash,stressPositionNotional,stressGrossOi,expiresAtSlot,entryAllowed:expiresAtSlot>slot&&expiresAtSlot-slot<=1000000n});
 }
+
+// R3G owner-verified multivenue artifact; same ABI, distinct executable identity.
+export const MULTIVENUE_ELF_SHA="dcba47ae3debd45d8506071cf572b905ff1266ce50eaebffb9c7c86b4bfd27ee";
+export const MULTIVENUE_IDL_SHA="c4eef8fad5f5eeff97ffad85c111740fde70f22740d607ba689a465949530a1d";
