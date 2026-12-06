@@ -15,7 +15,7 @@ test("source signing requires exact Devnet risk approval and explicit depth ceil
  for(const patch of [{mode:"mainnet"},{acknowledgesUnverifiedEconomics:false},{ownerApprovalId:hash},{markets:[{...row,payloadSha:hash}]}])assert.throws(()=>parseMultivenueOracleApproval({...raw,...patch},manifest,hash,id,1000));
 });
 test("publisher preserves source timestamp and slot, clamps depth, and rejects substituted revisions",()=>{
- const sample={...scope,sourceRevision:{payloadSha:scope.payloadSha},sourceSlot:100,timestamp:1000,mark:200n,candidateDepth:2000000000n,executionAuthorized:false,sourceIntegrityProven:false,economicPolicyApproved:false};
+ const sample={...scope,sourceRevision:{program:scope.program,payloadSha:scope.payloadSha},sourceSlot:100,timestamp:1000,mark:200n,candidateDepth:2000000000n,executionAuthorized:false,sourceIntegrityProven:false,economicPolicyApproved:false};
  const state={feed:{latest:{sequence:3n,timestamp:995n,markLo:190n,markHi:0n},sourceSlot:99n},now:1001n,createdAt:1n,pool:scope.pool,program:scope.program};
  const obs=approvedObservation(sample,state,row,1001);assert.equal(obs.sequence,4n);assert.equal(obs.sourceSlot,100n);assert.equal(obs.timestamp,1000n);assert.equal(obs.depth,1000000000n);
  assert.equal(approvedObservation({...sample,timestamp:999},state,row,1001),null);

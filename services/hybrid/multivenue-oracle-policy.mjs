@@ -23,7 +23,7 @@ export function parseMultivenueOracleApproval(raw,manifest,manifestSha,ownerAppr
  return Object.freeze({...raw,markets:Object.freeze(rows)});
 }
 export function approvedObservation(row,state,approved,nowSeconds){
- req(row&&approved&&row.mint===approved.mint&&row.pool===approved.pool&&row.program===approved.program&&row.sourceRevision?.payloadSha===approved.payloadSha&&row.executionAuthorized===false&&row.sourceIntegrityProven===false&&row.economicPolicyApproved===false,"Unreviewed source identity");
+ req(row&&approved&&row.mint===approved.mint&&row.pool===approved.pool&&row.program===approved.program&&row.sourceRevision?.program===approved.program&&row.sourceRevision?.payloadSha===approved.payloadSha&&row.executionAuthorized===false&&row.sourceIntegrityProven===false&&row.economicPolicyApproved===false,"Unreviewed source identity");
  req(safe(row.sourceSlot)&&safe(row.timestamp)&&safe(nowSeconds)&&row.timestamp<=nowSeconds&&nowSeconds-row.timestamp<=15&&typeof row.mark==="bigint"&&row.mark>0n&&typeof row.candidateDepth==="bigint"&&row.candidateDepth>0n,"Stale or invalid observation");
  const time=BigInt(row.timestamp),slot=BigInt(row.sourceSlot),prior=BigInt(state.feed.latest.timestamp.toString()),seq=BigInt(state.feed.latest.sequence.toString());
  if(time<state.createdAt||time>state.now||state.now-time>15n||slot<=BigInt(state.feed.sourceSlot.toString())||seq>0n&&time-prior<5n)return null;
