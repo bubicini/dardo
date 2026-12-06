@@ -87,7 +87,8 @@ async function main(){
   async function reconcilePackets(packets){
    let pending=packets.slice(),floor=minSlot,finalized=0,expired=0;const successful=[];
    for(let poll=0;pending.length&&poll<100;poll++){
-    const height=await read("finalized-height",()=>c.getBlockHeight("finalized"));req(safe(height),"Invalid finalized height");
+    const expiryFloor=await read("expiry-slot",()=>c.getSlot({commitment:"finalized",minContextSlot:floor}));req(safe(expiryFloor)&&expiryFloor>=floor,"Invalid expiry slot");
+    const height=await read("finalized-height",()=>c.getBlockHeight({commitment:"finalized",minContextSlot:expiryFloor}));req(safe(height),"Invalid finalized height");
     const next=[];
     for(let i=0;i<pending.length;i+=128){
      const group=pending.slice(i,i+128);
@@ -95,8 +96,8 @@ async function main(){
      req(safe(response.context.slot)&&response.value.length===group.length,"Invalid reconciliation response");
      for(const [j,p] of group.entries()){
       const st=response.value[j];
-      if(st?.confirmationStatus==="finalized"&&st.confirmations===null){req(safe(st.slot)&&st.slot>=p.context&&st.err===null,"Finalized write rejected or receipt context mismatch");floor=Math.max(floor,st.slot);finalized++;successful.push(p);}
-      else if(st===null&&height>p.height&&response.context.slot>=p.context){expired++;}
+      if(st?.confirmationStatus==="finalized"&&st.confirmations===null){req(safe(st.slot)&&st.slot>=p.context&&response.context.slot>=st.slot&&st.err===null,"Finalized write rejected or receipt context mismatch");floor=Math.max(floor,st.slot);finalized++;successful.push(p);}
+      else if(st===null&&height>p.height&&response.context.slot>=Math.max(p.context,expiryFloor)){expired++;floor=Math.max(floor,expiryFloor);}
       else next.push(p);
      }
     }
@@ -104,7 +105,7 @@ async function main(){
    }
    req(pending.length===0,"Previous signatures unresolved; no retry");
    // Obtain a finalized slot after expiry rather than using a possibly newer confirmed status context.
-   const finalizedSlot=await read("finalized-slot",()=>c.getSlot("finalized"));
+   const finalizedSlot=await read("finalized-slot",()=>c.getSlot({commitment:"finalized",minContextSlot:floor}));
    req(safe(finalizedSlot)&&finalizedSlot>=floor,"Invalid finalized slot");minSlot=Math.max(minSlot,finalizedSlot);
    return {finalized,expired,successful};
   }
@@ -190,7 +191,7 @@ async function main(){
     else {emit("DARDO_V4_BATCH_RESOLVED",{role,finalized:resolved.finalized,expired:resolved.expired,pending:work.pending.length});await pause(1500);}
    }
    verifyBuffer(x,bytes,authority);req(x.lamports>=meta[role].rent,"Buffer rent shortfall");
-   const verified={...meta[role],slot:minSlot,writeCount:attempts.size};
+   const verified={...meta[role],slot:minSlot,writeCount:[...attempts.keys()].filter(k=>k.startsWith(role+":")).length};
    if(!existsSync(join(dir,role+"-verified.json")))save(role+"-verified.json",verified);
    else {const v=load(role+"-verified.json");req(v.address===verified.address&&v.sha===verified.sha&&v.length===verified.length&&v.rent===verified.rent,"Existing verification mismatch");}
   }
