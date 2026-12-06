@@ -5,6 +5,7 @@ import {createInterface} from "node:readline/promises";
 import {homedir} from "node:os";
 import {VersionedTransaction} from "@solana/web3.js";
 import {configuredGovernor} from "../market-data/governor.mjs";
+import {finitePilotOpeningReady} from "../market-data/v4-finite-credit.mjs";
 import {mainnetRead,compatibility} from "../market-data/source.mjs";
 import {DLMM} from "../live/meteora-observation.mjs";
 import {readReleaseSourceBatch,DLMM_REVISION} from "../live/release-source-batch.mjs";
@@ -45,6 +46,8 @@ async function main(){
  const armed=()=>{try{return !abort.signal.aborted&&Date.now()<deadline&&Object.entries(paths).every(([k,p])=>sha256(privateFile(p,limits[k]))===hashes[k]);}catch{return false;}};
  req(armed(),"Worker disarmed");req(process.env.DARDO_HELIUS_BUDGET_DB&&lstatSync(process.env.DARDO_HELIUS_BUDGET_DB).isFile(),"Existing shared governor required");
  governor=configuredGovernor();req(governor&&process.env.HELIUS_API_KEY,"Helius configuration required");
+ const finiteOpeningReady=()=>{try{return !Object.hasOwn(oracleApproval,"pilotMint")||finitePilotOpeningReady(governor.status(),oracleApproval.pilotCreditBaseline);}catch{return false;}};
+ req(finiteOpeningReady(),"Finite pilot opening budget unavailable");
  phase="devnet";const target=helius("devnet");await requireCluster(target);const connection=target.connection;
  const verified=await verifyHybridMultivenueDeployment(connection,manifest.deployment);
  phase="custody";for(const role of ["oracle","keeper"])privateFile(join(homedir(),".dardo-custody","dardo-"+role+"-keypair.json"),4096);
@@ -81,7 +84,7 @@ async function main(){
   const ready=createMultivenueReadiness(common);let previousReady="";
   const write=(role,markets)=>{
    const scoped=role==="oracle"?scopeOracleHealth(manifest,oracleApproval,markets):markets;
-   writeMultivenueHealth({...common,role,markets:Date.now()+180000<deadline?scoped:scoped.map(m=>({...m,ready:false}))});
+   writeMultivenueHealth({...common,role,markets:Date.now()+180000<deadline&&(role!=="oracle"||finiteOpeningReady())?scoped:scoped.map(m=>({...m,ready:false}))});
    const mints=empty.filter(m=>ready(m.mint,m.evidenceHash)).map(m=>m.mint),key=mints.join(",");
    if(key!==previousReady){previousReady=key;log("DARDO_V4_RUNTIME_READINESS",{readyMints:mints,expiresAt:deadline,openingsReady:mints.length>0,devnetOnly:true});}
   };

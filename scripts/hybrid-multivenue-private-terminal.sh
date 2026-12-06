@@ -23,7 +23,7 @@ exec 8< "$CUSTODY/hybrid-keeper-runtime-v1"; flock -n 8
 exec 6< "$CUSTODY/hybrid-owner-runtime-v1"; flock -n 6
 exec 7< "$RELEASE"; flock -n 7
 exec 5< "$ROOT"; flock -n 5
-unset DARDO_UPGRADE_RPC DARDO_HYBRID_PILOT_EXECUTION DARDO_WALLET_CLOSE_CANDIDATE DARDO_EXECUTION_MINTS DARDO_DEVNET_TCG_PILOT DARDO_DEVNET_100X_PILOT DARDO_EXPLICIT_PROFIT_REVIEW DARDO_LOCAL_READS
+unset DARDO_V4_FINITE_PILOT DARDO_UPGRADE_RPC DARDO_HYBRID_PILOT_EXECUTION DARDO_WALLET_CLOSE_CANDIDATE DARDO_EXECUTION_MINTS DARDO_DEVNET_TCG_PILOT DARDO_DEVNET_100X_PILOT DARDO_EXPLICIT_PROFIT_REVIEW DARDO_LOCAL_READS
 export DARDO_PRIVATE_RPC=1 DARDO_PRIVATE_HYBRID=1 DARDO_HYBRID_ONLY=1 DARDO_HYBRID_EXECUTION=1
 export DARDO_HYBRID_ORIGIN="https://${CODESPACE_NAME}-3000.app.github.dev"
 export DARDO_HYBRID_MULTIVENUE_HEALTH="$ROOT" DARDO_HYBRID_MANIFEST="$ROOT/manifest.json" DARDO_HYBRID_IDL="$ROOT/adaptive_perps.json"
@@ -34,6 +34,7 @@ if [[ "${1:-}" == --review ]]; then
 elif [[ "${1:-}" == --renew || "${1:-}" == --replace-stopped || "${1:-}" == --single-market ]]; then
  export DARDO_V4_RPC_PACING=1
  if [[ "${1:-}" == --single-market ]]; then
+  export DARDO_V4_FINITE_PILOT=1
   node --experimental-strip-types services/hybrid/multivenue-operational-renew.mjs --single-market
  elif [[ "${1:-}" == --replace-stopped ]]; then
   node --experimental-strip-types services/hybrid/multivenue-operational-renew.mjs --replace-stopped

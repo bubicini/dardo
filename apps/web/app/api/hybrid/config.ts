@@ -1,6 +1,6 @@
 import "server-only";
 import { constants, openSync, fstatSync, readFileSync, closeSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { lstatSync } from "node:fs";
 import { createHash } from "node:crypto";
 import type { PublicKey } from "@solana/web3.js";
@@ -8,6 +8,9 @@ import { privateRpcConfig } from "../terminal/upstream";
 import { parseHybridManifest, parseHybridMultivenueManifest } from "../../../../../services/hybrid/manifest.mjs";
 
 import { createMultivenueReadiness } from "../../../../../services/hybrid/multivenue-readiness.mjs";
+import { configuredGovernor } from "../../../../../services/market-data/governor.mjs";
+import { finitePilotOpeningReady } from "../../../../../services/market-data/v4-finite-credit.mjs";
+import { CLAUDIA_PILOT_MINT } from "../../../../../services/hybrid/v4-single-market-scope.mjs";
 import { MULTIVENUE_IDL_SHA } from "../../../../../packages/sdk/hybrid-risk-v2.ts";
 
 function localFile(path: string | undefined, limit: number) {
@@ -60,7 +63,17 @@ function load() {
       const digest=sha(approvalBytes);
       const readyRoot=process.env.DARDO_HYBRID_MULTIVENUE_HEALTH;
       if(revision===4&&(!readyRoot||!isAbsolute(readyRoot)))throw Error("Private multivenue worker health path required");
-      const openingReady=revision===4?createMultivenueReadiness({root:readyRoot!,manifestSha:sha(manifestBytes),approvalId:approval.id,deploymentSha:manifest.deployment.elfSha}):undefined;
+      let openingReady:((mint:string,evidenceHash:string)=>boolean)|undefined;
+      if(revision===4){
+        const oraclePath=join(readyRoot!,"oracle-approval.json"),oracleBytes=localFile(oraclePath,32768),oracleDigest=sha(oracleBytes),oracle=JSON.parse(oracleBytes.toString("utf8"));
+        if(oracle.mode!=="devnet-test-sol-only"||oracle.manifestSha!==sha(manifestBytes)||oracle.ownerApprovalId!==approval.id||oracle.expiresAt!==approval.expiresAt)throw Error("Oracle approval identity mismatch");
+        const finite=Object.hasOwn(oracle,"pilotMint");
+        if(finite&&(oracle.pilotMint!==CLAUDIA_PILOT_MINT||!Number.isSafeInteger(oracle.pilotCreditBaseline)||oracle.pilotCreditBaseline<0))throw Error("Invalid finite pilot approval");
+        const healthReady=createMultivenueReadiness({root:readyRoot!,manifestSha:sha(manifestBytes),approvalId:approval.id,deploymentSha:manifest.deployment.elfSha});
+        openingReady=(mint,evidenceHash)=>{
+          try{return sha(localFile(oraclePath,32768))===oracleDigest&&(!finite||(mint===CLAUDIA_PILOT_MINT&&finitePilotOpeningReady(configuredGovernor()?.status(),oracle.pilotCreditBaseline)))&&healthReady(mint,evidenceHash);}catch{return false;}
+        };
+      }
       execution={approval,journalPath,openingReady,assertArmed:()=>{
         try{return Date.now()<approval.expiresAt&&sha(localFile(path,4096))===digest;}catch{return false;}
       }};
