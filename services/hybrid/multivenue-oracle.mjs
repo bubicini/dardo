@@ -37,7 +37,7 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
  const stats=()=>db.prepare("SELECT count(*) AS attempts,coalesce(sum(fee),0) AS fees FROM attempts").get();
  const latest=m=>db.prepare("SELECT * FROM attempts WHERE mint=? AND signature NOT IN (SELECT signature FROM nonexecuted) ORDER BY rowid DESC LIMIT 1").get(m);
  const failures=()=>db.prepare("SELECT 1 FROM attempts WHERE state='FAILED' AND signature NOT IN (SELECT signature FROM nonexecuted) LIMIT 1").get();
- let busy=false;
+ let busy=false,rentCache=null;
  async function state(m,floor,commitment="confirmed"){
   const market=pd("market",m.mint,WSOL,Buffer.from([1,0])),source=pd("source-config",market),a=hybridMarketAccounts(market,"live"),publisher=actor.publicKey;
   const {context,value}=await connection.getMultipleAccountsInfoAndContext([source,a.feed,SYSVAR_CLOCK_PUBKEY,publisher],{commitment,minContextSlot:floor});
@@ -123,13 +123,14 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
   return {mint,state:"submitted",signature};
  }
  async function readiness(pin,results){
-  const rows=[],rents=new Map(await Promise.all(hybridRentSizes.map(async n=>[n,BigInt(await connection.getMinimumBalanceForRentExemption(n,"confirmed"))])));
-  for(const m of manifest.markets){const mint=String(m.mint),p=approval.markets.find(x=>x.mint===mint);let ready=false;
+  if(!rentCache||now()-rentCache.at>=60000){const values=await Promise.all(hybridRentSizes.map(async n=>[n,BigInt(await connection.getMinimumBalanceForRentExemption(n,"confirmed"))]));rentCache={at:now(),rents:new Map(values)};}
+  const rents=rentCache.rents;
+  return Promise.all(manifest.markets.map(async m=>{const mint=String(m.mint),p=approval.markets.find(x=>x.mint===mint);let ready=false;
    try{const s=await readHybridSnapshot({connection,coder,rents,registry:m,minContextSlot:pin.context});const last=latest(mint);
     ready=!!last&&["CONFIRMED","FINALIZED"].includes(last.state)&&s.oracle.sequence===BigInt(last.sequence)&&results.some(r=>r.mint===mint&&["cadence","submitted"].includes(r.state))&&s.active&&s.oracle.status==="Active"&&s.oracle.depth>=s.limits.minDepth&&s.riskV2.entryAllowed===true&&s.riskV2.evidenceHash===p.evidenceHash&&stats().attempts+manifest.markets.length*3<=approval.maxWrites&&stats().fees+manifest.markets.length*3*MAX_FEE<=approval.budgetLamports;
    }catch{/* pre-activation or unavailable: not ready */}
-   rows.push({mint,evidenceHash:p.evidenceHash,ready});
-  }return rows;
+   return {mint,evidenceHash:p.evidenceHash,ready};
+  }));
  }
  return Object.freeze({status:stats,async tick({signal=AbortSignal.timeout(18000)}={}){
   req(!busy,"Oracle already running");busy=true;
