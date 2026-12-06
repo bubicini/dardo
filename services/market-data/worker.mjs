@@ -108,7 +108,9 @@ async function main() {
   const file = shadow ? env.DARDO_SOURCE_SHADOW_PINS : pathToPins;
   const baseDataGovernor=env.DARDO_V4_READONLY_DATA==="1"&&governor?v4CatalogGovernor(governor,{execution:env.DARDO_V4_RPC_PACING==="1"}):governor;
   const dataGovernor=env.DARDO_V4_FINITE_PILOT==="1"&&baseDataGovernor?{take:(method,params,priority)=>finitePilotCatalogAllowed(method)?baseDataGovernor.take(method,params,priority):"credit_budget"}:baseDataGovernor;
-  const rpc = env.HELIUS_API_KEY && governor && file ? mainnetRead(env.HELIUS_API_KEY, dataGovernor) : null;
+  const cacheOnly=env.DARDO_V4_PILOT_CACHE_ONLY==="1";
+  if(cacheOnly&&!(mode==="serve"&&partialCandidate&&env.DARDO_V4_READONLY_DATA==="1"&&env.DARDO_V4_FINITE_PILOT==="1"))throw new Error("invalid-pilot-cache-only-mode");
+  const rpc = !cacheOnly && env.HELIUS_API_KEY && governor && file ? mainnetRead(env.HELIUS_API_KEY, dataGovernor) : null;
   const pins = rpc ? JSON.parse(readFileSync(file, "utf8")) : null;
   let server;
   const guard = rpc ? compatibility(rpc,pins) : null;
@@ -165,7 +167,7 @@ async function main() {
     },
   });
   server.server.listen(port, "127.0.0.1");
-  console.log(JSON.stringify({ mode, port, providerConfigured: !!source }));
+  console.log(JSON.stringify({ mode, port, providerConfigured: !!source, cacheOnly }));
   try {
     while (!stopping) {
       if (!source) { await wait(1000); continue; }

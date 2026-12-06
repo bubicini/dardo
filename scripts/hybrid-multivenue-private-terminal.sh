@@ -66,6 +66,10 @@ cleanup(){ trap - EXIT INT TERM; for p in "$worker" "$web" "$data"; do if [[ -n 
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+if [[ "${1:-}" == --resume-claudia ]]; then
+ # Cache-only auxiliary server: no chart/catalog upstream requests during this scoped test.
+ export DARDO_V4_PILOT_CACHE_ONLY=1
+fi
 setsid bash scripts/hybrid-multivenue-market-data.sh & data=$!
 if [[ "${1:-}" != --review ]]; then
  setsid node --experimental-strip-types services/hybrid/multivenue-workers-devnet.mjs --run-prepared & worker=$!

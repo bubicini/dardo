@@ -23,6 +23,7 @@ import {verifyHybridMultivenueDeployment} from "./review-gateway.mjs";
 import {writeMultivenueHealth} from "./multivenue-health-writer.mjs";
 import {createMultivenueReadiness} from "./multivenue-readiness.mjs";
 import {oracleMarketScope,scopeOracleHealth} from "./v4-single-market-scope.mjs";
+const oracleFailureReason=e=>{const m=String(e?.message??"");return /rate_budget|credit_budget|oracle-fee-context-behind|oracle-blockhash-context-behind|Oracle journal\/feed divergence|Oracle finality backlog|Oracle transaction rejected/.exec(m)?.[0]??"source-or-publish-unavailable";};
 const req=(x,m)=>{if(!x)throw Error(m)},safe=x=>Number.isSafeInteger(x)&&x>0,hex=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x)&&!/^0+$/.test(x);
 const exact=(x,fields)=>x&&Object.keys(x).sort().join(",")===fields.split(",").sort().join(",");
 const log=(kind,data={})=>console.log(JSON.stringify({kind,...data},(_,v)=>typeof v==="bigint"?String(v):v));
@@ -97,7 +98,7 @@ async function main(){
    const start=Date.now();let recovery=true,results=[];
    try{const r=await oracle.tick({signal:AbortSignal.any([abort.signal,AbortSignal.timeout(18000)])});write("oracle",r.markets);log("DARDO_V4_ORACLE_TICK",{...r,tickMillis:Date.now()-start,elapsedSeconds:Math.floor((Date.now()-warmupStarted)/1000)});results=r.results;recovery=r.results.some(x=>x.state!=="submitted");
     lastWarmupMarkets=r.markets;everReady ||= r.markets.some(m=>ready(m.mint,m.evidenceHash));}
-   catch(e){write("oracle",empty);log("DARDO_V4_ORACLE_BLOCKED",{reason:"source-or-publish-unavailable"});if(!armed())break;}
+   catch(e){write("oracle",empty);log("DARDO_V4_ORACLE_BLOCKED",{reason:oracleFailureReason(e)});if(!armed())break;}
    if(!warmupCheckpoint&&Date.now()-warmupStarted>=480000){warmupCheckpoint=true;log("DARDO_V4_WARMUP_CHECKPOINT",{everReady,readyMints:lastWarmupMarkets.filter(m=>ready(m.mint,m.evidenceHash)).map(m=>m.mint),lastSuccessfulAssessment:lastWarmupMarkets,journal:oracle.status(),executionAuthorized:false});}
    // Aim inside the on-chain 5–10s interval, not exactly at its lower edge.
    // Early source snapshots, pending intents and local denials get an earlier

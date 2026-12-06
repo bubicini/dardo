@@ -1,6 +1,7 @@
 // Explicit bounded publisher. Mainnet reads only; signer/transport exclusively Devnet.
 import {readClockBatch} from "./clock-batch.mjs";
 import {observationCadence,oracleSendOutcome} from "./v4-cadence.mjs";
+import {createOracleDeliveryRecovery} from "./oracle-delivery-recovery.mjs";
 import {assertWarmupPermit,validateWarmupPermit} from "./v4-local-warmup.mjs";
 import {oracleMarketScope,scopeOracleHealth} from "./v4-single-market-scope.mjs";
 import {DatabaseSync} from "node:sqlite";
@@ -51,6 +52,7 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
  const latest=m=>db.prepare("SELECT * FROM attempts WHERE mint=? AND signature NOT IN (SELECT signature FROM nonexecuted) ORDER BY rowid DESC LIMIT 1").get(m);
  const failures=()=>db.prepare("SELECT 1 FROM attempts WHERE state='FAILED' AND signature NOT IN (SELECT signature FROM nonexecuted) LIMIT 1").get();
  let busy=false,rentCache=null;
+ const delivery=createOracleDeliveryRecovery({now,assertArmed:()=>{arm();return true;},sendExact});
  async function state(m,floor,commitment="confirmed"){
   const market=pd("market",m.mint,WSOL,Buffer.from([1,0])),source=pd("source-config",market),a=hybridMarketAccounts(market,"live"),publisher=actor.publicKey;
   const {context,value}=await readClockBatch(connection,[source,a.feed,SYSVAR_CLOCK_PUBKEY,publisher],{commitment,minContextSlot:floor,clockIndex:2,contextError:"Oracle state context",identityError:"Oracle clock or wallet",clockError:"Oracle clock context"});
@@ -94,7 +96,7 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
   });
   return true;
  }
- async function reconcile(){
+ async function reconcile(signal){
   const rows=db.prepare("SELECT * FROM attempts WHERE state IN ('PENDING','CONFIRMED','FAILED') AND signature NOT IN (SELECT signature FROM nonexecuted) ORDER BY rowid LIMIT 65").all();
   req(rows.length<=64,"Oracle finality backlog");
   if(!rows.length)return;
@@ -102,7 +104,15 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
   req(safe(result?.context?.slot)&&result.value.length===rows.length,"Oracle receipt context");
   for(const [i,r] of rows.entries()){
    const x=result.value[i];if(result.context.slot<r.context)continue;
-   if(!x){if(recoverNonexecuted&&["PENDING","FAILED"].includes(r.state)&&await connection.getBlockHeight("confirmed")>r.height)await resolveNonexecuted(r);continue;}
+   if(!x){
+    if(recoverNonexecuted&&["PENDING","FAILED"].includes(r.state)){
+     const height=await connection.getBlockHeight({commitment:"confirmed",minContextSlot:r.context});
+     if(height>r.height){delivery.forget(r.signature);await resolveNonexecuted(r);}
+     else if(r.state==="PENDING"&&signal)await delivery.retry({signature:r.signature,context:result.context.slot,height,signal});
+    }
+    continue;
+   }
+   delivery.forget(r.signature);
    req(safe(x.slot)&&x.slot>=r.context&&Object.hasOwn(x,"err"),"Oracle receipt mismatch");
    if(x.err!==null){
     if(x.confirmationStatus!=="finalized"||x.confirmations!==null){if(!recoverNonexecuted)throw Error("Oracle transaction rejected");continue;}
@@ -142,6 +152,7 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
   signal.throwIfAborted();arm();
   if(Math.floor(now()/1000)<row.timestamp||Math.floor(now()/1000)-row.timestamp>15)return {mint,state:"stale"};
   atomic(()=>{const n=stats();req(n.attempts<approval.maxWrites&&n.fees+MAX_FEE<=approval.budgetLamports,"Oracle budget exhausted");req(latest(mint)?.signature===prior?.signature,"Oracle attempt changed");db.prepare("INSERT INTO attempts VALUES(?,?,?,?,?,?,?,'PENDING')").run(signature,mint,String(obs.sequence),String(obs.sourceSlot),sim.context.slot,block.value.lastValidBlockHeight,MAX_FEE);});
+  delivery.remember({signature,wire,context:sim.context.slot,height:block.value.lastValidBlockHeight,sourceTimestamp:row.timestamp});
   let sendOutcome="rpc-returned";const sendStarted=now();
   try{await sendExact(Uint8Array.from(wire),{skipPreflight:true,maxRetries:2,preflightCommitment:"confirmed",minContextSlot:sim.context.slot},signal,signature);}catch(error){sendOutcome=oracleSendOutcome(error);/* exact signature remains pending; never create a replacement until reconciled */}
   return {mint,state:"submitted",signature,sendOutcome,cadence,timing:{stateMillis,packetMillis,simulationMillis,sendMillis:now()-sendStarted,totalMillis:now()-publishStarted}};
@@ -164,7 +175,7 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
    // Independent reads and receipt reconciliation can overlap. All must finish
    // successfully before any signing; never publish a partial result.
    const started=now();
-   const checks=await Promise.allSettled([verifyHybridMultivenueDeployment(connection,manifest.deployment),reconcile(),readSources()]);
+   const checks=await Promise.allSettled([verifyHybridMultivenueDeployment(connection,manifest.deployment),reconcile(signal),readSources()]);
    for(const x of checks)if(x.status==="rejected")throw x.reason;
    const pin=checks[0].value,batch=checks[2].value;
    req(!failures(),"Oracle failed receipt unresolved");
@@ -173,9 +184,9 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
    const settled=await Promise.allSettled(activeMarkets.map(m=>publish(m,batch.rows.find(r=>r.mint===String(m.mint)),pin,signal)));
    const results=settled.map((x,i)=>x.status==="fulfilled"?x.value:{mint:String(activeMarkets[i].mint),state:"blocked",reason:/^[A-Za-z0-9 :_-]{1,100}$/.test(x.reason?.message??"")?x.reason.message:"rpc-or-observation-unavailable"});
    // Poll the same signatures only; confirmation may arrive immediately or in a later tick.
-   if(results.some(r=>r.state==="submitted")){
+   if(results.some(r=>r.state==="submitted"||r.state==="pending")){
     for(let i=0;i<3;i++){
-     signal.throwIfAborted();await reconcile();
+     signal.throwIfAborted();await reconcile(signal);
      if(!db.prepare("SELECT 1 FROM attempts WHERE state='PENDING' LIMIT 1").get())break;
      if(i<2)await new Promise(resolve=>setTimeout(resolve,400));
     }
