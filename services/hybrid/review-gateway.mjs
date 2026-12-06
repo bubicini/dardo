@@ -86,7 +86,7 @@ function descriptionFor(s,r,plan,intent,v2,release=false){
  // mistake a locally reviewed digest for source independence or approval.
  const opens=!r.action||r.action==="place-order";
  return {...description,policyVersion:2,elfSha:release===4?MULTIVENUE_ELF_SHA:release===3?SINGLE_SOURCE_ELF_SHA:release?RELEASE_SCALING_ELF_SHA:RISK_V2_ELF_SHA,idlSha:release===4?MULTIVENUE_IDL_SHA:release===3?SINGLE_SOURCE_IDL_SHA:release?RELEASE_SCALING_IDL_SHA:RISK_V2_IDL_SHA,
-  ...(release===3?{sourcePolicy:s.riskV2.sourcePolicy??"original"}:{}),
+  ...((release===3||release===4)?{sourcePolicy:s.riskV2.sourcePolicy??"original"}:{}),
   ...(opens?{riskPolicy:{evidenceHash:s.riskV2.evidenceHash,stressPositionNotional:s.riskV2.stressPositionNotional,stressGrossOi:s.riskV2.stressGrossOi,expiresAtSlot:s.riskV2.expiresAtSlot,limits:s.limits,sourceCap:s.sourceCap,...(s.riskV2.sourcePolicy==="single"?{approvedStressPositionNotional:s.riskV2.approvedStressPositionNotional,approvedStressGrossOi:s.riskV2.approvedStressGrossOi}: {})}}:{}),
   executionAuthorized:false};
 }

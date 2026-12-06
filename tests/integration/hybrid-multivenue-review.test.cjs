@@ -209,7 +209,7 @@ test("R3H: exact STONK multivenue signed review, both directions and keeper",asy
  assert.throws(()=>pins.decodeRiskV2Tail(svm.getAccount(A.policy).data,snap.limits,snap.slot),/Invalid V2 policy magic/);
  assert.equal((await gateway.inventory(identity)).market.riskCap,100);
  const executeLocal=async r=>{
-  const tx=sign(r);assert.equal(r.review.sourcePolicy,"single");assert.equal(r.review.elfSha,pins.MULTIVENUE_ELF_SHA);
+  const tx=sign(r);assert.equal(r.review.sourcePolicy,"single");assert.equal(r.review.elfSha,pins.MULTIVENUE_ELF_SHA);assert.equal(r.review.idlSha,pins.MULTIVENUE_IDL_SHA);assert.equal(r.review.executionAuthorized,false);
   const v=await gateway.validate(payload(r,tx));assert.equal(v.validated,true);assert.equal(v.executionAuthorized,false);
   const sent=svm.sendTransaction(tx);assert.ok(sent instanceof TransactionMetadata,sent instanceof FailedTransactionMetadata?sent.meta().logs().join("\n"):"");
  };
