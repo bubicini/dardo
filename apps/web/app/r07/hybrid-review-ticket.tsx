@@ -176,7 +176,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
         clearReview();
         const prepare = instance.execution?.prepareExecution ?? instance.client.prepare;
         const fresh=await instance.client.inventory({owner:session.owner,mint});if(!live())return;acceptInventory(fresh);
-        if(!fresh.market||leverage>fresh.market.riskCap||notional>BigInt(fresh.market.maxNotional))throw Error("Market risk changed");
+        if(!fresh.market||leverage>fresh.market.riskCap||notional>BigInt(fresh.market.maxNotional)){setStatus(fresh.oracleStatus==="Active"?"Current risk limits or worker readiness changed.":"Market "+fresh.oracleStatus+" · wait for a fresh Active feed.");return;}
         const quote=hybridAutoTerms(margin,leverage,side,fresh.market);if((!quote.absolute&&quote.bps<=0n)||quote.cap<=0n||quote.limit<=0n||quote.limit>PRICE_MAX)throw Error("Capacity unavailable");
         const result = await prepare({
           owner:session.owner,mint,side,margin:String(margin),leverage,limitPrice:String(quote.limit),
@@ -208,7 +208,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
         clearReview(); setInventory(null); setTarget(null); setSessionExpiry(0); setReceiptChecked(false); setReceipt(null); await instance.adapter.logout();
       }
     } catch {
-      if (live()) { clearReview(); if(instance.execution?.pendingReview() || (allowExecution && action==="receipt")){setReceiptChecked(false);setStatus("Submission status unresolved. Check receipt before continuing; do not resend.");}else setStatus("Private review unavailable. Check the wallet, deployment and market eligibility, then review again."); }
+      if (live()) { clearReview(); if(instance.execution?.pendingReview() || (allowExecution && action==="receipt")){setReceiptChecked(false);setStatus("Submission status unresolved. Check receipt before continuing; do not resend.");}else if(action==="prepare"){inventoryAtRef.current=0;setInventoryAt(0);setStatus("Review unavailable · updating market readiness. No order submitted.");}else setStatus("Private review unavailable. Check the wallet, deployment and market eligibility, then review again."); }
     } finally { actionInFlight.current=false;if (live()) setBusy(false); }
   }
   const frozen = busy || disabled;
