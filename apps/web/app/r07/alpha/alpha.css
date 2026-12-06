@@ -14,3 +14,25 @@
 .alpha-shell .alpha-evidence>.panel:last-child{grid-column:1/-1}
 .alpha-shell .alpha-evidence a,.alpha-shell .alpha-evidence button{justify-self:start}
 @media(max-width:680px){.alpha-shell .alpha-metrics,.alpha-shell .alpha-evidence{grid-template-columns:1fr}.alpha-shell .alpha-notice{font-size:10px}}
+
+/* Read-only market discovery and timestamped reference charts. */
+.alpha-shell .alpha-reference{margin:20px 0 32px}
+.alpha-shell .alpha-reference input{width:clamp(100px,22vw,230px);background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:8px 10px}
+.alpha-shell .alpha-reference .section-line{flex-wrap:wrap}
+.alpha-shell .alpha-chart-switch,.alpha-shell .alpha-chart-tools{padding:8px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.alpha-shell .alpha-reference-surface{height:clamp(260px,40vh,450px);min-width:0}
+.alpha-shell .alpha-reference-empty{display:grid;place-content:center;min-height:240px;color:var(--muted);padding:20px;text-align:center}
+.alpha-shell .alpha-reference-chart .alpha-chart-tools:last-child{border-bottom:0;border-top:1px solid var(--line)}
+.alpha-shell .live-positions .section-head{min-height:38px;flex-shrink:0}
+.alpha-shell .live-positions{min-height:100px}
+
+@media(min-width:1061px){
+ .alpha-shell .workspace{height:calc(100dvh - 148px);min-height:620px}
+ .alpha-shell .center{grid-template-rows:minmax(0,1fr) 156px;min-height:0}
+ .alpha-shell .center>section:first-child{min-height:0}
+ .alpha-shell .alpha-replay,.alpha-shell .alpha-chart-switch,.alpha-shell .chartbar,.alpha-shell .chart-footer{flex-shrink:0}
+ .alpha-shell .chart-wrap,.alpha-shell .chartarea{min-height:0}
+ .alpha-shell .alpha-reference-chart{flex:1;display:flex;flex-direction:column;min-height:0}
+ .alpha-shell .alpha-reference-surface,.alpha-shell .alpha-reference-empty{flex:1;min-height:0;height:auto;margin:0}
+ .alpha-shell .live-positions .section-head{position:sticky;top:0;z-index:1;background:var(--panel)}
+}

@@ -1,6 +1,6 @@
 import { DotMatrix } from "../brand/dot-matrix";
 import type { Navigate } from "../../navigation";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   changeClass,
   matchesMarket,
@@ -14,9 +14,13 @@ export function Markets({
   markets,
   onTrade,
   liveMarketCap = false,
+  extra,
+  tableLabel = "Markets",
 }: {
   active: boolean;
   liveMarketCap?: boolean;
+  extra?: ReactNode;
+  tableLabel?: string;
   navigate: Navigate;
   markets: readonly PreviewMarket[];
   onTrade: (symbol: PreviewMarket["symbol"]) => void;
@@ -38,9 +42,10 @@ export function Markets({
         </h1>
         <p>Find a market and compare its available leverage.</p>
       </div>
+      {extra}
       <div className="section-line row between">
         <div>
-          <h2>Markets</h2>
+          <h2>{tableLabel}</h2>
         </div>
         <div className="search market-search">
           <span className="muted">⌕</span>

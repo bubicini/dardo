@@ -19,7 +19,7 @@ export function gross(s:Ledger,market?:string){return s.positions.filter(p=>!mar
 export function total(s:Ledger){return s.balance+s.vault+s.fees+s.positions.reduce((sum,p)=>sum+p.margin,0n);}
 export function parseMargin(v:string){if(!/^\d{1,9}(\.\d{0,9})?$/.test(v))return 0n;const [a,b='']=v.split('.');return BigInt(a)*SOL+BigInt(b.padEnd(9,'0'));}
 export function money(v:bigint){const neg=v<0n,a=neg?-v:v;return (neg?'−':'')+String(a/SOL)+(a%SOL?'.'+String(a%SOL).padStart(9,'0').replace(/0+$/,''):'')+' SOL';}
-export function price(v:bigint){return String(v/PRICE_UNIT)+'.'+String(v%PRICE_UNIT).padStart(18,'0').slice(0,12);}
+export function price(v:bigint){const digits=String(v%PRICE_UNIT).padStart(18,'0');return String(v/PRICE_UNIT)+'.'+(v>0n&&v<1_000_000n?digits:digits.slice(0,12));}
 export function maxMargin(s:Ledger,market:string,leverage:number){if(!Number.isInteger(leverage)||leverage<1||leverage>100)return 0n;const l=BigInt(leverage);return min(s.balance*10000n/(10000n+l*6n),MAX_NOTIONAL/l,(MARKET_GROSS-gross(s,market))/l);}
 export function prepare(s:Ledger,market:string,side:Side,margin:bigint,leverage:number){
  requireOk(Object.hasOwn(s.marks,market)&&Number.isInteger(leverage)&&leverage>=1&&leverage<=100&&['long','short'].includes(side),'Select a valid market and leverage');
