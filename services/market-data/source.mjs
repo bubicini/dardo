@@ -134,7 +134,7 @@ function info(raw) {
   return { ...raw, owner: new PublicKey(raw.owner), data: Buffer.from(raw.data[0], "base64") };
 }
 
-export function compatibility(rpc, pins, clock = Date.now, capturePrograms = null) {
+export function compatibility(rpc, pins, clock = Date.now, capturePrograms = null, pinnedAlternate = false) {
   // Alternate program lists are fingerprint-only; never authorize them using existing Pump pins.
   const programs = capturePrograms ?? [PUMP, AMM];
   assert(Array.isArray(programs) && programs.length > 0 && programs.length <= 2 &&
@@ -144,7 +144,7 @@ export function compatibility(rpc, pins, clock = Date.now, capturePrograms = nul
   let previousSlot = 0;
   let checking;
   const source = async (capture = false) => {
-    assert(!capturePrograms || capture, "fingerprint-only-programs");
+    assert(!capturePrograms || capture || pinnedAlternate, "fingerprint-only-programs");
     const response = await rpc("getMultipleAccounts", [[...programs, ...dataAddresses].map(String),
       { ...finalized, minContextSlot: previousSlot, encoding: "base64", dataSlice: { offset: 0, length: 45 } }], 1);
     assert(Number.isSafeInteger(response.context.slot) && response.context.slot >= previousSlot, "stale-compatibility-context");
@@ -164,7 +164,7 @@ export function compatibility(rpc, pins, clock = Date.now, capturePrograms = nul
       const identity = { program: program.toBase58(), programData: address.toBase58(), slot, authority, idl: capturePrograms ? null : IDL_REVISION };
       const old = verified.get(program.toBase58());
       if (!capture) assert(pin && pin.slot === slot && pin.authority === authority && pin.programData === identity.programData &&
-        pin.idl === IDL_REVISION && /^[a-f0-9]{64}$/.test(pin.payloadSha), "unapproved-program-revision");
+        pin.idl === (capturePrograms ? null : IDL_REVISION) && /^[a-f0-9]{64}$/.test(pin.payloadSha), "unapproved-program-revision");
       let payloadSha = old?.payloadSha;
       if (capture || !payloadSha) {
         downloaded = true;
