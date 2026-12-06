@@ -37,7 +37,13 @@ export async function readReleaseSourceBatch({rpc,pumpGuard,dlmmCapture,mints,no
  const snap=await rpc("getMultipleAccounts",[keys,{commitment:"finalized",encoding:"base64",minContextSlot:snapshotFloor}],3);
  const slot=snap.context?.slot;
  req(Number.isSafeInteger(slot)&&slot>=snapshotFloor&&snap.value?.length===keys.length,"candidate-batch-context");
- const time=await rpc("getBlockTime",[slot],3);
+ // Independent reads after the same finalized snapshot can overlap. The
+ // after-revision bracket still must cover this exact slot and match before.
+ const [time,afterPump,afterDlmm]=await Promise.all([
+  rpc("getBlockTime",[slot],3),
+  wantPump.length?pumpGuard.check():null,
+  wantDlmm?dlmmCapture.fingerprint():null
+ ]);
  const accounts=new Map(keys.map((k,i)=>[k,snap.value[i]])),get=k=>raw(accounts.get(String(k)));
  const rows=[];
  // A bin transition between reads invalidates this tick rather than mixing arrays.
@@ -57,7 +63,6 @@ export async function readReleaseSourceBatch({rpc,pumpGuard,dlmmCapture,mints,no
   rows.push({...target,program:String(AMM),sourceSlot:slot,timestamp:time,...m,sourceRevision:revision,sourceIntegrityProven:false,economicPolicyApproved:false,executionAuthorized:false});
   }catch(e){if(!mints)throw e;/* Selected runtime scope: one invalid market must not halt the others. */}
  }
- const [afterPump,afterDlmm]=await Promise.all([wantPump.length?pumpGuard.check():null,wantDlmm?dlmmCapture.fingerprint():null]);
  if(wantPump.length)req(afterPump.context>=slot&&identity(beforePump.revisions)===identity(afterPump.revisions),"candidate-pump-revision-bracket");
  if(wantDlmm){req(afterDlmm.context>=slot&&afterDlmm.revisions.length===1,"candidate-dlmm-revision-bracket");assertDlmmRevision(afterDlmm.revisions[0]);}
  assertSourceClock(slot,snapshotFloor,time,now());

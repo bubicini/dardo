@@ -45,7 +45,14 @@ export async function checkGovernanceFunding(p,keys){
  req(cfg?.owner.equals(HYBRID_PROGRAM_ID)&&!cfg.executable&&cfg.data.length===74,'Governance configuration identity');
  const config=p.coder.decode('globalConfig',cfg.data);
  req(config.admin.equals(keys.admin.publicKey)&&config.riskAuthority.equals(keys.risk.publicKey)&&config.maxLeverage===100,'Governance configuration mismatch');
- req([admin,risk].every(x=>x?.owner.equals(SystemProgram.programId)&&!x.executable&&x.data.length===0&&Number.isSafeInteger(x.lamports))&&admin.lamports>=30020000,'Existing governance fee headroom required');
+ const accountStatus=x=>x===null?'missing':x?.owner.equals(SystemProgram.programId)&&!x.executable&&x.data.length===0&&Number.isSafeInteger(x.lamports)&&x.lamports>=0?'system-wallet':'unexpected-account';
+ const adminStatus=accountStatus(admin),riskStatus=accountStatus(risk);
+ const adminBalance=adminStatus==='system-wallet'?admin.lamports:adminStatus==='missing'?0:null;
+ const riskBalance=riskStatus==='system-wallet'?risk.lamports:riskStatus==='missing'?0:null;
+ emit('DARDO_V4_GOVERNANCE_FUNDING',{network:'devnet',context:r.context.slot,admin:{address:APPROVED.admin,status:adminStatus,lamports:adminBalance,requiredLamports:30020000,deficitLamports:adminBalance===null?null:Math.max(0,30020000-adminBalance)},risk:{address:APPROVED.risk,status:riskStatus,lamports:riskBalance,paysFee:false},chainWrites:0});
+ req(adminStatus!=='unexpected-account'&&riskStatus!=='unexpected-account','Governance wallet identity invalid');
+ req(adminStatus==='system-wallet'&&adminBalance>=30020000,'Admin Devnet fee headroom required');
+ req(riskStatus==='system-wallet','Risk Devnet wallet account missing');
  return {adminBalance:admin.lamports,riskBalance:risk.lamports,maximumGovernanceFeeLamports:20000,executionAuthorized:false};
 }
 export function verifiedPolicyReader(connection,manifest,coder){

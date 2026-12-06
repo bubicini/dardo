@@ -122,7 +122,7 @@ export async function runLocalWarmup(p,{consent,onActive,signal}){
     const r=await oracle.tick({signal:AbortSignal.any([signal,AbortSignal.timeout(18000)])});results=r.results;
     emit('DARDO_V4_MAC_WARMUP_TICK',{...r,elapsedSeconds:Math.floor((Date.now()-permit.issuedAt)/1000)});
     const f=r.feeds.find(x=>x.mint===CLAUDIA_PILOT_MINT);
-    if(!action&&armed()&&permit.approval.expiresAt-Date.now()>=90000&&f?.status==='Active'&&f.spotFast<=25n&&f.fastSlow<=40n&&f.depth>=5000000000n&&f.age>=2592000n&&['CONFIRMED','FINALIZED'].includes(f.lastIntent)){
+    if(!action&&armed()&&permit.approval.expiresAt-Date.now()>=90000&&f?.status==='Active'&&f.spotFast<=25n&&f.fastSlow<=40n&&f.depth>=5000000000n&&f.age>=2592000n&&f.volatility<=300n&&f.samples>=31&&f.historySeconds>=300&&BigInt(f.latestAgeSeconds)>=0n&&BigInt(f.latestAgeSeconds)<=7n&&['CONFIRMED','FINALIZED'].includes(f.lastIntent)){
      action=Promise.resolve().then(()=>onActive({prepared:p,permit,feed:f,assertArmed:armed})).then(v=>{actionResult=v;actionDone=true;},e=>{actionError=e;actionDone=true;});
     }
    }catch(e){emit('DARDO_V4_MAC_WARMUP_TICK_BLOCKED',{reason:/^[A-Za-z0-9 :_-]{1,100}$/.test(e?.message??'')?e.message:'source-or-publish-unavailable',executionAuthorized:false});}

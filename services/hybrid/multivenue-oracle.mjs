@@ -118,27 +118,29 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
   arm();signal.throwIfAborted();const mint=String(m.mint),policyRow=approval.markets.find(x=>x.mint===mint),prior=latest(mint);
   if(prior?.state==="PENDING")return {mint,state:"pending"};
   req(prior?.state!=="FAILED","Oracle journal failure");
-  const s=await state(m,pin.context);
+  const publishStarted=now(),s=await state(m,pin.context),stateMillis=now()-publishStarted;
   if(prior)req(b(s.feed.latest.sequence)===BigInt(prior.sequence)&&b(s.feed.sourceSlot)===BigInt(prior.sourceSlot),"Oracle journal/feed divergence");
   const obs=approvedObservation(row,s,policyRow,Math.floor(now()/1000));
   const cadence=observationCadence(row,s);
-  if(!obs)return {mint,state:"cadence",cadence};
+  if(!obs)return {mint,state:"cadence",cadence,timing:{stateMillis}};
   req(obs.mark<=PRICE_MAX&&s.balance>=20000000+MAX_FEE*activeMarkets.length,"Oracle balance/mark");
   const ix=await program.methods.updatePrice({...obs,sourceSlot:bn(obs.sourceSlot),timestamp:bn(obs.timestamp),sequence:bn(obs.sequence),mark:bn(obs.mark),depth:bn(obs.depth)}).accountsStrict({feed:s.feedKey,source:s.source,publisher:s.publisher}).instruction();
   req(ix.programId.equals(HYBRID_PROGRAM_ID)&&ix.keys.filter(k=>k.isWritable).length===1&&ix.keys.some(k=>k.isWritable&&k.pubkey.equals(s.feedKey)),"Unexpected price instruction");
+  const packetStarted=now();
   const block=validateOracleBlock(await connection.getLatestBlockhashAndContext({commitment:"confirmed",minContextSlot:s.context}),s.context),tx=new Transaction({feePayer:s.publisher,recentBlockhash:block.value.blockhash}).add(ix);
   const fee=await connection.getFeeForMessage(tx.compileMessage(),"confirmed");validateOracleFee(fee,block.context.slot,MAX_FEE);
-  arm();tx.sign(actor);const wire=tx.serialize(),signature=utils.bytes.bs58.encode(tx.signature);
+  arm();tx.sign(actor);const wire=tx.serialize(),signature=utils.bytes.bs58.encode(tx.signature),packetMillis=now()-packetStarted,simulationStarted=now();
   const sim=await connection.simulateTransaction(VersionedTransaction.deserialize(wire),{sigVerify:true,replaceRecentBlockhash:false,commitment:"confirmed",minContextSlot:fee.context.slot});
   req(safe(sim.context.slot)&&sim.context.slot>=fee.context.slot&&sim.value.err===null,"Oracle simulation rejected");
   const height=await connection.getBlockHeight({commitment:"confirmed",minContextSlot:sim.context.slot});
   req(safe(height)&&height<=block.value.lastValidBlockHeight,"Oracle packet expired");
+  const simulationMillis=now()-simulationStarted;
   signal.throwIfAborted();arm();
   if(Math.floor(now()/1000)<row.timestamp||Math.floor(now()/1000)-row.timestamp>15)return {mint,state:"stale"};
   atomic(()=>{const n=stats();req(n.attempts<approval.maxWrites&&n.fees+MAX_FEE<=approval.budgetLamports,"Oracle budget exhausted");req(latest(mint)?.signature===prior?.signature,"Oracle attempt changed");db.prepare("INSERT INTO attempts VALUES(?,?,?,?,?,?,?,'PENDING')").run(signature,mint,String(obs.sequence),String(obs.sourceSlot),sim.context.slot,block.value.lastValidBlockHeight,MAX_FEE);});
-  let sendOutcome="rpc-returned";
+  let sendOutcome="rpc-returned";const sendStarted=now();
   try{await sendExact(Uint8Array.from(wire),{skipPreflight:false,maxRetries:0,preflightCommitment:"confirmed",minContextSlot:sim.context.slot},signal);}catch(error){sendOutcome=oracleSendOutcome(error);/* exact signature remains pending; never resend */}
-  return {mint,state:"submitted",signature,sendOutcome,cadence};
+  return {mint,state:"submitted",signature,sendOutcome,cadence,timing:{stateMillis,packetMillis,simulationMillis,sendMillis:now()-sendStarted,totalMillis:now()-publishStarted}};
  }
  async function readiness(pin,results){
   if(!rentCache||now()-rentCache.at>=60000){const values=await Promise.all(hybridRentSizes.map(async n=>[n,BigInt(await connection.getMinimumBalanceForRentExemption(n,"confirmed"))]));rentCache={at:now(),rents:new Map(values)};}
@@ -178,7 +180,7 @@ export function createMultivenueOracle({manifest,idlBytes,manifestSha,ownerAppro
     const feeds=await Promise.all(activeMarkets.map(async m=>{
       const mint=String(m.mint);try{const s=await state(m,pin.context),a=assessHybridFeed(s.feed,s.now);return {mint,...a,samples:s.feed.len,historySeconds:s.feed.len?Number(b(s.feed.latest.timestamp)-b(s.feed.history[(s.feed.head+64-s.feed.len)%64].timestamp)):0,latestAgeSeconds:String(s.now-b(s.feed.latest.timestamp)),lastIntent:latest(mint)?.state??null,readyForTrading:false};}catch{return {mint,status:"Unavailable",readyForTrading:false};}
     }));
-    return {results,feeds,markets:manifest.markets.map(m=>({mint:String(m.mint),evidenceHash:approval.markets.find(p=>p.mint===String(m.mint)).evidenceHash,ready:false})),journal:stats(),executionAuthorized:false};
+    return {results,feeds,markets:manifest.markets.map(m=>({mint:String(m.mint),evidenceHash:approval.markets.find(p=>p.mint===String(m.mint)).evidenceHash,ready:false})),journal:stats(),timing:{sourceMillis,totalMillis:now()-started},executionAuthorized:false};
    }
    const publishedMillis=now()-started,markets=scopeOracleHealth(manifest,approval,await readiness(pin,results));
    return {results,markets,journal:stats(),timing:{sourceMillis,publishedMillis,readinessMillis:now()-started-publishedMillis},executionAuthorized:false};
