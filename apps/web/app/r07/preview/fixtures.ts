@@ -11,6 +11,10 @@ export type PreviewMarket = {
   metadataUri?:string|null;
   mint?: string;
   watchOnly?: boolean;
+  volume24h?: string;
+  liquidity?: string;
+  unitPrice?: string;
+  poolAge?: string;
 };
 
 export const previewMarkets: readonly PreviewMarket[] = [
