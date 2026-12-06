@@ -28,7 +28,6 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
   const [inventoryHost,setInventoryHost]=useState<HTMLElement|null>(null);
   const [makerOpen,setMakerOpen]=useState(false);
   const dialog=useRef<HTMLDialogElement>(null);
-  const revocation=useRef<Promise<void>>(Promise.resolve());
   const onMarketRef=useRef(onMarket);onMarketRef.current=onMarket;
   const [sessionExpiry, setSessionExpiry] = useState(0);
   const [review, setReview] = useState<HybridReview | null>(null);
@@ -82,14 +81,14 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
     setReview(null); setLifecycleReview(null); setInventory(null); setMakerOpen(false); setTarget(null); setMinimumPayout(""); setInitialConsent(false); setMakerConsent(false); setAccepted(false); setCoClose(false); setSessionExpiry(0); setBusy(false); setStatus("");
     setReceipt(null); setReceiptChecked(false); setExecutionConsent(false);
     if (!session) return;
-    const adapter = createHybridWalletAdapter({ session, assertCurrent: s => assert.current(s), origin: window.location.origin, allowExecution });
+    const adapter = createHybridWalletAdapter({ session, assertCurrent: s => assert.current(s), origin: window.location.origin, allowExecution, resumeSession:true });
     const connectedOwner = () => { try { assert.current(session); return session.owner; } catch { return null; } };
     const execution = allowExecution ? createHybridReviewClient({ connectedOwner, allowExecution: true }) : undefined;
     const client = execution ?? createHybridReviewClient({ connectedOwner });
     const instance = { adapter, client, execution };
     current.current = instance;
     setBusy(true);
-    void revocation.current.then(async()=>{
+    void (async()=>{
       if(current.current!==instance)return;
       try{
         const result=await adapter.authenticate();if(current.current!==instance)return;setSessionExpiry(result.expiresAt);
@@ -97,11 +96,10 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
         try{const inv=await client.inventory({owner:session.owner,mint});if(current.current===instance)acceptInventory(inv);}catch{if(current.current===instance)setStatus("Market data unavailable · Refresh market");}
       }catch{if(current.current===instance)setStatus("Wallet sign-in was not completed. Reconnect to continue.");}
       finally{if(current.current===instance)setBusy(false);}
-    });
+    })();
     return () => {
       current.current = null; client.clear(); adapter.invalidate();
-      // Best-effort server revocation; the five-minute server TTL still applies.
-      revocation.current=revocation.current.then(()=>fetch("/api/hybrid/auth/logout", {method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"content-type":"application/json"},body:"{}"}).then(()=>{}).catch(()=>{}));
+      // Market selection destroys only the market review, not the owner cookie.
     };
   }, [session, mint, allowExecution]);
   useEffect(() => {
@@ -239,7 +237,7 @@ export function HybridReviewTicket({ mint, session, assertCurrent, connect, disa
   return (
     <aside className="panel ticket hybrid-ticket" aria-label="Private hybrid review">
       <div className="ticket-head"><h2>Trade</h2></div>
-      {!authenticated&&inventoryHost&&createPortal(<Positions live={{rows:[],empty:session?"Connecting wallet session":"Connect a wallet to view positions"}}/>,inventoryHost)}
+      {!authenticated&&inventoryHost&&createPortal(<Positions live={{rows:[],empty:session?(busy?"Connecting wallet session":"Wallet verification required"):"Connect a wallet to view positions"}}/>,inventoryHost)}
       <>
           <div className="seg">
             <button type="button" aria-pressed={side==="long"} disabled={frozen} onClick={()=>{clearReview();setSide("long");}}>Long</button>
