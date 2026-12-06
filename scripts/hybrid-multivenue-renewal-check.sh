@@ -90,6 +90,8 @@ try{
   }
   emit("DARDO_V4_RENEWAL_RECEIPTS",{role:g.role,...counts,readOnly:true});
  }
+ const minimumWrites=1116,targetWrites=1656,remainingCumulative=4000-oracleStats.attempts;
+ emit("DARDO_V4_LONG_WINDOW_PREFLIGHT",{remainingCumulative,minimumWrites,targetWrites,minimumAdditionalLamports:Math.max(0,20100000+minimumWrites*10000-oracleBalance),targetAdditionalLamports:Math.max(0,20100000+targetWrites*10000-oracleBalance),minimumFeasible:remainingCumulative>=minimumWrites&&keeperBalance>=12000000,targetFeasible:remainingCumulative>=targetWrites&&keeperBalance>=12000000,chainWrites:0});
  emit("DARDO_V4_RENEWAL_CHECK",{flat:markets.every(m=>m.flat),policiesCurrent:markets.every(m=>m.entryAllowed&&m.policyMatches&&m.slot<m.policyExpiresAtSlot),remainingOracleWrites,ownerAttemptsRemaining:owner.maxAttempts-ownerStats.attempts,keeperBudgetRemaining:keeper.budgetLamports-keeperStats.reserved,unresolvedJournalRows:groups.reduce((n,g)=>n+g.rows.length,0),renewalAuthorized:false,chainWrites:0,journalWrites:0});
 }catch(e){emit("DARDO_V4_RENEWAL_CHECK_BLOCKED",{phase,reason:/^[A-Za-z0-9 :_-]{1,120}$/.test(e?.message??"")?e.message:"rpc-or-artifact-unavailable",renewalAuthorized:false});process.exitCode=1;}
 finally{for(const d of dbs)d.close();governor?.close();}
