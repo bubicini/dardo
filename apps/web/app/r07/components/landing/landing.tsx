@@ -2,6 +2,7 @@ import {useState} from "react";
 import {DotMatrix} from "../brand/dot-matrix";
 import type {Navigate} from "../../navigation";
 import "../product-story.css";
+import {StoryGraphic} from "../story-graphic";
 
 const features=[
  {name:"Trade",title:"Beyond spot.",copy:"Long or short graduated memecoins.",tags:["Native SOL","Wallet-first"],nodes:["Market","Margin","Sign"]},
@@ -32,7 +33,7 @@ export function Landing({active,navigate,alpha=false,live=false,hybrid=false}:{a
     <div className="story-intro"><span className="story-kicker">THE EDGE</span><h2>Spot is only<br/><span className="green">half the market.</span></h2><p>Built for the tokens traders already watch.</p><button className="story-outline" onClick={()=>navigate("markets")}>Explore markets ↗</button></div>
     <div className="story-panel story-feature">
      <div className="story-tabs" role="group" aria-label="Explore Dardo">{features.map((v,i)=><button key={v.name} aria-pressed={selected===i} onClick={()=>setSelected(i)}>{v.name}</button>)}</div>
-     <div className="story-feature-body" key={f.name} aria-live="polite"><div><h3>{f.title}</h3><p>{f.copy}</p><div className="story-chips">{f.tags.map(t=><span key={t}>{t}</span>)}</div></div><div className="story-mini" aria-hidden="true">{f.nodes.map((n,i)=><div className="story-mini-node" key={n}><i/><span>{n}</span>{i<2&&<b className="story-mini-line"/>}</div>)}</div></div>
+     <div className="story-feature-body" key={f.name} aria-live="polite"><div><h3>{f.title}</h3><p>{f.copy}</p><div className="story-chips">{f.tags.map(t=><span key={t}>{t}</span>)}</div></div><StoryGraphic kind={selected===0?"trade":selected===1?"risk":selected===2?"pool":"data"} nodes={f.nodes}/></div>
      <button className="story-link" onClick={()=>navigate(selected===2?"vaults":"risk")}>{selected===2?"Explore Pool":"Explore architecture"} ↗</button>
     </div>
    </div>
