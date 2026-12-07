@@ -34,9 +34,9 @@ export function Markets({
         <DotMatrix active={active} />
         <div className="eyebrow">DISCOVER</div>
         <h1>
-          Find your <span className="green">next move.</span>
+          Discover the <span className="green">long tail.</span>
         </h1>
-        <p>Find a market and compare its available leverage.</p>
+        <p>Browse SOL-denominated markets and compare their reference data. Discovery alone does not authorize execution.</p>
       </div>
       <div className="section-line row between">
         <div>
@@ -103,7 +103,7 @@ export function Markets({
         <div>
           <span className="index">MARKET ADMISSION</span>
           <h3>Liquidity comes first.</h3>
-          <p>Depth, age and volatility determine market eligibility.</p>
+          <p>Market observation is separate from execution admission. Price integrity, market risk and funded capacity determine live eligibility.</p>
         </div>
         <button
           data-go="risk"
