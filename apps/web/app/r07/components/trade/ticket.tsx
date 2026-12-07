@@ -46,7 +46,7 @@ export function Ticket({
   compactDemo?: boolean;
   market?: PreviewMarket;
 }) {
-  if(compactDemo)return <aside className="panel ticket hybrid-ticket r17-ticket" data-side={side} aria-label="Alpha trade ticket">
+  if(compactDemo)return <aside className="panel ticket hybrid-ticket r17-ticket" data-side={side} data-story-reveal="" aria-label="Alpha trade ticket">
     <div className="ticket-head"><h2>Trade</h2><span className="muted tiny">Isolated margin</span></div>
     <div className="seg"><button id="long" type="button" aria-pressed={side==="long"} onClick={()=>onSide("long")}>Long</button><button id="short" type="button" className="short" aria-pressed={side==="short"} onClick={()=>onSide("short")}>Short</button></div>
     <label className="field hybrid-amount"><span>Margin · SOL</span><input id="margin" aria-label="Margin in SOL" inputMode="decimal" placeholder="0.00" autoComplete="off" spellCheck={false} value={margin} onChange={e=>onMargin(e.target.value)}/></label>

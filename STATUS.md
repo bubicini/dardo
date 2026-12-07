@@ -678,3 +678,5 @@ M4B prior b145332, actual M3 recovered stage $HOME/.dardo-v4-migration/stage.ECI
 
 ## Alpha R17 — Dec 7
 - Final editorial refinements: real catalog token imagery, discovery sequence, automated decorative motion with reduced-motion manual steps, bidirectional reveal, native trading CTA token icon/side and subtle glow, Hybrid Liquidity Engine naming, animated Mainnet roadmap, local-only early-access interest in Landing/Account, token-specific community contribution preview with reference SOL value (no custody/credit or transaction). Public waitlist backend and community Mainnet deposits not configured or activated. No changes to engine/SDK/contract or Alpha actual SOL pool accounting. Browser spec syntax checked; integrated typecheck/build/browser and visual approval pending. No deployment or network writes. Alpha review only.
+
+- R17 follow-up: community preview accumulates exact six-decimal virtual token units per mint in separate browser storage, never updates SOL backing. Scroll re-entry tracks the edge of viewport exit; trade/pool reveal coverage added. No transaction or remote email registry.

@@ -12,6 +12,7 @@ import { useNavigation } from "../use-navigation";
 import { previewDepth, type Candle, type PreviewMarket } from "../preview/fixtures";
 import { type Side, type PreviewQuote } from "../preview/quote";
 import {Waitlist} from "../components/alpha-editorial";
+import {useStoryReveal} from "../components/story-reveal";
 import { ReferenceChart, useReferenceCatalog, useSelectedReference, referenceUsd, referenceAge } from "./reference-market";
 import { compareReferenceMarketCap, type ReferenceMarket } from "./reference-data";
 import { initialLedger, prepare, open, close, advanceDemo, value, reserved, gross, price, money as exactMoney, parseMargin, maxMargin, liquidity, fundPool, withdrawPool, MAX_DEMO_CAPITAL, SANDBOX_MIN_MARGIN, SOL, type Ledger, type Prepared } from "./engine";
@@ -41,6 +42,8 @@ const explorer="https://explorer.solana.com/address/GvLxkeuVj4ytT7YQEmRuAJqERcFq
 
 export function AlphaShell(){
   const {view,navigate,navigationReady}=useNavigation();
+  useStoryReveal("vaults",navigationReady&&view==="vaults");
+  useStoryReveal("trade",navigationReady&&view==="trade");
   const [ledger,setLedger]=useState(()=>fresh()),current=useRef(ledger);
   const [charts,setCharts]=useState(initialCharts);
   const autoSelected=useRef(false);

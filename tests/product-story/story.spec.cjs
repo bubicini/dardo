@@ -92,7 +92,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  const commonHeader=await headerStyle(pool);
  await expect(pool.locator(".d12-pool-info")).not.toContainText("Virtual capital · No deposits");
  await expect(pool.locator(".d11-engine h3")).toHaveText("Hybrid Liquidity Engine.");
- if(alpha){const community=pool.locator("#r17-community-pools");await expect(community).toBeVisible();await community.getByRole("textbox",{name:"Community token amount"}).fill("100");await community.getByRole("button",{name:/Preview contribution/}).click();await expect(community.getByRole("status")).toContainText("No tokens transferred");}
+ if(alpha){const community=pool.locator("#r17-community-pools");await expect(community).toBeVisible();await community.getByRole("textbox",{name:"Community token amount"}).fill("100");await community.getByRole("button",{name:/Preview contribution/}).click();await expect(community.getByRole("status")).toContainText("No tokens transferred");await expect(community.locator(".r17-community-value").last()).toContainText("100");}
  if(alpha){
   await expect(pool.getByRole("group",{name:"Pool visualization"}).getByRole("button",{name:"Model"})).toHaveAttribute("aria-pressed","true");
   await pool.getByRole("group",{name:"Pool visualization"}).getByRole("button",{name:"Pool",exact:true}).click();

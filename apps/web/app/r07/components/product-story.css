@@ -551,3 +551,8 @@
 .r07 .r16-roadmap>.r14-wide+.r14-wide{margin-top:24px}
 @media(max-width:760px){.r07 .r17-waitlist,.r07 .r17-community{grid-template-columns:1fr;padding:22px}.r07 .r17-token-scene{min-height:270px}.r07 .r17-community-form{padding:16px}}
 @media(prefers-reduced-motion:reduce){.r07 [data-story-reveal],.r07 .r17-float-coin,.r07 .r17-dardo-coin{animation:none!important;opacity:1!important;transform:none}.r07 .r17-float-coin{transform:translate(-50%,-50%)}}
+
+@media(prefers-reduced-motion:reduce){.r07 .r17-float-coin{transform:translate(-50%,-50%)!important}}
+.r07 .r17-waitlist-compact{margin-bottom:8px}
+.r07 .r17-community-value b{overflow-wrap:anywhere;text-align:right}
+.r07 .r17-token-scene .token{position:relative}

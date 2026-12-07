@@ -7,15 +7,15 @@ export function useStoryReveal(id:string,active:boolean){
   const nodes=Array.from(root.querySelectorAll<HTMLElement>("[data-story-reveal]"));
   const motion=matchMedia("(prefers-reduced-motion: reduce)");
   let observer:IntersectionObserver|undefined;
-  const seen=new Set<Element>();
+  const outside=new Map<Element,"top"|"bottom">();
   function setup(){
-   observer?.disconnect();seen.clear();
+   observer?.disconnect();outside.clear();
    for(const node of nodes)node.setAttribute("data-story-reveal","");
    if(motion.matches)return;
    observer=new IntersectionObserver(entries=>{
     for(const e of entries){
-     if(e.isIntersecting){const was=seen.has(e.target);seen.add(e.target);e.target.setAttribute("data-story-reveal",was&&e.boundingClientRect.top<innerHeight/2?"up":"visible");}
-     else if(e.boundingClientRect.bottom<=0||e.boundingClientRect.top>=innerHeight){e.target.setAttribute("data-story-reveal","");}
+     if(e.isIntersecting){const side=outside.get(e.target);e.target.setAttribute("data-story-reveal",side==="top"?"up":"visible");outside.delete(e.target);}
+     else if(e.boundingClientRect.bottom<=0||e.boundingClientRect.top>=innerHeight){outside.set(e.target,e.boundingClientRect.bottom<=0?"top":"bottom");e.target.setAttribute("data-story-reveal","");}
     }
    },{threshold:0,rootMargin:"0px"});
    for(const node of nodes)observer.observe(node);

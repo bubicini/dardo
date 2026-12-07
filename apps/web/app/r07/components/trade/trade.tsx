@@ -78,7 +78,7 @@ export function Trade({
             </div>
             {nativeChart ?? <Chart {...chart} />}
           </section>
-          {hybridMode ? <div id="hybrid-positions-host" className="hybrid-positions-host"/> : !watchOnly && <Positions {...positions} />}
+          {hybridMode ? <div id="hybrid-positions-host" className="hybrid-positions-host"/> : !watchOnly && <div data-story-reveal={simulation?"":undefined}><Positions {...positions} /></div>}
         </div>
         {hybridMode ? hybridTicket : !watchOnly && <Ticket {...ticket} />}
       </div>
