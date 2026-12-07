@@ -20,7 +20,7 @@ trap 'echo "DARDO_STORY_BLOCKED:$mode:$phase"' ERR
 clean node -e 'if(+process.versions.node.split(".")[0]<22||+process.versions.node.split(".")[0]>=25)throw Error("Node 22–24 required");require.resolve("@playwright/test");'
 if [[ "$mode" == alpha ]]; then
  phase=alpha_tests
- clean node --experimental-strip-types --test tests/fixtures/hackathon-alpha.test.mjs tests/fixtures/alpha-product-story.test.mjs tests/fixtures/alpha-r14.test.mjs tests/fixtures/alpha-r19.test.mjs 2>&1 | tee "$out/alpha-tests.log"
+ clean node --experimental-strip-types --test tests/fixtures/hackathon-alpha.test.mjs tests/fixtures/alpha-product-story.test.mjs tests/fixtures/alpha-r14.test.mjs tests/fixtures/alpha-r19.test.mjs tests/fixtures/alpha-waitlist-key.test.mjs 2>&1 | tee "$out/alpha-tests.log"
  phase=typecheck
  clean corepack pnpm --filter @adaptive-perps/web typecheck 2>&1 | tee "$out/typecheck.log"
  phase=build
