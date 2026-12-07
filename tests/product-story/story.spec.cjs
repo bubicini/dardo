@@ -21,7 +21,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   if(u.origin!=="http://127.0.0.1:3198")return route.abort();
   if(!u.pathname.startsWith("/api/"))return route.continue();
   if(req.method()!=="GET"){writes.push(u.pathname);return route.fulfill({status:403,json:{error:"offline"}});}
-  if(u.pathname==="/api/alpha/catalog")return route.fulfill({json:{source:"GeckoTerminal",markets:[{...fixture,marketCapUsd:null,imageUrl:undefined}],pages:1,requestedPages:5,retrievedAt:new Date().toISOString(),executionAuthorized:false}});
+  if(u.pathname==="/api/alpha/catalog")return route.fulfill({json:{source:"GeckoTerminal",markets:[{...fixture,imageUrl:undefined},{...fixture,mint:A,pool:A,symbol:"NO_CAP",marketCapUsd:null,imageUrl:undefined}],pages:1,requestedPages:5,retrievedAt:new Date().toISOString(),executionAuthorized:false}});
   if(u.pathname==="/api/alpha/reference"){selected.push(u.searchParams.get("mint"));return route.fulfill({json:{source:"GeckoTerminal",mint:C,market:fixture,retrievedAt:new Date().toISOString(),executionAuthorized:false}});}
   if(u.pathname==="/api/terminal"&&u.searchParams.has("markets"))return route.fulfill({json:{mints:[A]}});
   if(u.pathname==="/api/market-data"){
@@ -78,7 +78,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  await expect(markets.locator(".market-data-note")).toHaveCount(0);
  await expect(markets.locator(".section-line .market-count")).toHaveCount(0);
  await expect(markets.locator(".page-hero .matrix-field canvas")).toBeVisible();
- if(alpha){await expect(markets.locator("#marketTable tr")).toHaveCount(1);await expect(markets.locator("#marketTable")).toContainText("CLAUDIA");await expect(markets.locator("#marketTable")).not.toContainText("NIO");}
+ if(alpha){await expect(markets.locator("#marketTable tr")).toHaveCount(1);await expect(markets.locator("#marketTable")).toContainText("CLAUDIA");await expect(markets.locator("#marketTable")).not.toContainText("NIO");await expect(markets.locator("#marketTable")).not.toContainText("NO_CAP");await expect(markets.getByRole("columnheader",{name:"Market cap · USD"})).toBeVisible();}
  await noOverflow();
  await page.screenshot({path:info.outputPath("markets.png"),fullPage:true,animations:"disabled"});
  await nav.getByRole("button",{name:"Pool",exact:true}).click();
@@ -91,7 +91,9 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  await expect(pool.locator(".d12-pool-info")).not.toContainText("Virtual capital · No deposits");
  await expect(pool.locator(".d11-engine h3")).toHaveText("Liquidity Hybrid Engine.");
  if(alpha){
-  await expect(pool.locator(".r14-pool-actual")).toBeVisible();
+  await expect(pool.getByRole("group",{name:"Pool visualization"}).getByRole("button",{name:"Model"})).toHaveAttribute("aria-pressed","true");
+  await pool.getByRole("group",{name:"Pool visualization"}).getByRole("button",{name:"Pool",exact:true}).click();
+  await expect(pool.locator(".r14-pool-actual")).toContainText("With no open trades");
   await pool.getByRole("textbox",{name:"Liquidity amount"}).fill("1");
   await pool.getByRole("button",{name:"Deposit liquidity",exact:true}).click();
   await expect(pool.locator(".alpha-lp-equity strong")).toHaveText("1 SOL");
@@ -123,11 +125,17 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  await price.scrollIntoViewIfNeeded();
  await expect(price.locator("h3")).toContainText("Price with context.");
  await expect(price.locator(".r13-movie svg")).toBeVisible();
- await expect(price.locator("details")).not.toHaveAttribute("open","");
+ if(alpha){
+  await expect(risk.getByText("Under the hood",{exact:true})).toHaveCount(0);
+  await expect(price.locator(".r15-static-detail")).toBeVisible();
+  expect(await price.locator(".r15-static-detail p").first().evaluate(el=>getComputedStyle(el).fontSize)).toBe("13px");
+  expect(await risk.locator("#discover").evaluate(el=>getComputedStyle(el).backgroundColor)).toBe("rgb(245, 245, 245)");
+  expect(await risk.locator("#leverage").evaluate(el=>!!(el.compareDocumentPosition(document.querySelector("#execution")) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
+ }else{await expect(price.locator("details")).not.toHaveAttribute("open","");
  await price.locator("summary").click();
  await expect(price.locator("details")).toHaveAttribute("open","");
  expect(await price.locator("details p").first().evaluate(el=>getComputedStyle(el).fontSize)).toBe("13px");
- await price.locator("summary").click();
+ await price.locator("summary").click();}
  await price.scrollIntoViewIfNeeded();
  const movie=price.locator(".r13-movie");
  await expect(movie).toHaveAttribute("data-frame","3");
@@ -162,6 +170,10 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   expect(Number(await surface.getAttribute("data-candle-count"))).toBeGreaterThanOrEqual(30);
   await page.getByRole("group",{name:"Replay timeframe"}).getByRole("button",{name:"5m",exact:true}).click();
   await expect(surface).toHaveAttribute("data-candle-count","1440");
+  await page.locator("#trade").getByRole("button",{name:"Log",exact:true}).click();await expect(surface).toHaveAttribute("data-scale-mode","log");
+  await page.locator("#trade").getByRole("button",{name:"Log",exact:true}).click();await expect(surface).toHaveAttribute("data-scale-mode","linear");
+  await page.locator("#trade").getByRole("button",{name:"Auto",exact:true}).click();await expect(surface).toHaveAttribute("data-auto-scale","false");
+  await page.locator("#trade").getByRole("button",{name:"Auto",exact:true}).click();await expect(surface).toHaveAttribute("data-auto-scale","true");
   await page.getByRole("button",{name:"Account",exact:true}).click();
   await expect(page.locator("#dialog.editorial-account")).toBeVisible();
   await expect(page.getByRole("button",{name:"Got it",exact:true})).toHaveCount(0);
@@ -174,15 +186,20 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   await page.locator("#submit").click();
   await page.getByRole("button",{name:"Open position",exact:true}).click();
   await expect(page.locator(".alpha-toasts")).toContainText("Position opened");
+  await expect(surface).toHaveAttribute("data-entry-count","1");
+  await expect(page.locator(".alpha-toast-progress").first()).toBeVisible();
   await expect(page.locator("#trade .live-positions")).toContainText("3700 SOL");
   await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem("dardo.alpha.session.v1")).ledger.positions.length)).toBe(1);
   await page.reload();
   await expect(page.locator("#trade .live-positions")).toContainText("3700 SOL");
+  await expect(surface).toHaveAttribute("data-entry-count","1");
+  await expect(page.locator("#landing")).not.toBeVisible();
   await page.locator("#trade").getByRole("button",{name:"Pause",exact:true}).click();
   await page.locator("#trade").getByRole("button",{name:"Close",exact:true}).click();
   await page.getByRole("button",{name:"Close position",exact:true}).click();
   await expect(page.locator("#trade")).toContainText("No open positions");
   await expect(page.locator(".alpha-toasts")).toContainText("Position closed");
+  await expect(surface).toHaveAttribute("data-entry-count","0");
   await page.locator("#trade [data-pos=history]").click();
   await expect(page.locator("#trade .live-positions")).toContainText("DEMO-1");
   await page.getByRole("button",{name:"Account",exact:true}).click();

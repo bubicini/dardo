@@ -3,10 +3,12 @@ import { type View, viewFromHash } from "./navigation";
 
 export function useNavigation() {
   const [view, setView] = useState<View>("landing");
+  const [navigationReady, setNavigationReady] = useState(false);
 
   useEffect(() => {
     function syncHash() {
       setView(viewFromHash(location.hash));
+      setNavigationReady(true);
       const anchor = document.getElementById(location.hash.slice(1));
       if (anchor && !anchor.classList.contains("view")) {
         requestAnimationFrame(() => anchor.scrollIntoView());
@@ -26,5 +28,5 @@ export function useNavigation() {
     requestAnimationFrame(() => window.scrollTo(0, 0));
   }
 
-  return { view, navigate };
+  return { view, navigate, navigationReady };
 }

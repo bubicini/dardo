@@ -15,7 +15,7 @@ const receipts=[
 type FeatureProps={id:string;tag:string;title:string;copy:string;visual:ReactNode;detail:ReactNode;light?:boolean;wide?:boolean;action?:ReactNode};
 function Feature({id,tag,title,copy,visual,detail,light=false,wide=false,action}:FeatureProps){
  return <article id={id} className={`r13-feature-card r14-feature${light?" r13-light-card":""}${wide?" r14-wide":""}`} data-story-reveal="">
-  <div className="r13-card-copy"><span>{tag}</span><h3>{title}</h3><p>{copy}</p>{action}<details className="r13-detail"><summary>Under the hood</summary><div className="r14-technical">{detail}</div></details></div><div className="r14-product-cut">{visual}</div>
+  <div className="r13-card-copy"><span>{tag}</span><h3>{title}</h3><p>{copy}</p>{action}</div><div className="r14-product-cut">{visual}</div><div className="r13-detail r14-technical r15-static-detail">{detail}</div>
  </article>;
 }
 function Detail({items}:{items:readonly [string,string][]}){
@@ -25,13 +25,9 @@ export function Protocol({active,navigate,diagnostics,alpha=false}:{active:boole
  useStoryReveal("risk",active);
  return <section id="risk" className={`view wide editorial-page product-story markets-editorial d10-protocol r13-protocol r14-protocol${active?" show":""}`}>
   <div className="page-hero r13-clean-header"><h1>From market to<br/><span className="green">settlement.</span></h1><p>Native infrastructure. One seamless trade.</p></div>
-  <Feature id="discover" tag="Why Dardo" title="The long tail deserves a market." copy="Perpetuals for the tokens you actually follow. Built on Solana, from discovery to settlement." wide
-   visual={<ProtocolMovie kind="discovery" active={active}/>} action={<button className="d9-quiet" onClick={()=>navigate("markets")}>Discover markets ↗</button>}
+  <Feature id="discover" tag="Why Dardo" title="The long tail deserves a market." copy="Perpetuals for the tokens you actually follow. Built on Solana, from discovery to settlement." light wide
+   visual={<ProtocolMovie kind="discovery" active={active}/>} action={<button className="r13-inline-link" onClick={()=>navigate("markets")}>Discover markets ↗</button>}
    detail={<Detail items={[["The problem","Long-tail spot liquidity is fragmented; price quality, collateral and execution make leveraged exposure difficult."],["Discovery","Track graduated tokens and SOL-quoted pools. Native sources include PumpSwap and supported Raydium venues. Alpha references include eligible SOL pools from external display-only providers."],["Admission","Discovery is not authorization. Beta distinguishes observable markets from configured executable markets. Price quality, liquidity and funded capacity gate execution. Alpha discovery applies a $10k reference pool liquidity filter."]]}/>}/>
-  <article id="execution" className="r13-hero-feature" data-story-reveal="">
-   <div className="r13-feature-copy"><span>Wallet-first execution</span><h2>One signature.<br/>That's the trade.</h2><p>Choose a market, margin and leverage. Long or short. Review and sign once after authentication.</p><button className="d9-dark-button" onClick={()=>navigate("trade")}>Explore trading ↗</button><details className="d9-details d12-technical"><summary>Under the hood</summary><div className="r14-technical"><Detail items={[["Native SOL","Margin is isolated per position and funded as part of the opening transaction. No separate margin deposit is required in the wallet-first flow."],["Review","The gateway prepares and verifies the exact transaction and fee constraints. Wallets retain signing authority."],["Settlement","Closing returns the authorized payout. Alpha runs the same SDK arithmetic locally, without signing or real funds."]]}/></div></details></div>
-   <div className="r13-hero-art"><ProductVisual kind="wallet" active={active}/></div>
-  </article>
   <section className="r13-feature-section">
    <div className="r13-section-head"><h2>Exposure, with<br/>a risk engine behind it.</h2></div>
    <div className="r13-duo">
@@ -41,6 +37,11 @@ export function Protocol({active,navigate,diagnostics,alpha=false}:{active:boole
       detail={<Detail items={[["Market conditions","Freshness, depth, volatility and TWAP divergence determine eligibility and leverage ceilings."],["State machine","Warmup or unhealthy data prevents new exposure; restrictive modes allow only eligible risk-reducing actions. No stale-price liquidation."],["Solvency","Market and shared budgets, immutable position reserves and isolated margin bound obligations."]]}/>}/>
    </div>
   </section>
+  <article id="execution" className="r13-hero-feature" data-story-reveal="">
+   <div className="r13-feature-copy"><span>Wallet-first execution</span><h2>One signature.<br/>That's the trade.</h2><p>Choose a market, margin and leverage. Long or short. Review and sign once after authentication.</p><button className="d9-dark-button" onClick={()=>navigate("trade")}>Explore trading ↗</button></div>
+   <div className="r13-hero-art"><ProductVisual kind="wallet" active={active}/></div>
+   <div className="r14-technical r15-static-detail r15-wallet-detail"><Detail items={[["Native SOL","Margin is isolated per position and funded as part of the opening transaction. No separate margin deposit is required in the wallet-first flow."],["Review","The gateway prepares and verifies the exact transaction and fee constraints. Wallets retain signing authority."],["Settlement","Closing returns the authorized payout. Alpha runs the same SDK arithmetic locally, without signing or real funds."]]}/></div>
+  </article>
   <section className="r13-feature-section">
    <div className="r13-section-head"><h2>Data built for<br/>the long tail.</h2></div>
    <Feature id="oracle" tag="Authenticated oracle" title="Price with context." copy="Two time horizons. Ordered observations. A price the program can verify." wide

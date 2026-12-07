@@ -465,3 +465,11 @@
 .r07 .product-story .r14-pool-actual>div{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid #d0d3d1;font-size:13px;color:#424844}
 .r07 .product-story .r14-pool-actual b{color:#060607;font-weight:550;text-align:right;overflow-wrap:anywhere}
 .r07 .product-story .r14-pool-actual small{font-size:11px;color:#505653;margin-top:10px}
+
+/* R15: technical copy is visible below the product illustration. */
+.r07 .product-story .r15-static-detail{margin:0;padding-top:16px;border-top:1px solid #393d3b;color:#acb4ae;min-width:0}
+.r07 .product-story .r14-wide>.r15-static-detail,.r07 .product-story .r15-wallet-detail{grid-column:1/-1}
+.r07 .product-story .r13-light-card .r15-static-detail,.r07 .product-story .r15-wallet-detail{border-color:#c9cfcb;color:#424a45}
+.r07 .product-story .r14-feature>.r14-product-cut{margin-top:0}
+.r07 .product-story .r14-feature>.r15-static-detail{margin-top:auto}
+.r07 .product-story .r14-protocol>.r13-feature-section:first-of-type{margin-top:clamp(24px,4vw,48px)}

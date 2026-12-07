@@ -45,3 +45,9 @@ test('reference fallback accepts exact SOL pair, rejects unrelated pair and does
 test('existing side-independent replay and automatic settlement still conserve total capital',()=>{
  const a=fresh();let long=enter(a),short=enter(a,'short');for(let i=0;i<30;i++){long=advanceDemo(long,[{market:'CLAUDIA',tick:i}]);short=advanceDemo(short,[{market:'CLAUDIA',tick:i}]);assert.equal(long.marks.CLAUDIA,short.marks.CLAUDIA);assert.equal(total(long),total(a));assert.equal(total(short),total(a));}assert.equal(long.history[0].reason,'CAP');assert.equal(short.history[0].reason,'KO');assert.equal(reserved(long),0n);assert.equal(reserved(short),0n);
 });
+
+import {displayMoney} from '../../apps/web/app/r07/alpha/display-money.ts';
+test('SOL display truncates to three decimals without changing exact transaction units',()=>{
+ assert.equal(displayMoney(184857809203n),'184.857 SOL');assert.equal(displayMoney(0n),'0 SOL');assert.equal(displayMoney(1000000000n),'1 SOL');assert.equal(displayMoney(1234567n),'0.001 SOL');assert.equal(displayMoney(999999n),'<0.001 SOL');assert.equal(displayMoney(-999999n),'−<0.001 SOL');
+ const a=fresh(),b=fundPool(a,1234567890n);assert.equal(b.balance,a.balance-1234567890n);assert.equal(total(b),total(a));
+});
