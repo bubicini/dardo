@@ -9,6 +9,7 @@ export function viewFromHash(hash: string): View {
       return "trade";
     case "#markets":
       return "markets";
+    case "#pool":
     case "#vaults":
       return "vaults";
     case "#risk":
@@ -16,6 +17,9 @@ export function viewFromHash(hash: string): View {
     case "#reserve":
     case "#adaptive":
     case "#execution":
+    case "#discover":
+    case "#oracle":
+    case "#settlement":
     case "#disclosures":
       return "risk";
     default:
