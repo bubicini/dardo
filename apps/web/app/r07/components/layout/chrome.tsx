@@ -4,7 +4,7 @@ import type { Navigate, View } from "../../navigation";
 const links = [
   ["trade", "Trade"],
   ["markets", "Markets"],
-  ["vaults", "Vaults"],
+  ["vaults", "Pool"],
   ["risk", "How it works"],
 ] as const;
 
