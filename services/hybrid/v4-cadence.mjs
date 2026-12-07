@@ -20,5 +20,8 @@ export function nextScopedOracleDelay(elapsedMs,results){
  // Read sooner after a skipped/pending tick; the publisher still enforces
  // five seconds between authentic source timestamps and the journal fence.
  const submitted=Array.isArray(results)&&results.length===1&&results[0].state==="submitted";
- return Math.max(750,(submitted?5500:1500)-elapsedMs);
+ // An ambiguous delivery uses the existing recovery cadence, not a new
+ // signature or faster authenticated price cadence. Keep budget-denial pacing.
+ const uncertain=submitted&&["timeout-or-abort","submission-unknown"].includes(results[0].sendOutcome);
+ return Math.max(750,(submitted&&!uncertain?5500:1500)-elapsedMs);
 }
