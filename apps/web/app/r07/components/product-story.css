@@ -457,3 +457,11 @@
 .r07 .product-story .r14-settlement-cut>div b{color:#00ff8d;font-weight:550}
 .r07 .product-story .r14-settlement-cut>div span{color:#aeb9b2;text-align:right}
 @media(max-width:760px){.r07 .product-story .r14-wide{grid-template-columns:1fr;min-height:0;gap:20px}.r07 .product-story .r14-feature{padding:22px}.r07 .product-story .r14-discovery-route{gap:5px;font-size:10px}.r07 .product-story .r14-discovery-route span{padding:6px}.r07 .product-story .r14-discovery-table>div{gap:5px;font-size:10px}.r07 .product-story .r14-discovery-table b{font-size:10px}}
+
+.r07 .product-story .r14-pool-switch{display:flex;gap:3px;background:#e1e3e1;border-radius:8px;padding:3px}
+.r07 .product-story .r14-pool-switch button{border:0;background:transparent;color:#414644;padding:6px 10px;border-radius:5px;font-size:11px}
+.r07 .product-story .r14-pool-switch button[aria-pressed=true]{background:#060607;color:#f5f5f5}
+.r07 .product-story .r14-pool-actual{display:grid;gap:0;margin-top:18px}
+.r07 .product-story .r14-pool-actual>div{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid #d0d3d1;font-size:13px;color:#424844}
+.r07 .product-story .r14-pool-actual b{color:#060607;font-weight:550;text-align:right;overflow-wrap:anywhere}
+.r07 .product-story .r14-pool-actual small{font-size:11px;color:#505653;margin-top:10px}
