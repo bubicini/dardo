@@ -46,14 +46,28 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   }
  };
  await landing.getByRole("slider",{name:"Illustrative leverage"}).fill("37");
- await expect(landing.locator(".d10-exposure strong")).toHaveText("37 SOL");
- await expect(landing.locator(".d10-blocks [data-fill=true]")).toHaveCount(37);
+ await expect(landing.locator(".d11-exposure strong")).toHaveText("37 SOL");
+ await expect(landing.locator(".d11-equation b").last()).toHaveText("37×");
+ await expect(landing.locator(".hero-copy > .d9-eyebrow")).toHaveCount(0);
+ if(alpha)await expect(landing.locator(".hero-copy small")).toHaveCount(0);
+ const animation=landing.locator(".d11-wallet");
+ await animation.scrollIntoViewIfNeeded();
+ await expect(animation).toHaveAttribute("data-frame","4",{timeout:12000});
+ await animation.getByRole("button",{name:"Pause trade animation"}).click();
+ await expect(animation.getByRole("button",{name:"Play trade animation"})).toBeVisible();
+ await page.emulateMedia({reducedMotion:"reduce"});
+ await expect(animation.getByRole("button",{name:"Next example step"})).toBeVisible();
+ await expect(animation).toHaveAttribute("data-frame","4");
+ await animation.getByRole("button",{name:"Next example step"}).click();
+ await expect(animation).toHaveAttribute("data-frame","0");
+ for(let i=1;i<=4;i++){await animation.getByRole("button",{name:"Next example step"}).click();await expect(animation).toHaveAttribute("data-frame",String(i));}
  await revealAll(landing);
  await noOverflow();
  await page.screenshot({path:info.outputPath("landing.png"),fullPage:true,animations:"disabled"});
  await nav.getByRole("button",{name:"Markets",exact:true}).click();
  const markets=page.locator("#markets");
  await expect(markets.locator("h1")).toContainText("Find your");
+ await expect(markets.locator(".page-hero > .eyebrow")).toHaveCount(0);
  await expect(markets.getByRole("button",{name:"Refresh",exact:true})).toHaveCount(0);
  await expect(markets.locator(".market-data-note")).toHaveCount(0);
  await expect(markets.locator(".section-line .market-count")).toBeVisible();
@@ -63,6 +77,9 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  await expect(page).toHaveURL(/#pool$/);
  const pool=page.locator("#vaults");await expect(pool).toBeVisible();
  await expect(pool.locator("h1")).toContainText("More markets.");
+ await expect(pool.locator(".d11-header .matrix-field canvas")).toBeVisible();
+ await expect(pool.locator(".d11-header > .d9-eyebrow")).toHaveCount(0);
+ await expect(pool.locator(".d11-engine h3")).toHaveText("Liquidity Hybrid Engine.");
  await pool.getByRole("button",{name:"Reserve",exact:true}).click();
  await expect(pool.locator(".d9-pixels")).toHaveAttribute("aria-label","30 of 100 illustrative units reserved");
  await pool.getByRole("slider",{name:"Illustrative allocation"}).fill("45");
@@ -80,7 +97,9 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  await price.scrollIntoViewIfNeeded();
  await expect(price).not.toHaveAttribute("data-story-reveal","pending");
  await expect(price.locator(".d10-copy h2")).toContainText("Price integrity.");
- await expect(price.locator(".d10-art svg")).toBeVisible();
+ await expect(price.locator(".d11-scene svg")).toBeVisible();
+ await expect(risk.locator(".d10-chapter.d10-light-story")).toHaveCount(0);
+ await expect(risk.locator(".d11-header .matrix-field canvas")).toBeVisible();
  await expect(price.locator("details")).not.toHaveAttribute("open","");
  await price.locator("summary").click();
  await expect(price.locator("details")).toHaveAttribute("open","");
