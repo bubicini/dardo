@@ -1,14 +1,9 @@
-import {useRef,type ReactNode} from "react";
+import type {ReactNode} from "react";
 import type {Navigate} from "../../navigation";
+import {ProductVisual,ProtocolMovie,LeverageVisual} from "../product-visual";
 import {useStoryReveal} from "../story-reveal";
-import {ProductVisual,ProtocolMovie} from "../product-visual";
 import "../product-story.css";
 
-const essentials=[
- {id:"discover",kind:"indexer",tag:"Native indexer",title:"Every candle starts on-chain.",copy:"Verified swaps become ordered market history.",detail:"Canonical pool migrations, CPI amounts and receipt order. SQLite stores deduplicated events and resumable cursors; history gaps remain visible."},
- {id:"oracle",kind:"oracle",tag:"Oracle",title:"Price with context.",copy:"Authenticated observations and two time horizons.",detail:"Registered publishers provide ordered observations. 30s and 300s TWAP, freshness, depth, volatility and divergence inform admission. Independent redundancy remains unproven."},
- {id:"adaptive",kind:"risk",tag:"Risk engine",title:"Leverage earned by the market.",copy:"Exposure is admitted only when price and capacity qualify.",detail:"Program and gateway enforce market and aggregate risk budgets and funded reserves. 100× is conditional, not available for every market. The pilot remains time-limited."}
-] as const;
 const receipts=[
  ["Long · 01","5WsrEf6NaQkqVJhghY2Q94v8QWPh59PGAx3dytDNtC4fa8ethHJ9ctQC7dAXXdVnSCiHd7q4T9eknySidfNpykWa"],
  ["Long · 02","4tLdCu7PyDmk2bG4rhfeWpQ946ZCLjHb52gXSvEf6ERFKju5sraaXyAzpK198BB9LJKFJLCxWZcSiPyN3acZKkJs"],
@@ -16,36 +11,66 @@ const receipts=[
  ["Short · 02","njNX3npSqSwhgdrh96bQh1rTEKkcU58TdVLQwXoYKWSjDY2j4sw76xa1vVtELLL3naCKVhmDnErGhZkTuC1HYBE"]
 ] as const;
 
+
+type FeatureProps={id:string;tag:string;title:string;copy:string;visual:ReactNode;detail:ReactNode;light?:boolean;wide?:boolean;action?:ReactNode};
+function Feature({id,tag,title,copy,visual,detail,light=false,wide=false,action}:FeatureProps){
+ return <article id={id} className={`r13-feature-card r14-feature${light?" r13-light-card":""}${wide?" r14-wide":""}`} data-story-reveal="">
+  <div className="r13-card-copy"><span>{tag}</span><h3>{title}</h3><p>{copy}</p>{action}<details className="r13-detail"><summary>Under the hood</summary><div className="r14-technical">{detail}</div></details></div><div className="r14-product-cut">{visual}</div>
+ </article>;
+}
+function Detail({items}:{items:readonly [string,string][]}){
+ return <>{items.map(([title,body])=><p key={title}><b>{title}.</b> {body}</p>)}</>;
+}
 export function Protocol({active,navigate,diagnostics,alpha=false}:{active:boolean;navigate:Navigate;diagnostics?:ReactNode;alpha?:boolean}){
  useStoryReveal("risk",active);
- const carousel=useRef<HTMLDivElement>(null);
- function slide(direction:number){
-  const el=carousel.current;if(!el)return;
-  const width=el.querySelector("article")?.getBoundingClientRect().width??el.clientWidth;
-  el.scrollBy({left:direction*(width+16),behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});
- }
- return <section id="risk" className={`view wide editorial-page product-story markets-editorial d10-protocol r13-protocol${active?" show":""}`}>
+ return <section id="risk" className={`view wide editorial-page product-story markets-editorial d10-protocol r13-protocol r14-protocol${active?" show":""}`}>
   <div className="page-hero r13-clean-header"><h1>From market to<br/><span className="green">settlement.</span></h1><p>Native infrastructure. One seamless trade.</p></div>
+  <Feature id="discover" tag="Why Dardo" title="The long tail deserves a market." copy="Perpetuals for the tokens you actually follow. Built on Solana, from discovery to settlement." wide
+   visual={<ProtocolMovie kind="discovery" active={active}/>} action={<button className="d9-quiet" onClick={()=>navigate("markets")}>Discover markets ↗</button>}
+   detail={<Detail items={[["The problem","Long-tail spot liquidity is fragmented; price quality, collateral and execution make leveraged exposure difficult."],["Discovery","Track graduated tokens and SOL-quoted pools. Native sources include PumpSwap and supported Raydium venues. Alpha references include eligible SOL pools from external display-only providers."],["Admission","Discovery is not authorization. Beta distinguishes observable markets from configured executable markets. Price quality, liquidity and funded capacity gate execution. Alpha discovery applies a $10k reference pool liquidity filter."]]}/>}/>
   <article id="execution" className="r13-hero-feature" data-story-reveal="">
-   <div className="r13-feature-copy"><span>Wallet-first execution</span><h2>One signature.<br/>That's the trade.</h2><p>Choose your margin and leverage. Review once, sign once after authentication.</p><button className="d9-dark-button" onClick={()=>navigate("trade")}>Explore trading ↗</button><details className="d9-details d12-technical"><summary>Under the hood</summary><p>The gateway validates fees and instructions, simulates and submits the exact authorized packet. Uncertain submissions are reconciled. Alpha is local simulation without signing.</p></details></div>
+   <div className="r13-feature-copy"><span>Wallet-first execution</span><h2>One signature.<br/>That's the trade.</h2><p>Choose a market, margin and leverage. Long or short. Review and sign once after authentication.</p><button className="d9-dark-button" onClick={()=>navigate("trade")}>Explore trading ↗</button><details className="d9-details d12-technical"><summary>Under the hood</summary><div className="r14-technical"><Detail items={[["Native SOL","Margin is isolated per position and funded as part of the opening transaction. No separate margin deposit is required in the wallet-first flow."],["Review","The gateway prepares and verifies the exact transaction and fee constraints. Wallets retain signing authority."],["Settlement","Closing returns the authorized payout. Alpha runs the same SDK arithmetic locally, without signing or real funds."]]}/></div></details></div>
    <div className="r13-hero-art"><ProductVisual kind="wallet" active={active}/></div>
   </article>
-  <section className="r13-feature-section" data-story-reveal="">
-   <div className="r13-section-head"><h2>Precision at<br/>every step.</h2><div className="r13-carousel-controls"><button type="button" aria-label="Previous feature" onClick={()=>slide(-1)}>‹</button><button type="button" aria-label="Next feature" onClick={()=>slide(1)}>›</button></div></div>
-   <div ref={carousel} className="r13-feature-carousel" aria-label="Protocol infrastructure features" tabIndex={0}>{essentials.map(c=><article key={c.id} id={c.id} className="r13-feature-card">
-    <div className="r13-card-copy"><span>{c.tag}</span><h3>{c.title}</h3><p>{c.copy}</p></div>
-    <ProtocolMovie kind={c.kind} active={active}/>
-    <details className="r13-detail"><summary>Under the hood</summary><p>{c.detail}</p></details>
-   </article>)}</div>
-  </section>
-  <section className="r13-feature-section" data-story-reveal="">
-   <div className="r13-section-head"><h2>Capital. Protected<br/>by protocol rules.</h2></div>
+  <section className="r13-feature-section">
+   <div className="r13-section-head"><h2>Exposure, with<br/>a risk engine behind it.</h2></div>
    <div className="r13-duo">
-    <article id="reserve" className="r13-feature-card r13-light-card"><div className="r13-card-copy"><span>Liquidity Hybrid Engine</span><h3>One pool. Adaptive capacity.</h3><p>Shared SOL backing. Separate margin. Reserves per position.</p><button className="r13-inline-link" onClick={()=>navigate("vaults")}>Explore Pool ↗</button></div><ProtocolMovie kind="pool" active={active}/><details className="r13-detail"><summary>Under the hood</summary><p>V4 bounds profit obligations with market and shared reserve budgets. Trader payouts can reduce pool capital; V4 public liquidity admission is unavailable.</p></details></article>
-    <article id="settlement" className="r13-feature-card r13-light-card"><div className="r13-card-copy"><span>Keeper & settlement</span><h3>Close the loop.</h3><p>Eligible protection, realized PnL and reconciled receipts.</p></div><ProtocolMovie kind="keeper" active={active}/><details className="r13-detail"><summary>Under the hood</summary><p>Keeper eligibility, simulation, durable journal and receipt reconciliation. Voluntary closes settle on-chain; live V4 keeper-triggered settlement and sustained protection remain unverified.</p></details></article>
+    <Feature id="leverage" tag="Leverage" title="Up to 100×." copy="Your margin sets exposure. Market eligibility sets the limit." visual={<LeverageVisual/>}
+      detail={<Detail items={[["Notional","Margin multiplied by leverage determines position size. Both favorable and adverse moves affect PnL on that exposure."],["Bounds","The 100× private pilot is evidence for one admitted market, not universal availability. Position size, reserve, market and aggregate limits remain in force."],["Fees","Opening and closing fees are accounted for in review and settlement. The displayed liquidation price is an estimate under current terms."]]}/>}/>
+    <Feature id="adaptive" tag="Adaptive risk" title="Qualify. Then execute." copy="Authenticated price, market exposure and capacity decide admission." visual={<ProtocolMovie kind="risk" active={active}/>}
+      detail={<Detail items={[["Market conditions","Freshness, depth, volatility and TWAP divergence determine eligibility and leverage ceilings."],["State machine","Warmup or unhealthy data prevents new exposure; restrictive modes allow only eligible risk-reducing actions. No stale-price liquidation."],["Solvency","Market and shared budgets, immutable position reserves and isolated margin bound obligations."]]}/>}/>
+   </div>
+  </section>
+  <section className="r13-feature-section">
+   <div className="r13-section-head"><h2>Data built for<br/>the long tail.</h2></div>
+   <Feature id="oracle" tag="Authenticated oracle" title="Price with context." copy="Two time horizons. Ordered observations. A price the program can verify." wide
+     visual={<ProtocolMovie kind="oracle" active={active}/>}
+     detail={<Detail items={[["Publication","Authorized publishers verify market source identity and submit ordered observations. The program verifies the authenticated feed and sequence."],["30s / 300s TWAP","Fast and slow windows compare recent prices with longer-term context. Depth, volatility, divergence and freshness inform admission."],["Recovery","Warmup, stale and restrictive conditions can fence entries. Journaled uncertain submissions are reconciled before replacement. The private pilot has bounded authorization; sustained independent protection and source redundancy remain unverified."]]}/>}/>
+   <div className="r13-duo r14-spaced">
+    <Feature id="indexer" tag="Native indexer" title="Every candle starts on-chain." copy="Verified migrations and swaps become ordered market history." visual={<ProtocolMovie kind="indexer" active={active}/>}
+      detail={<Detail items={[["Provenance","Canonical migrations, supported pool layouts and CPI token transfers are decoded from finalized receipts."],["Continuity","Deduplicated events, SQLite persistence, ordered replay, cursors and OHLCV aggregation. Missing coverage remains explicit; no synthetic candles in Beta."],["Delivery","Scoped snapshots and stream updates serve the terminal from cached native data. Viewer traffic does not initiate its own upstream swap-history scan."]]}/>}/>
+    <Feature id="gateway" tag="Execution gateway" title="The exact transaction." copy="Review, signed simulation and receipt reconciliation." visual={<ProtocolMovie kind="gateway" active={active}/>}
+      detail={<Detail items={[["Authorization","Wallet-side signing; gateway verifies the reviewed message, signer, instruction and network fee bounds. Altered signed messages are rejected."],["Delivery","Signed simulation, bounded submission and reconciliation of ambiguous outcomes; no blind duplicate transactions."],["Infrastructure","RPC access is centralized behind a shared governor. Prioritized reads and finite operational budgets separate execution needs from background indexing."]]}/>}/>
+   </div>
+  </section>
+  <section className="r13-feature-section">
+   <div className="r13-section-head"><h2>Liquidity with<br/>a purpose.</h2></div>
+   <Feature id="reserve" tag="Liquidity Hybrid Engine" title="One pool. Adaptive capacity." copy="Shared native SOL backing across admitted markets, with separate trader margin and position-level reserves." light wide
+     visual={<ProtocolMovie kind="pool" active={active}/>} action={<button className="r13-inline-link" onClick={()=>navigate("vaults")}>Explore Pool ↗</button>}
+     detail={<Detail items={[["Shared clearing","V4 tracks obligations against shared capital with market-specific and aggregate budgets. Profit capacity is reserved before entry."],["Position lifecycle","The reserve remains bound to the position. Voluntary close, liquidation or profit-cap settlement releases it and updates pool capital."],["Liquidity providers","Alpha offers virtual deposits and amount-based redemptions at proportional pool-share value while exposure is flat. Trader payouts reduce shared capital, while realized trader losses can increase it. V4 public LP admission is not yet available."]]}/>}/>
+  </section>
+  <section className="r13-feature-section">
+   <div className="r13-section-head"><h2>Close the loop.<br/>On Solana.</h2></div>
+   <div className="r13-duo">
+    <Feature id="protect" tag="Keeper" title="Verify. Simulate. Protect." copy="Eligible protective actions are checked and reconciled before the next attempt." visual={<ProtocolMovie kind="keeper" active={active}/>}
+      detail={<Detail items={[["Scan","Inspect eligible positions and protection targets; recheck current state and authenticated price before action."],["Execute","Simulate, journal a bounded attempt, submit the authorized transaction and reconcile its receipt."],["Recovery","Unknown outcomes block replacement until reconciled. Continuous independent operation and live V4 keeper-triggered settlement remain unverified."]]}/>}/>
+    <Feature id="settlement" tag="Settlement" title="Every position has an exit." copy="Voluntary close, liquidation or a funded profit limit. Realized PnL, fees and reserve release." light
+      visual={<div className="r14-settlement-cut"><span>Position lifecycle</span><strong>Realized PnL.</strong><div><b>Close</b><span>Trader-authorized exit</span></div><div><b>KO</b><span>Liquidation threshold</span></div><div><b>CAP</b><span>Funded profit limit</span></div><small>Protocol rules · No unlimited payout</small></div>}
+      detail={<Detail items={[["Accounting","Program rules reconcile trader margin, realized PnL, fees and the immutable reserve. The actual outcome depends on price and terms."],["Custody","Native SOL program accounts and PDAs separate trader margin and shared backing. Alpha uses virtual SOL only."],["Evidence","Historical private Devnet manual long and short 100× cycles finalized. Optimized runtime integration and production readiness remain unverified."]]}/>}/>
    </div>
   </section>
   <div className="d10-end" data-story-reveal=""><h2>Find your next move.</h2><button className="d9-primary" onClick={()=>navigate("trade")}>{alpha?"Try Alpha":"Launch app"} ↗</button></div>
   <details id="disclosures" className="d9-details"><summary>Risk &amp; disclosures</summary><p>{alpha?"Simulation only. Virtual SOL; no on-chain transactions.":"Private Devnet only. Experimental, unaudited software."} Leverage amplifies losses. Profits are bounded by reserves. Liquidity-provider capital can decrease as trader payouts settle. Unavailable prices may block entry or delay settlement. 100× availability depends on market eligibility and funded capacity. No Mainnet release.</p><p>{alpha?"Reference data may come from GeckoTerminal or DEX Screener; neither authorizes execution. Replay prices and volume are illustrative.":"Native index history may be partial. Unverified values are unavailable."}</p>{diagnostics}<details id="payoff"><summary>Devnet evidence</summary><p>Historical private Devnet pilot: 100× long and short cycles with manual closes. Optimized runtime deployment and live keeper settlement remain unverified.</p><div className="d9-receipts">{receipts.map(([label,sig])=><a key={sig} href={"https://explorer.solana.com/tx/"+sig+"?cluster=devnet"} target="_blank" rel="noopener noreferrer">{label} ↗</a>)}</div><a href="https://explorer.solana.com/address/GvLxkeuVj4ytT7YQEmRuAJqERcFqKmVWjiGKTk7oXEJM?cluster=devnet" target="_blank" rel="noopener noreferrer">Devnet program ↗</a></details></details>
+
  </section>;
 }
