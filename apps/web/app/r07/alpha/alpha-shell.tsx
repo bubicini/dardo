@@ -9,11 +9,12 @@ import { Trade } from "../components/trade/trade";
 import { Vaults } from "../components/vaults/vaults";
 import { Protocol } from "../components/protocol/protocol";
 import { useNavigation } from "../use-navigation";
-import { previewCandles, previewDepth, type Candle, type PreviewMarket } from "../preview/fixtures";
+import { previewDepth, type Candle, type PreviewMarket } from "../preview/fixtures";
 import { type Side, type PreviewQuote } from "../preview/quote";
 import { ReferenceChart, useReferenceCatalog, useSelectedReference, referenceUsd, referenceAge } from "./reference-market";
 import { compareReferenceMarketCap, type ReferenceMarket } from "./reference-data";
 import { initialLedger, prepare, open, close, advanceDemo, value, reserved, gross, price, money, parseMargin, maxMargin, liquidity, fundPool, withdrawPool, MAX_DEMO_CAPITAL, SANDBOX_MIN_MARGIN, SOL, type Ledger, type Prepared } from "./engine";
+import {seedReplay,REPLAY_BARS} from "./replay-chart";
 import {SESSION_KEY,encodeSession,decodeSession} from "./session";
 import "../r07.css";
 import "./alpha.css";
@@ -30,7 +31,7 @@ const references = [
 const initialMarks=Object.fromEntries(references.map(r=>[r.symbol,r.mark]));
 type ScenarioMarket=PreviewMarket&{scenarioKey:string};
 const marketsAt=(marks:Record<string,bigint>,external:Record<string,ReferenceMarket>={}):ScenarioMarket[]=>[...references.map(r=>({scenarioKey:r.symbol,symbol:r.symbol,name:r.name,mint:r.mint,price:price(marks[r.symbol]),change:"—",max:100,color:"",watch:r.watch})),...Object.entries(external).filter(([key])=>!references.some(r=>r.symbol===key)).map(([key,r])=>({scenarioKey:key,symbol:r.symbol,name:r.name,mint:r.mint,price:price(marks[key]),change:"—",max:100,color:"",watch:false}))];
-const initialCharts=()=>Object.fromEntries(marketsAt(initialMarks).map(m=>[m.symbol,previewCandles(m)])) as Record<string,Candle[]>;
+const initialCharts=()=>Object.fromEntries(marketsAt(initialMarks).map(m=>[m.symbol,seedReplay(Number(m.price))])) as Record<string,Candle[]>;
 const fresh=(capital=2n*SOL)=>initialLedger(initialMarks,capital);
 const message=(e:unknown)=>e instanceof Error?e.message:"Demo action unavailable";
 const signed=(n:bigint)=>(n>0n?"+":"")+money(n);
@@ -127,7 +128,7 @@ export function AlphaShell(){
       const next={...before,marks:{...before.marks,[key]:mark},revision:before.revision+1};
       setExternal(prev=>({...prev,[key]:r}));commit(next);
       const seeded={symbol:r.symbol,name:r.name,mint:r.mint,price:price(mark),change:"—",max:100,color:"",watch:false};
-      setCharts(prev=>({...prev,[key]:previewCandles(seeded)}));ticks.current[key]=0;setChartClock(prev=>({...prev,[key]:0}));setSymbol(key);setDialog(null);navigate("trade");
+      setCharts(prev=>({...prev,[key]:seedReplay(Number(seeded.price))}));ticks.current[key]=0;setChartClock(prev=>({...prev,[key]:0}));setSymbol(key);setDialog(null);navigate("trade");
     }catch(e){setDialog({title:"Reference unavailable",description:message(e)});}
   }
   function review(){
@@ -161,7 +162,7 @@ export function AlphaShell(){
           for(const m of markets){
             const a=Number(before.marks[m])/1e18,b=Number(after.marks[m])/1e18;
             const candle:Candle=[a,Math.max(a,b),Math.min(a,b),b,Math.min(1,.15+Math.abs(b/a-1)*100)];
-            next[m]=[...(prev[m]??[]).slice(-339),candle];
+            next[m]=[...(prev[m]??[]).slice(-(REPLAY_BARS-1)),candle];
           }
           return next;
         });
