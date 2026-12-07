@@ -1,3 +1,4 @@
+import { DotMatrix } from "../brand/dot-matrix";
 import type { Navigate } from "../../navigation";
 import { useState } from "react";
 import {
@@ -30,10 +31,10 @@ export function Markets({
       id="markets"
       className={`view wide editorial-page markets-editorial${active ? " show" : ""}`}
     >
-      <div className="page-hero r13-clean-header">
-
+      <div className="page-hero">
+        <DotMatrix active={active}/>
         <h1>
-          Find your<br/><span className="green">next move.</span>
+          Find your <span className="green">next move.</span>
         </h1>
         <p>Explore the long tail.</p>
       </div>
