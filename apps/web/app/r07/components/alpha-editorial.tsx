@@ -1,0 +1,34 @@
+"use client";
+import {useEffect,useId,useState,type CSSProperties} from "react";
+import {TokenIcon} from "./brand/token-icon";
+import type {PreviewMarket} from "../preview/fixtures";
+import {useStoryReveal} from "./story-reveal";
+const WAITLIST_KEY="dardo.alpha.waitlist.local.v1";
+const fallback:PreviewMarket={symbol:"TROLL",name:"Troll",mint:"5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2",price:"—",change:"—",max:0,color:"",watch:false};
+export function TokenScene({markets=[],kind="discovery",active=true}:{markets?:readonly PreviewMarket[];kind?:"discovery"|"lp"|"makers"|"funding"|"ecosystem"|"community";active?:boolean}){
+ const id=useId(),[visible,setVisible]=useState(false);
+ useEffect(()=>{const root=document.getElementById(id);if(!active||!root){setVisible(false);return;}if(!("IntersectionObserver" in window)){setVisible(true);return;}const io=new IntersectionObserver(([e])=>setVisible(e.isIntersecting),{threshold:.12});io.observe(root);return()=>io.disconnect();},[active,id]);
+ const coins=markets.filter(m=>m.mint&&m.imageUrl).slice(0,8);if(!coins.length)coins.push(fallback);
+ const copy={discovery:["The long tail.","Real market references"],lp:["50 / 50","Proposed fee allocation"],makers:["RFQ","Collateralized quotes · Planned"],funding:["Long ↔ Short","Dynamic funding · Planned"],ecosystem:["DARDO","Concept token · Not issued"],community:["Grow together.","Community pools · Planned"]}[kind];
+ return <figure id={id} className={"r17-token-scene r17-scene-"+kind} data-motion={active&&visible} aria-label={copy.join(". ")}>
+  <div className="r17-scene-grid" aria-hidden="true"/><div className="r17-scene-orbit" aria-hidden="true"/><div className="r17-scene-orbit r17-orbit-inner" aria-hidden="true"/>
+  <div className="r17-token-field" aria-hidden="true">{coins.map((m,i)=><div className="r17-float-coin" key={m.mint} style={{"--i":i,"--count":coins.length,"--x":[12,73,82,20,47,8,87,58][i]+"%","--y":[16,12,65,72,8,47,35,83][i]+"%"} as CSSProperties}><TokenIcon market={m}/><small>{m.symbol}</small></div>)}</div>
+  <div className="r17-scene-core">{kind==="ecosystem"?<div className="r17-dardo-coin"><img src="/r07/dardo-isotipo.svg" alt=""/></div>:kind==="discovery"?<div className="r17-discover-coin"><TokenIcon market={coins[0]}/></div>:<div className="r17-dardo-coin r17-concept-coin"><span>{kind==="lp"?"↗":kind==="makers"?"⇄":kind==="funding"?"±":"+"}</span></div>}<strong>{copy[0]}</strong><span>{copy[1]}</span></div>
+  {kind==="lp"&&<div className="r17-scene-caption">Master Vault / LPs · Treasury · Not an APY</div>}
+  {kind==="ecosystem"&&<div className="r17-scene-caption">No redemption or guaranteed launch</div>}
+ </figure>;
+}
+export function Waitlist({compact=false}:{compact?:boolean}){
+ const [email,setEmail]=useState(""),[saved,setSaved]=useState(""),[error,setError]=useState("");
+ useEffect(()=>{const sync=()=>{try{setSaved(localStorage.getItem(WAITLIST_KEY)??"");}catch{}};sync();window.addEventListener("dardo-waitlist-change",sync);window.addEventListener("storage",sync);return()=>{window.removeEventListener("dardo-waitlist-change",sync);window.removeEventListener("storage",sync);};},[]);
+ return <div className={"r17-waitlist"+(compact?" r17-waitlist-compact":"")}><div><span className="r17-kicker">EARLY ACCESS</span><h2>Get in early.</h2><p>Be part of the next chapter of Dardo.</p></div><form onSubmit={e=>{e.preventDefault();setError("");const value=email.trim().toLowerCase();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)||value.length>254){setError("Enter a valid email.");return;}try{localStorage.setItem(WAITLIST_KEY,value);setEmail("");window.dispatchEvent(new Event("dardo-waitlist-change"));}catch{setError("Local storage unavailable.");}}}><label className="r17-email"><span>Email address</span><input type="email" required maxLength={254} autoComplete="email" placeholder="you@example.com" value={email} onChange={e=>setEmail(e.target.value)}/></label><button type="submit" className="primary">Save early-access interest ↗</button>{saved&&<div className="r17-waitlist-result" role="status">Interest saved on this device. <button type="button" onClick={()=>{try{localStorage.removeItem(WAITLIST_KEY);window.dispatchEvent(new Event("dardo-waitlist-change"));}catch{setError("Could not clear local data.");}}}>Remove</button></div>}{error&&<p role="alert">{error}</p>}<small>Alpha preview · Email stays in this browser. No server registration or invitations yet.</small></form></div>;
+}
+export function CommunityPools({markets,active}:{markets:readonly PreviewMarket[];active:boolean}){
+ useStoryReveal("r17-community-pools",active);
+ const eligible=markets.filter(m=>m.mint&&m.unitPrice&&m.unitPrice!=="—");
+ const [mint,setMint]=useState(""),[amount,setAmount]=useState(""),[receipt,setReceipt]=useState<{symbol:string;amount:string}|null>(null);
+ const token=eligible.find(m=>m.mint===mint)??eligible[0];
+ const valid=/^\d{1,12}(\.\d{1,6})?$/.test(amount)&&Number(amount)>0;
+ const sol=token&&valid?Number(token.unitPrice)*Number(amount):NaN;
+ return <section className="r17-community" id="r17-community-pools"><div data-story-reveal=""><span className="r17-kicker">COMMUNITY LIQUIDITY · PLANNED</span><h2>Your token.<br/>Your community.</h2><p>Explore how community contributions could help grow token-specific liquidity, subject to valuation, custody and risk review.</p><TokenScene markets={markets} kind="community" active={active}/></div><div className="r17-community-form" data-story-reveal=""><span className="r17-kicker">CONTRIBUTION PREVIEW</span><label>Market<select aria-label="Community token" value={token?.mint??""} onChange={e=>{setMint(e.target.value);setReceipt(null);}}>{!eligible.length&&<option value="">No market references available</option>}{eligible.map(m=><option key={m.mint} value={m.mint}>{m.symbol}</option>)}</select></label><label>Amount<div className="r17-community-amount"><input aria-label="Community token amount" inputMode="decimal" placeholder="0.00" value={amount} onChange={e=>{setAmount(e.target.value);setReceipt(null);}}/>{token&&<><TokenIcon market={token}/><b>{token.symbol}</b></>}</div></label><div className="r17-community-value"><span>Reference value</span><b>{Number.isFinite(sol)?(sol>0&&sol<.001?"<0.001":new Intl.NumberFormat("en-US",{maximumFractionDigits:3}).format(sol))+" SOL":"—"}</b></div><button className="primary" type="button" disabled={!token||!valid} onClick={()=>{if(token&&valid)setReceipt({symbol:token.symbol,amount});}}>Preview contribution {token?.symbol??""} ↗</button>{receipt&&<p role="status">Illustrative contribution: {receipt.amount} {receipt.symbol}. No tokens transferred.</p>}<small>Simulation only. No wallet balance, deposit, conversion or share issuance. Token contributions do not increase the SOL-backed Master Pool or trading capacity.</small></div></section>;
+}

@@ -11,6 +11,7 @@ import { Protocol } from "../components/protocol/protocol";
 import { useNavigation } from "../use-navigation";
 import { previewDepth, type Candle, type PreviewMarket } from "../preview/fixtures";
 import { type Side, type PreviewQuote } from "../preview/quote";
+import {Waitlist} from "../components/alpha-editorial";
 import { ReferenceChart, useReferenceCatalog, useSelectedReference, referenceUsd, referenceAge } from "./reference-market";
 import { compareReferenceMarketCap, type ReferenceMarket } from "./reference-data";
 import { initialLedger, prepare, open, close, advanceDemo, value, reserved, gross, price, money as exactMoney, parseMargin, maxMargin, liquidity, fundPool, withdrawPool, MAX_DEMO_CAPITAL, SANDBOX_MIN_MARGIN, SOL, type Ledger, type Prepared } from "./engine";
@@ -80,7 +81,7 @@ export function AlphaShell(){
     }catch{storageBlocked.current=true;setStorageWarning("Browser storage unavailable. Changes in this session will not be saved.");}
   }
   useEffect(()=>{persist(ledger,external,symbol);},[ready,ledger,external,symbol]);
-  const {catalog,status}=useReferenceCatalog(view==="trade"||view==="markets");
+  const {catalog,status}=useReferenceCatalog(navigationReady);
   const scenarios=useMemo(()=>marketsAt(ledger.marks,external),[ledger.marks,external]),scenario=scenarios.find(m=>m.scenarioKey===symbol)!;
   const catalogReference=catalog?.markets.find(m=>m.mint===scenario.mint);
   const savedReference=useSelectedReference(scenario.mint??"",view==="trade"&&(!catalogReference||!catalogReference.imageUrl||catalogReference.marketCapUsd===null));
@@ -192,7 +193,7 @@ export function AlphaShell(){
   }
   function account(){
     reviewing.current=true;
-    setDialog({title:"Account",appearance:"account",description:"Manage your virtual capital.",rows:[["Available",money(current.current.balance)],["Open positions",String(current.current.positions.length)]],extra:<DemoCapitalForm initial={exactMoney(current.current.balance).replace(" SOL","")} onConfigure={resetCapital} disabled={current.current.positions.length>0}/>});
+    setDialog({title:"Account",appearance:"account",description:"Manage your virtual capital.",rows:[["Available",money(current.current.balance)],["Open positions",String(current.current.positions.length)]],extra:<><DemoCapitalForm initial={exactMoney(current.current.balance).replace(" SOL","")} onConfigure={resetCapital} disabled={current.current.positions.length>0}/><Waitlist compact/></>});
   }
   const entries=useMemo(()=>ledger.positions.filter(p=>p.market===symbol).map(p=>({id:p.id,side:p.side,price:Number(p.entry)/1e18})),[ledger.positions,symbol]);
   const chart={active:view==="trade",market:{...scenario,price:price(ledger.marks[symbol])},candles:charts[symbol],depthRows:previewDepth,onRisk:()=>navigate("risk")};
@@ -207,11 +208,11 @@ export function AlphaShell(){
         picker={{active:view==="trade",market,markets:pickerRows,onSelect:selectMarket}} chart={chart}
         nativeChart={<><ReferenceChart key={symbol} entries={entries} active={view==="trade"} scenario={charts[symbol]} simulatedMark={price(ledger.marks[symbol])} clock={chartClock[symbol]??0} running={running} reviewing={!!dialog} onToggle={()=>setRunning(v=>!v)} onRisk={()=>navigate("risk")}/></>}
         positions={{live:{rows:ledger.positions.map(p=>({id:p.id,market:displayMarket(p.market)+" / SOL",side:p.side.toUpperCase(),size:money(p.notional)+" · "+p.leverage+"×",entry:price(p.entry),pnl:signed(value(ledger,p).payout-p.margin-p.openFee),disabled:false,close:()=>closeReview(p.id),actionLabel:"Close"})),empty:"No open positions",history,latestReceipt:<span className="muted tiny">{ledger.history.length} settled</span>}}}
-        ticket={{compactDemo:true,side,margin,available:money(ledger.balance),availableLabel:"Available",leverage,limit:100,quote,onSide:setSide,onMargin:setMargin,onLeverage:setLeverage,onMax:()=>setMargin(exactMoney(maxMargin(current.current,symbol,leverage)).replace(" SOL","")),onReview:review,session:"Virtual SOL",walletActions:<><button type="button" className="alpha-capital-control" onClick={account}><span>Capital</span><span>Adjust ↗</span></button></>}}/>
-      <Landing active={navigationReady&&view==="landing"} navigate={navigate} alpha/>
-      <Markets active={view==="markets"} navigate={navigate} markets={marketRows} liveMarketCap onTrade={id=>{selectMarket(id);navigate("trade");}} tableLabel="Trending markets" liveMarketCap referenceMode extra={status?<p className="market-count" role="status">{status}</p>:undefined}/>
-      <Vaults active={view==="vaults"} navigate={navigate} example={vault} marketLabel="shared virtual capital" status="Simulation" alpha controls={<LiquidityControls balance={ledger.balance} equity={lp.equity} available={lp.available} locked={ledger.positions.length>0||!ready} onFund={amount=>apply(s=>fundPool(s,amount),"Liquidity added")} onWithdraw={amount=>apply(s=>withdrawPool(s,amount),"Liquidity withdrawn")}/>}/>
-      <Protocol active={view==="risk"} navigate={navigate} alpha diagnostics={<><p>Alpha execution is browser simulation using the Dardo SDK. Market references are from GeckoTerminal with DEX Screener market-cap enrichment. Price movement is synthetic, not an authenticated execution oracle. No current V4 live trading, wallet connection or real funds.</p><p>Compiled V4 execution was tested in LiteSVM at 100× with synthetic prices. The private V4 pilot completed 100× long and short cycles; four user transactions finalized. Experimental and unaudited.</p><a href={explorer} target="_blank" rel="noopener noreferrer">View Devnet program ↗</a></>}/>
+        ticket={{compactDemo:true,market,side,margin,available:money(ledger.balance),availableLabel:"Available",leverage,limit:100,quote,onSide:setSide,onMargin:setMargin,onLeverage:setLeverage,onMax:()=>setMargin(exactMoney(maxMargin(current.current,symbol,leverage)).replace(" SOL","")),onReview:review,session:"Virtual SOL",walletActions:<><button type="button" className="alpha-capital-control" onClick={account}><span>Capital</span><span>Adjust ↗</span></button></>}}/>
+      <Landing active={navigationReady&&view==="landing"} navigate={navigate} alpha markets={marketRows}/>
+      <Markets active={view==="markets"} navigate={navigate} markets={marketRows} liveMarketCap onTrade={id=>{selectMarket(id);navigate("trade");}} tableLabel="Trending markets" referenceMode extra={status?<p className="market-count" role="status">{status}</p>:undefined}/>
+      <Vaults active={view==="vaults"} navigate={navigate} example={vault} marketLabel="shared virtual capital" status="Simulation" alpha markets={marketRows} controls={<LiquidityControls balance={ledger.balance} equity={lp.equity} available={lp.available} locked={ledger.positions.length>0||!ready} onFund={amount=>apply(s=>fundPool(s,amount),"Liquidity added")} onWithdraw={amount=>apply(s=>withdrawPool(s,amount),"Liquidity withdrawn")}/>}/>
+      <Protocol active={view==="risk"} navigate={navigate} alpha markets={marketRows} diagnostics={<><p>Alpha execution is browser simulation using the Dardo SDK. Market references are from GeckoTerminal with DEX Screener market-cap enrichment. Price movement is synthetic, not an authenticated execution oracle. No current V4 live trading, wallet connection or real funds.</p><p>Compiled V4 execution was tested in LiteSVM at 100× with synthetic prices. The private V4 pilot completed 100× long and short cycles; four user transactions finalized. Experimental and unaudited.</p><a href={explorer} target="_blank" rel="noopener noreferrer">View Devnet program ↗</a></>}/>
     </main>
     {storageWarning&&<div className="alpha-storage-warning" role="status">{storageWarning}</div>}
     <div className="alpha-toasts" aria-live="polite">{notices.map(n=><AlphaToast key={n.id} notice={n} dismiss={()=>dismiss(n.id)}/>)}</div>

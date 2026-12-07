@@ -38,6 +38,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  await expect(landing.locator("h1")).toContainText("Trade the");
  await expect(landing.locator(".d10-huge")).toHaveText("100×");
  await expect(landing.locator(".d10-light-story h2")).toContainText("One signature.");
+ if(alpha){await expect(landing.locator(".r17-discover-story")).toBeVisible();const wait=landing.locator(".r17-waitlist");await wait.getByRole("textbox",{name:"Email address"}).fill("alpha@example.test");await wait.getByRole("button",{name:"Save early-access interest"}).click();await expect(wait.getByRole("status")).toContainText("Interest saved on this device");}
  if(alpha){await expect(page.locator(".alpha-notice")).toHaveCount(0);await expect(page.locator("header .network-state")).toHaveText("Alpha");await expect(page.locator("header .network-state")).toHaveClass(/devnet-state/);}
  const nav=page.getByRole("navigation",{name:"Main navigation"});
  const noOverflow=async()=>expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
@@ -58,8 +59,9 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  const animation=landing.locator(".d11-wallet");
  await animation.scrollIntoViewIfNeeded();
  await expect(animation).toHaveAttribute("data-frame","4",{timeout:12000});
- await animation.getByRole("button",{name:"Pause trade animation"}).click();
- await expect(animation.getByRole("button",{name:"Play trade animation"})).toBeVisible();
+ if(!alpha)await animation.getByRole("button",{name:"Pause trade animation"}).click();
+ if(alpha)await expect(animation.getByRole("button",{name:"Pause trade animation"})).toHaveCount(0);
+ if(!alpha)await expect(animation.getByRole("button",{name:"Play trade animation"})).toBeVisible();
  await page.emulateMedia({reducedMotion:"reduce"});
  await expect(animation.getByRole("button",{name:"Next example step"})).toBeVisible();
  await expect(animation).toHaveAttribute("data-frame","4");
@@ -89,7 +91,8 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  await expect(pool.locator(".page-hero > .d9-eyebrow")).toHaveCount(0);
  const commonHeader=await headerStyle(pool);
  await expect(pool.locator(".d12-pool-info")).not.toContainText("Virtual capital · No deposits");
- await expect(pool.locator(".d11-engine h3")).toHaveText("Liquidity Hybrid Engine.");
+ await expect(pool.locator(".d11-engine h3")).toHaveText("Hybrid Liquidity Engine.");
+ if(alpha){const community=pool.locator("#r17-community-pools");await expect(community).toBeVisible();await community.getByRole("textbox",{name:"Community token amount"}).fill("100");await community.getByRole("button",{name:/Preview contribution/}).click();await expect(community.getByRole("status")).toContainText("No tokens transferred");}
  if(alpha){
   await expect(pool.getByRole("group",{name:"Pool visualization"}).getByRole("button",{name:"Model"})).toHaveAttribute("aria-pressed","true");
   await pool.getByRole("group",{name:"Pool visualization"}).getByRole("button",{name:"Pool",exact:true}).click();
@@ -117,7 +120,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  const risk=page.locator("#risk");await expect(risk).toBeVisible();
  await expect(risk.locator(".r13-hero-feature")).toBeVisible();
  await expect(risk.locator(".r13-feature-carousel")).toHaveCount(0);
- await expect(risk.locator(".r14-feature")).toHaveCount(alpha?13:9);
+ await expect(risk.locator(".r14-feature")).toHaveCount(alpha?14:9);
  await expect(risk.locator(".r13-duo article")).toHaveCount(alpha?8:6);
  await expect(risk.locator(".page-hero .matrix-field")).toHaveCount(0);
  expect(await headerStyle(risk)).toEqual(commonHeader);
@@ -129,7 +132,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   await expect(risk.getByText("Under the hood",{exact:true})).toHaveCount(0);
   await expect(price.locator(".r13-card-copy .r15-static-detail")).toBeVisible();
   await expect(risk.locator("#execution .r13-feature-copy .r15-static-detail")).toBeVisible();
-  await expect(risk.locator("#lp-incentives")).toContainText("50/50");await expect(risk.locator("#makers")).toBeVisible();await expect(risk.locator("#dardo-token")).toContainText("No issuance");
+  await expect(risk.locator("#lp-incentives")).toContainText("50/50");await expect(risk.locator("#makers")).toBeVisible();await expect(risk.locator("#dardo-token")).toContainText("Not issued");await expect(risk.locator("#community-pools")).toBeVisible();
   expect(await price.locator(".r15-static-detail p").first().evaluate(el=>getComputedStyle(el).fontSize)).toBe("13px");
   expect(await risk.locator("#discover").evaluate(el=>getComputedStyle(el).backgroundColor)).toBe("rgb(245, 245, 245)");
   expect(await risk.locator("#leverage").evaluate(el=>!!(el.compareDocumentPosition(document.querySelector("#execution")) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);

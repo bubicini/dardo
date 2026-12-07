@@ -6,6 +6,7 @@ import {
   matchesMarket,
   type PreviewMarket,
 } from "../../preview/fixtures";
+import {useStoryReveal} from "../story-reveal";
 import { TokenIcon } from "../brand/token-icon";
 import "../product-story.css";
 
@@ -28,6 +29,7 @@ export function Markets({
   markets: readonly PreviewMarket[];
   onTrade: (symbol: PreviewMarket["symbol"]) => void;
 }) {
+  useStoryReveal("markets",active);
   const [search, setSearch] = useState("");
   const visibleMarkets = markets.filter((market) =>
     matchesMarket(market, search.trim()),
@@ -37,7 +39,7 @@ export function Markets({
       id="markets"
       className={`view wide editorial-page markets-editorial${active ? " show" : ""}`}
     >
-      <div className="page-hero">
+      <div className="page-hero" data-story-reveal="">
         <DotMatrix active={active}/>
         <h1>
           Find your <span className="green">next move.</span>
@@ -60,7 +62,7 @@ export function Markets({
           />
         </div>
       </div>
-      <div className="panel scroll market-table">
+      <div className="panel scroll market-table" data-story-reveal="">
         <table className="table">
           <thead>
             <tr>

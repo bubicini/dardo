@@ -2,9 +2,11 @@ import {DotMatrix} from "../brand/dot-matrix";
 import type {Navigate} from "../../navigation";
 import {useStoryReveal} from "../story-reveal";
 import {LeverageVisual,ProductVisual} from "../product-visual";
+import {TokenScene,Waitlist} from "../alpha-editorial";
+import type {PreviewMarket} from "../../preview/fixtures";
 import "../product-story.css";
 
-export function Landing({active,navigate,alpha=false,live=false,hybrid=false}:{active:boolean;navigate:Navigate;alpha?:boolean;live?:boolean;hybrid?:boolean}){
+export function Landing({active,navigate,alpha=false,live=false,hybrid=false,markets=[]}:{active:boolean;navigate:Navigate;alpha?:boolean;live?:boolean;hybrid?:boolean;markets?:readonly PreviewMarket[]}){
  useStoryReveal("landing",active);
  return <section id="landing" className={`view product-story${active?" show":""}`}>
   <div className="hero r4hero d9-hero"><DotMatrix active={active} variant="hero"/><div className="hero-copy">
@@ -14,8 +16,10 @@ export function Landing({active,navigate,alpha=false,live=false,hybrid=false}:{a
   </div></div>
   <div className="d9-wrap d10-landing">
    <section className="d10-story d10-leverage-story"><div className="d10-copy" data-story-reveal=""><span className="d9-eyebrow">LEVERAGE</span><h2>Up to<br/><strong className="d10-huge">100<span>×</span></strong></h2><p>More exposure when market conditions allow.</p><button className="d9-quiet" onClick={()=>navigate("markets")}>Explore markets ↗</button></div><div className="d12-leverage-reveal" data-story-reveal=""><LeverageVisual/></div></section>
-   <section className="d10-story d10-light-story" data-story-reveal=""><div className="d10-copy"><span className="d9-eyebrow">WALLET-FIRST</span><h2>One signature.<br/>No separate deposit.</h2><p>After authentication, review and sign your trade.</p><button className="d9-dark-button" onClick={()=>navigate("trade")}>Explore the terminal ↗</button></div><ProductVisual kind="wallet" active={active}/></section>
+   {alpha&&<section className="d10-story r17-discover-story" data-story-reveal=""><div className="d10-copy"><span className="d9-eyebrow">DISCOVER THE MARKETS</span><h2>The next<br/>move is yours.</h2><p>Discover the graduated tokens and communities shaping the long tail of Solana.</p><button className="d9-quiet" onClick={()=>navigate("markets")}>Discover markets ↗</button></div><TokenScene markets={markets} active={active}/></section>}
+   <section className="d10-story d10-light-story" data-story-reveal=""><div className="d10-copy"><span className="d9-eyebrow">WALLET-FIRST</span><h2>One signature.<br/>No separate deposit.</h2><p>After authentication, review and sign your trade.</p><button className="d9-dark-button" onClick={()=>navigate("trade")}>Explore the terminal ↗</button></div><ProductVisual kind="wallet" active={active} editorial={alpha}/></section>
    <section className="d10-story d10-stack-story d10-reverse" data-story-reveal=""><div className="d10-copy"><span className="d9-eyebrow">NATIVE INFRASTRUCTURE</span><h2>Built from<br/>the ground <span className="green">up.</span></h2><p>Our oracle, risk engine, pool, keeper and indexer. One native SOL protocol.</p><button className="d9-quiet" onClick={()=>navigate("risk")}>Explore the protocol →</button></div><ProductVisual kind="stack"/></section>
+   {alpha&&<section data-story-reveal=""><Waitlist/></section>}
   </div>
  </section>;
 }

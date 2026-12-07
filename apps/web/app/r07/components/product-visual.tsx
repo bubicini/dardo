@@ -16,7 +16,7 @@ const tradeFrames=[
  {margin:"1 SOL",leverage:"10×",size:"10 SOL",title:"Sign transaction",caption:"One wallet signature.",action:"Awaiting signature"},
  {margin:"1 SOL",leverage:"10×",size:"10 SOL",title:"Position open",caption:"Long · 10 SOL",action:"Position open"}
 ] as const;
-function WalletVisual({active}:{active:boolean}){
+function WalletVisual({active,editorial=false}:{active:boolean;editorial?:boolean}){
  const root=useRef<HTMLDivElement>(null);
  const [frame,setFrame]=useState(0),[visible,setVisible]=useState(false),[playing,setPlaying]=useState(true),[reduced,setReduced]=useState(false);
  useEffect(()=>{
@@ -46,11 +46,11 @@ function WalletVisual({active}:{active:boolean}){
    {frame===3?<div className="d11-wallet-prompt"><svg viewBox="0 0 56 56" aria-hidden="true"><rect x="7" y="13" width="42" height="32" rx="8" fill="none" stroke="currentColor" strokeWidth="2"/><path d="M35 25h14v10H35a5 5 0 0 1 0-10Z" fill="none" stroke="currentColor" strokeWidth="2"/><circle cx="36" cy="30" r="1.5" fill="currentColor"/></svg><span>Approve</span></div>:frame===4?<svg className="d11-confirm" viewBox="0 0 56 56" aria-hidden="true"><circle cx="28" cy="28" r="24" stroke="currentColor" fill="none" strokeWidth="1.5"/><path d="m17 28 8 8 15-17" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"/></svg>:<strong className="d11-stage-value">{frame===0?"1 SOL":frame===1?"10×":"10 SOL"}</strong>}
    <b>{f.title}</b><small>{f.caption}</small>
   </div>
-  <div className="d11-wallet-footer"><span>Illustrative flow · after authentication</span><div className="d11-frame-dots" aria-hidden="true">{tradeFrames.map((_,i)=><i key={i} data-current={i===frame}/>)}</div><button type="button" className="d11-play" onClick={()=>{if(reduced){setFrame(n=>(n+1)%tradeFrames.length);}else{setPlaying(v=>!v);}}} aria-label={reduced?"Next example step":playing?"Pause trade animation":"Play trade animation"}>{reduced?"Next":playing?"Pause":"Play"}</button></div>
+  <div className="d11-wallet-footer"><span>Illustrative flow · after authentication</span><div className="d11-frame-dots" aria-hidden="true">{tradeFrames.map((_,i)=><i key={i} data-current={i===frame}/>)}</div>{(!editorial||reduced)&&<button type="button" className="d11-play" onClick={()=>{if(reduced){setFrame(n=>(n+1)%tradeFrames.length);}else{setPlaying(v=>!v);}}} aria-label={reduced?"Next example step":playing?"Pause trade animation":"Play trade animation"}>{reduced?"Next":playing?"Pause":"Play"}</button>}</div>
  </div>;
 }
-export function ProductVisual({kind,active=true}:{kind:Visual;active?:boolean}){
- if(kind==="wallet")return <WalletVisual active={active}/>;
+export function ProductVisual({kind,active=true,editorial=false}:{kind:Visual;active?:boolean;editorial?:boolean}){
+ if(kind==="wallet")return <WalletVisual active={active} editorial={editorial}/>;
  if(kind==="stack")return <div className="d10-art d10-stack-art" role="img" aria-label="Native architecture: on-chain receipts feed the indexer and display chart; oracle and wallet gateway feed risk and settlement; shared pool backs settlement and keeper submits verified protective transactions.">
  <svg viewBox="0 0 440 318" aria-hidden="true" className="d10-stack-svg"><defs><pattern id="d10-pixel-pattern" width="10" height="10" patternUnits="userSpaceOnUse"><rect x="1" y="1" width="2" height="2" fill="#00ff8d" opacity=".28"/></pattern></defs><rect x="8" y="8" width="424" height="302" rx="14" fill="url(#d10-pixel-pattern)"/>
  <g fill="none" stroke="#52625a" strokeWidth="1.2"><path d="M65 58V101M221 58V101M371 58V101M221 143V174H296V199M371 143V174H296M65 143V199M296 243V267H221V280M371 280V267H296"/></g>
@@ -97,7 +97,7 @@ const movieFrames={
  pool:["Available","Allocate","Reserve","Release"],
  keeper:["Verify target","Simulate","Submit","Reconcile"]
 } as const;
-export function ProtocolMovie({kind,active}:{kind:MovieKind;active:boolean}){
+export function ProtocolMovie({kind,active,editorial=false}:{kind:MovieKind;active:boolean;editorial?:boolean}){
  const root=useRef<HTMLDivElement>(null);
  const [frame,setFrame]=useState(0),[visible,setVisible]=useState(false),[paused,setPaused]=useState(false),[reduced,setReduced]=useState(false);
  const phases=movieFrames[kind];
@@ -134,6 +134,6 @@ export function ProtocolMovie({kind,active}:{kind:MovieKind;active:boolean}){
     <svg viewBox="0 0 320 130" aria-hidden="true"><path d="M0 30H320M0 65H320M0 100H320" stroke="#303832" fill="none"/><path d="M0 108Q85 102 155 74T320 39" stroke="#8b9790" strokeDasharray="4 5" strokeWidth="1.8" fill="none" opacity={frame>=2?1:.24}/><path d="M0 98Q70 88 123 81T207 51T320 22" stroke="#f5f5f5" strokeWidth="1.8" fill="none" opacity={frame>=2?1:.24}/><path key={frame} className="r13-signal-trace" pathLength="100" d="M0 99L26 82L52 91L78 67L104 79L130 59L156 73L182 38L208 52L234 32L260 44L286 16L320 23" fill="none" stroke="#00ff8d" strokeWidth="2.5"/></svg>
     <div className="r13-status-pill"><i/>{frame===3?"Authenticated feed":phases[frame]}</div>
    </div>:kind==="risk"?<div className="r13-risk-cut"><div className="r13-terminal-head"><b>Order review</b><span>Isolated SOL</span></div><div className="r13-risk-value"><small>Illustrative leverage request</small><strong>100<span>×</span></strong></div>{["Price integrity","Market exposure","Funded capacity"].map((label,i)=><div className="r13-check" key={label}><span>{label}</span><b data-done={frame>=i+1}>{frame>=i+1?"✓":"—"}</b></div>)}<div className="r13-review-result" data-done={frame===3}>{frame===3?"Eligible in this example":"Checking eligibility"}</div></div>:kind==="pool"?<div className="r13-pool-cut"><div className="r13-pool-total"><strong>{100-reserve}<small>%</small></strong><span>Unreserved capacity</span></div><div className="r13-capacity-pixels" aria-hidden="true">{Array.from({length:100},(_,i)=><i key={i} data-fill={i<reserve}/>)}</div><div className="r13-pool-legend"><span>Unreserved</span><b>{reserve}% reserved</b></div><div className="r13-pool-flow">{["Allocate","Reserve","Release"].map((label,i)=><span key={label} data-current={frame===i+1}>{label}</span>)}</div></div>:<div className="r13-keeper-cut"><div className="r13-terminal-head"><b>Settlement</b><span>Position lifecycle</span></div><div className="r13-keeper-result"><div className="r13-check-orb" data-done={frame===3}>{frame===3?"✓":"···"}</div><div><strong>{frame===3?"Reconciled":phases[frame]}</strong><span>{frame===3?"Reserve released":"Protective workflow"}</span></div></div>{phases.map((label,i)=><div className="r13-check" key={label}><span>{label}</span><b data-done={frame>=i}>{frame>=i?"✓":"—"}</b></div>)}</div>}
-  <div className="r13-movie-footer"><span>Illustrative · {phases[frame]}</span><div className="r13-dots" aria-hidden="true">{phases.map((_,i)=><i key={i} data-current={i===frame}/>)}</div><button type="button" onClick={()=>{if(reduced)setFrame(n=>(n+1)%4);else setPaused(v=>!v);}} aria-label={reduced?"Next illustration step":paused?"Play illustration":"Pause illustration"}>{reduced?"Next":paused?"Play":"Pause"}</button></div>
+  <div className="r13-movie-footer"><span>Illustrative · {phases[frame]}</span><div className="r13-dots" aria-hidden="true">{phases.map((_,i)=><i key={i} data-current={i===frame}/>)}</div>{(!editorial||reduced)&&<button type="button" onClick={()=>{if(reduced)setFrame(n=>(n+1)%4);else setPaused(v=>!v);}} aria-label={reduced?"Next illustration step":paused?"Play illustration":"Pause illustration"}>{reduced?"Next":paused?"Play":"Pause"}</button>}</div>
  </div>;
 }

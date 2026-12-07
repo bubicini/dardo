@@ -1,15 +1,16 @@
 import {Component} from "react";
 import type {ReactNode} from "react";
 import type {Navigate} from "../../navigation";
-import type {PreviewVault} from "../../preview/fixtures";
+import type {PreviewVault,PreviewMarket} from "../../preview/fixtures";
+import {CommunityPools} from "../alpha-editorial";
 import "../product-story.css";
 
-type Props={active:boolean;navigate:Navigate;example:PreviewVault;controls?:ReactNode;marketLabel?:string;status?:string;alpha?:boolean;shared?:boolean};
+type Props={active:boolean;navigate:Navigate;example:PreviewVault;controls?:ReactNode;marketLabel?:string;status?:string;alpha?:boolean;shared?:boolean;markets?:readonly PreviewMarket[]};
 const stages=[{name:"Fund",title:"Capital enters.",copy:"LP capital provides shared SOL backing."},{name:"Reserve",title:"Back the trade.",copy:"Profit capacity is reserved before entry."},{name:"Settle",title:"Release the reserve.",copy:"Realized PnL updates the pool."}];
 export class Vaults extends Component<Props,{step:number;allocation:number;model:boolean}>{
  state={step:1,allocation:30,model:!!this.props.alpha};
  componentDidUpdate(previous:Props){if(this.props.alpha&&this.props.active&&!previous.active&&!this.state.model)this.setState({model:true});}
- render(){const {active,navigate,example,controls,marketLabel="TROLL / SOL",status="Locked",alpha=false,shared=false}=this.props;const {step,allocation,model}=this.state;const actual=alpha&&!model;const actualPercent=Math.max(0,Math.min(100,Number.parseFloat(example.utilization)||0));const reserved=actual?Math.round(actualPercent):step===1?allocation:0;const stage=stages[step];
+ render(){const {active,navigate,example,controls,marketLabel="TROLL / SOL",status="Locked",alpha=false,shared=false,markets=[]}=this.props;const {step,allocation,model}=this.state;const actual=alpha&&!model;const actualPercent=Math.max(0,Math.min(100,Number.parseFloat(example.utilization)||0));const reserved=actual?Math.round(actualPercent):step===1?allocation:0;const stage=stages[step];
  return <section id="vaults" className={`view wide editorial-page product-story markets-editorial${active?" show":""}`}>
   <div className="page-hero r13-clean-header"><h1>One pool.<br/><span className="green">More markets.</span></h1><p>Adaptive liquidity. Shared SOL backing.</p></div>
   <div className="d9-pool-layout">
@@ -23,12 +24,13 @@ export class Vaults extends Component<Props,{step:number;allocation:number;model
     {actual&&<p className="r16-pool-note"><b>Capital follows open trades.</b><span>Reserves unlock at settlement. No open trades, no reserved capital.</span></p>}
    </div>
    <div className="d9-pool-info d12-pool-info">
-    <div className="d11-engine"><h3>Liquidity Hybrid Engine.</h3><p>Adaptive capital for admitted exposure.</p><div className="d11-engine-flow" aria-label="Shared capital, bounded reserves, settlement"><span>Allocate</span><i>→</i><span>Reserve</span><i>→</i><span>Release</span></div></div>
+    <div className="d11-engine"><h3>Hybrid Liquidity Engine.</h3><p>Adaptive capital for admitted exposure.</p><div className="d11-engine-flow" aria-label="Shared capital, bounded reserves, settlement"><span>Allocate</span><i>→</i><span>Reserve</span><i>→</i><span>Release</span></div></div>
     <div className="d12-pool-capital"><div className="d9-line"><span className="d9-caption">{alpha?"Virtual Master Pool":shared?"Master Pool · Historical":marketLabel}</span><span className="d9-caption">{shared&&!alpha?"Dec 6 · Test SOL":!alpha?status:""}</span></div><strong className="d9-capital">{shared&&!alpha?"51.0059":example.capital}<small> SOL</small></strong></div>
     {shared&&!alpha?<p className="d9-caption">Last reconciliation; not live. V4 liquidity actions unavailable.</p>:<><div className="d9-ledger"><div><span>Active reserves</span><b>{example.reserved}</b></div><div><span>Unreserved capital</span><b>{example.unreserved}</b></div><div><span>Capacity in use</span><b>{example.utilization}</b></div>{!alpha&&<div><span>Withdrawable</span><b>{example.withdrawable}</b></div>}</div>{controls}{!alpha&&<small className="d9-caption">LP changes require flat exposure.</small>}</>}
     <details className="d9-details"><summary>Capital mechanics</summary><p>Margin stays separate. Reserves back open exposure. Settlement changes shared capital. {alpha?"Deposits acquire proportional shares; withdrawals are available when all positions are closed.":"Unreserved capital is not necessarily withdrawable."}</p></details><button className="d9-quiet" onClick={()=>navigate("risk")}>Explore the risk engine →</button>
    </div>
   </div>
+  {alpha&&<CommunityPools markets={markets} active={active}/>}
  </section>;
  }
 }
