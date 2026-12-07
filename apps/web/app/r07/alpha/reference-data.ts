@@ -38,7 +38,7 @@ export function normalizeTrending(payload:unknown,minimumLiquidity=10000):Refere
   const t=tokens.get('solana_'+mint),symbol=label(t?.symbol,24),name=label(t?.name,64),mark=referenceMark(a.base_token_price_quote_token),liquidity=nonnegative(a.reserve_in_usd);
   if(!symbol||mark===null||liquidity===null||liquidity<minimumLiquidity)continue;
   const imageUrl=referenceImageUrl(t?.image_url);
-  const row={mint,pool,symbol,name:name||symbol,dex,mark:String(mark),...(imageUrl?{imageUrl}:{}),liquidityUsd:liquidity,volumeUsd:nonnegative(object(a.volume_usd).h24),changePct:numeric(object(a.price_change_percentage).h24),marketCapUsd:nonnegative(a.market_cap_usd),...(typeof a.pool_created_at==='string'&&Number.isFinite(Date.parse(a.pool_created_at))?{poolCreatedAt:a.pool_created_at}:{})};
+  const row={mint,pool,symbol,name:name||symbol,dex,mark:String(mark),...(imageUrl?{imageUrl}:{}),liquidityUsd:liquidity,volumeUsd:nonnegative(object(a.volume_usd).h24),changePct:numeric(object(a.price_change_percentage).h24),marketCapUsd:(nonnegative(a.market_cap_usd)||null),...(typeof a.pool_created_at==='string'&&Number.isFinite(Date.parse(a.pool_created_at))?{poolCreatedAt:a.pool_created_at}:{})};
   const old=byMint.get(mint);if(!old||old.liquidityUsd<liquidity)byMint.set(mint,row);
  }
  return [...byMint.values()];
