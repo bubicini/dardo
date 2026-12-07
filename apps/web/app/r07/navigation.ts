@@ -15,6 +15,10 @@ export function viewFromHash(hash: string): View {
     case "#risk":
     case "#payoff":
     case "#reserve":
+    case "#leverage":
+    case "#indexer":
+    case "#gateway":
+    case "#protect":
     case "#adaptive":
     case "#execution":
     case "#discover":
