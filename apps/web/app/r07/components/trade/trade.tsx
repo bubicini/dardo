@@ -45,14 +45,14 @@ export function Trade({
             <div className="market-header">
               <MarketPicker {...picker} />
               <div className={"stats"+(marketStats?" live-market-stats":"")}>
-                <div className="stat mark">
-                  <div className="label">{marketStats?(simulation?"Ref. market cap":"Market cap"):usdMarketCap?"Market cap · USD":"Mark price · SOL"}</div>
+                <div className="stat mark" title={simulation?"Provider-reported reference market cap":undefined}>
+                  <div className="label">{marketStats?("Market cap"):usdMarketCap?"Market cap · USD":"Mark price · SOL"}</div>
                   <b className="mono" id="markPrice">
                     {marketStats&&!usdMarketCap?"—":market.price}
                   </b>
                 </div>
                 {marketStats&&<>
-                  <div className="stat"><div className="label">{simulation?"Sim. mark · SOL":"Price · SOL"}</div><b id={simulation?"simMarkPrice":undefined}>{marketStats.price}</b></div>
+                  <div className="stat" title={simulation?"Scenario execution mark, not live market price":undefined}><div className="label">{simulation?"Mark · SOL":"Price · SOL"}</div><b id={simulation?"simMarkPrice":undefined}>{marketStats.price}</b></div>
                   <div className="stat" title={simulation?"Provider-reported pool creation age":"Age since verified pool migration"}><div className="label">Pool age</div><b>{marketStats.age}</b></div>
                   <div className="stat" title={simulation?"Provider-reported 24h volume":marketStats.volumePartial?"Indexed 24h trades only, incomplete coverage; USD converted at current SOL/USD when available":"Verified 24h SOL volume; USD converted at current SOL/USD when available"}><div className="label">24h volume</div><b>{marketStats.volume}</b></div>
                   <div className="stat" title={simulation?"Provider-reported liquidity, not executable depth":"Pool reserves valued at the reference price, not executable depth"}><div className="label">Liquidity</div><b>{marketStats.liquidity}</b></div>
@@ -72,9 +72,9 @@ export function Trade({
                   <b id="maxLev">{market.max ? `${market.max}×` : "—"}</b>
                 </div>
               </div>
-              <span className="market-health" data-health={watchOnly || health === "Active" || health === "Simulation" || health === "Private review" ? "active" : /^stale|warmup|reduce only|reading/i.test(health) ? "warning" : "error"}>
+              {!simulation&&<span className="market-health" data-health={watchOnly || health === "Active" || health === "Simulation" || health === "Private review" ? "active" : /^stale|warmup|reduce only|reading/i.test(health) ? "warning" : "error"}>
                 <i className="dot" /> {health}
-              </span>
+              </span>}
             </div>
             {nativeChart ?? <Chart {...chart} />}
           </section>
