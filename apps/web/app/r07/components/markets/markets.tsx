@@ -43,7 +43,7 @@ export function Markets({
         <h1>
           Find your <span className="green">next move.</span>
         </h1>
-        <p>Discover markets. Find your edge.</p>
+        <p>Explore the long tail.</p>
       </div>
       {extra}
       <div className="section-line row between">
