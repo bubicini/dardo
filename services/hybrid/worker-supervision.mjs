@@ -10,15 +10,21 @@ export async function runWorkerPair({controller,runOracle,runKeeper,clearOracle,
   if(!(controller instanceof AbortController)||![runOracle,runKeeper,clearOracle,clearKeeper].every(fn=>typeof fn==='function'))throw Error('Invalid worker supervisor');
   let stopping;
   function stop(){
+    stopping??=Promise.allSettled([clearOracle,clearKeeper].map(fn=>Promise.resolve().then(fn)));
     controller.abort();
-    return stopping??=Promise.allSettled([clearOracle,clearKeeper].map(fn=>Promise.resolve().then(fn)));
+    return stopping;
   }
-  const workers=await Promise.allSettled([runOracle,runKeeper].map(async run=>{
-    try{await run();}finally{await stop();}
-  }));
-  const health=await stop();
-  const failure=[...workers,...health].find(row=>row.status==='rejected');
-  if(failure)throw failure.reason;
+  const onAbort=()=>{void stop();};
+  controller.signal.addEventListener('abort',onAbort,{once:true});
+  try{
+    if(controller.signal.aborted)await stop();
+    const workers=await Promise.allSettled([runOracle,runKeeper].map(async run=>{
+      try{if(!controller.signal.aborted)await run();}finally{await stop();}
+    }));
+    const health=await stop();
+    const failure=[...workers,...health].find(row=>row.status==='rejected');
+    if(failure)throw failure.reason;
+  }finally{controller.signal.removeEventListener('abort',onAbort);}
 }
 export function keeperOpeningSnapshotAllowed({now,deadline,journal,openingBudgetReady,aborted}){
   return !aborted&&openingBudgetReady===true&&Number.isSafeInteger(now)&&Number.isSafeInteger(deadline)&&now+180000<deadline&&
