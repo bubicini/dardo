@@ -1,177 +1,33 @@
+import { useState } from "react";
 import { DotMatrix } from "../brand/dot-matrix";
 import type { Navigate } from "../../navigation";
 import type { PreviewVault } from "../../preview/fixtures";
 import type { ReactNode } from "react";
+import "../product-story.css";
 
-export function Vaults({
-  active,
-  navigate,
-  example,
-  controls,
-  marketLabel = "TROLL / SOL",
-  status = "Locked",
-}: {
-  active: boolean;
-  navigate: Navigate;
-  example: PreviewVault;
-  controls?: ReactNode;
-  marketLabel?: string;
-  status?: string;
-}) {
-  return (
-    <section
-      id="vaults"
-      className={`view wide editorial-page${controls ? " live-vaults" : ""}${active ? " show" : ""}`}
-    >
-      {controls ? <div className="vault-heading">
-        <h1>Vaults</h1>
-        <p>Manage liquidity for {marketLabel}.</p>
-      </div> : <div className="page-hero">
-        <DotMatrix active={active} />
-        <div className="eyebrow">LIQUIDITY</div>
-        <h1>
-          Liquidity with <span className="green">boundaries.</span>
-        </h1>
-        <p>Separate SOL liquidity for every market.</p>
-      </div>}
-      <div className="vault-layout">
-        <section className="vault-ledger">
-          <div className="section-line row between">
-            <div>
-              {!controls && <span className="index">EXAMPLE VAULT</span>}
-              <h2>{example.market}</h2>
-            </div>
-            <span className="lock-label">{controls ? `● ${status}` : "● LP locked"}</span>
-          </div>
-          <div className="vault-total">
-            <span className="label">Accounted LP capital</span>
-            <b>
-              {example.capital} <small>{example.capital === "—" ? "" : "SOL"}</small>
-            </b>
-          </div>
-          <div className="allocation">
-            <i style={{ width: example.allocationWidth }}></i>
-          </div>
-          <div className="allocation-labels">
-            <div>
-              <span className="green">●</span> Reserved{" "}
-              <b>{example.reserved}</b>
-            </div>
-            <div>
-              <span className="muted">●</span> Unreserved{" "}
-              <b>{example.unreserved}</b>
-            </div>
-          </div>
-          <div className="vault-facts">
-            <div>
-              <span>Reserved utilization</span>
-              <b>{example.utilization}</b>
-            </div>
-            {!controls && <div>
-              <span>LP deposits / withdrawals</span>
-              <b className="amber">{status}</b>
-            </div>}
-            <div>
-              <span>Withdrawable LP capital</span>
-              <b>{example.withdrawable}</b>
-            </div>
-          </div>
-          {controls ?? <div className="row">
-            <button disabled>Deposit liquidity</button>
-            <button disabled>Withdraw liquidity</button>
-          </div>}
-          <p className="footnote">
-            LP entry and exit are unavailable while positions remain open.
-            Unreserved capital is not withdrawable capital.
-          </p>
-        </section>
-        {controls ? <aside className="vault-explainer vault-risk-note">
-          <h2>Liquidity risk</h2>
-          <p>LP capital backs trader profits in this market. Deposits and withdrawals are available when all positions are closed.</p>
-          <button data-go="risk" onClick={() => navigate("risk")} className="text-button">Review risk →</button>
-        </aside> : <section className="vault-explainer">
-          <div className="eyebrow">THE CAPITAL MODEL</div>
-          <h2>
-            One market.
-            <br />
-            One isolated vault.
-          </h2>
-          <div className="vault-visual">
-            <div className="vault-block">
-              <div className="vault-symbol">
-                <VaultIcon />
-              </div>
-              <div>
-                <span className="label">Market A</span>
-                <b>Isolated LP capital</b>
-                <small>Only backs positions in this market</small>
-              </div>
-              <span className="vault-state">
-                <i></i> Separate
-              </span>
-            </div>
-            <div className="vault-block ghost">
-              <div className="vault-symbol">
-                <VaultIcon />
-              </div>
-              <div>
-                <span className="label">Market B</span>
-                <b>Independent SOL vault</b>
-                <small>No shared exposure with Market A</small>
-              </div>
-              <span className="vault-state">
-                <i></i> Separate
-              </span>
-            </div>
-          </div>
-          <p>
-            LPs fund trader profits and receive trader losses. LP capital is at
-            risk.
-          </p>
-          <button
-            data-go="risk"
-            onClick={() => navigate("risk")}
-            className="text-button"
-          >
-            Understand reservations →
-          </button>
-        </section>}
-      </div>
-      {!controls && <div className="feature-band secondary">
-        <div>
-          <span className="index">ACCOUNTING</span>
-          <b>Shares, not promises.</b>
-          <p>LP shares track accounted capital. No guaranteed yield.</p>
-        </div>
-        <div>
-          <span className="index">RESERVES</span>
-          <b>Profit is backed.</b>
-          <p>Maximum obligations are reserved before admission.</p>
-        </div>
-        <div>
-          <span className="index">EXIT</span>
-          <b>Flat-state liquidity.</b>
-          <p>LP share changes require no open exposure.</p>
-        </div>
-      </div>}
-    </section>
-  );
-}
-
-function VaultIcon() {
-  return (
-    <svg
-      width="30"
-      height="30"
-      viewBox="0 0 32 32"
-      fill="none"
-      aria-hidden="true"
-    >
-      <path
-        d="M4 10h24v14H4z M9 10V5h14v5 M13 15h6v5h-6z"
-        stroke="currentColor"
-        strokeWidth="1.4"
-      />
-    </svg>
-  );
+const stages=[
+ {title:"Fund",label:"LP capital",detail:"Liquidity providers supply the SOL capital that backs the protocol's bounded payout obligations. Capital is exposed to trader profits; returns are not guaranteed.",reserved:0,free:100},
+ {title:"Reserve",label:"Risk admission",detail:"Before opening, V4 evaluates market and shared capacity and locks a finite maximum gross profit reserve. Margin is held separately per position.",reserved:30,free:70},
+ {title:"Settle",label:"Close / protection",detail:"A voluntary close or eligible protective settlement realizes bounded PnL and fees, releases the reserve and reconciles the shared capital. This can increase or decrease LP capital.",reserved:0,free:100}
+] as const;
+export function Vaults({active,navigate,example,controls,marketLabel="TROLL / SOL",status="Locked",alpha=false,shared=false}:{active:boolean;navigate:Navigate;example:PreviewVault;controls?:ReactNode;marketLabel?:string;status?:string;alpha?:boolean;shared?:boolean}){
+ const [step,setStep]=useState(0),stage=stages[step],master=alpha||shared;
+ return <section id="vaults" className={`view wide editorial-page product-story${active?" show":""}`}>
+  <div className="page-hero"><DotMatrix active={active}/><div className="eyebrow">DARDO V4 / LIQUIDITY</div><h1>One Master Pool.<br/><span className="green">Capital with purpose.</span></h1><p>A shared settlement reserve for eligible markets, with position-level obligations and market-level risk limits. Built to make capital usable without promising unlimited payouts.</p></div>
+  <div className="story-pool"><div className="story-flow" aria-label="Illustrative Master Pool flow">
+   <div className="story-flow-head"><span className="index">CAPITAL FLOW / INTERACTIVE MODEL</span><span className="tiny muted">Illustration · not live balances</span></div>
+   <div className="story-flow-tabs" role="group" aria-label="Capital flow stage">{stages.map((s,i)=><button type="button" key={s.title} aria-pressed={step===i} className={step===i?"story-selected":""} onClick={()=>setStep(i)}><span className="index">0{i+1}</span> {s.title}</button>)}</div>
+   <div className="story-flow-map"><div className="story-node"><span className="index">INPUT</span><b>LP capital</b><small>Native SOL</small></div><div className="story-connector" data-active={step===0}/><div className="story-node story-master"><span className="index">V4</span><b>Master Pool</b><small>Shared backing</small><div className="allocation"><i style={{width:stage.reserved+"%"}}/></div></div><div className="story-connector" data-active={step!==0}/><div className="story-node"><span className="index">{stage.title.toUpperCase()}</span><b>{stage.label}</b><small>{step===1?"Position reserve":step===2?"Release / reconcile":"Admission capacity"}</small></div></div>
+   <div className="story-flow-description" aria-live="polite"><span className="index">0{step+1} / {stage.title.toUpperCase()}</span><h2>{stage.label}</h2><p>{stage.detail}</p><div className="row between tiny muted"><span>{stage.reserved}% illustrative reserved</span><span>{stage.free}% unreserved</span></div></div>
+  </div><section className="vault-ledger"><div className="section-line row between"><div><span className="index">{alpha?"VIRTUAL LEDGER":shared?"PRIVATE V4 PILOT":"LEGACY MARKET LEDGER"}</span><h2>{master?"Master Pool":marketLabel}</h2></div><span className="lock-label">● {shared&&!alpha?"Not available here":status}</span></div>
+   <div className="vault-total"><span className="label">Accounted capital</span><b>{shared&&!alpha?"—":example.capital} <small>{shared&&!alpha||example.capital==="—"?"":"SOL"}</small></b></div>
+   <div className="allocation"><i style={{width:shared&&!alpha?"0%":example.allocationWidth}}/></div>
+   <div className="allocation-labels"><div><span className="green">●</span> Reserved <b>{shared&&!alpha?"—":example.reserved}</b></div><div><span className="muted">●</span> Unreserved <b>{shared&&!alpha?"—":example.unreserved}</b></div></div>
+   <div className="vault-facts"><div><span>Reserved utilization</span><b>{shared&&!alpha?"—":example.utilization}</b></div><div><span>Withdrawable capital</span><b>{shared&&!alpha?"—":example.withdrawable}</b></div></div>
+   {shared&&!alpha?<p className="footnote">The private V4 gateway does not expose a verified shared-pool balance or LP management here. No live LP action is offered.</p>:controls??<div className="row"><button disabled>Deposit liquidity</button><button disabled>Withdraw liquidity</button></div>}
+   <p className="footnote">{alpha?"Virtual capital only. This is not a deposit or yield product.":shared?"The last stopped Devnet reconciliation is historical, not a current pool balance.":"Legacy isolated vault: LP changes require flat exposure. Unreserved is not necessarily withdrawable."}</p>
+  </section></div>
+  <div className="feature-band secondary"><div><span className="index">CAPACITY</span><b>Shared, not unlimited.</b><p>Market caps and shared reserve budgets constrain aggregate obligations.</p></div><div><span className="index">ACCOUNTING</span><b>Funded upside.</b><p>Position profit is bounded by the reserved amount. A reserve is not a guaranteed return.</p></div><div><span className="index">SETTLEMENT</span><b>Release and reconcile.</b><p>Close or eligible keeper settlement releases reserved capital; LPs bear risk.</p></div></div>
+  <div className="page-note"><div><span className="index">UNDER THE HOOD</span><h3>Capital is part of the risk engine.</h3><p>See how price integrity, reserves and settlement work together.</p></div><button className="text-button" onClick={()=>navigate("risk")}>Explore architecture →</button></div>
+ </section>;
 }
