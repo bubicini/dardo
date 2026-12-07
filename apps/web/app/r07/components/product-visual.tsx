@@ -84,3 +84,49 @@ export function ProductVisual({kind,active=true}:{kind:Visual;active?:boolean}){
   <div className="d12-settle-lines">{["Verify eligibility","Simulate & journal","Submit exact packet","Reconcile receipt"].map((label,i)=><div key={label}><span>{label}</span><i style={{animationDelay:i*180+"ms"}}>✓</i></div>)}</div>
  </figure>;
 }
+
+
+// Product-led illustrations: all numbers and events are explanatory fixtures.
+type MovieKind="indexer"|"oracle"|"risk"|"pool"|"keeper";
+const movieFrames={
+ indexer:["Read receipt","Verify transfers","Order events","Update candles"],
+ oracle:["Observe","Authenticate","Compare TWAP","Publish"],
+ risk:["Read market","Check exposure","Check reserve","Admit"],
+ pool:["Available","Allocate","Reserve","Release"],
+ keeper:["Verify target","Simulate","Submit","Reconcile"]
+} as const;
+export function ProtocolMovie({kind,active}:{kind:MovieKind;active:boolean}){
+ const root=useRef<HTMLDivElement>(null);
+ const [frame,setFrame]=useState(0),[visible,setVisible]=useState(false),[paused,setPaused]=useState(false),[reduced,setReduced]=useState(false);
+ const phases=movieFrames[kind];
+ useEffect(()=>{
+  const motion=matchMedia("(prefers-reduced-motion: reduce)");
+  const sync=()=>{setReduced(motion.matches);if(motion.matches)setFrame(3);};
+  sync();motion.addEventListener("change",sync);return()=>motion.removeEventListener("change",sync);
+ },[]);
+ useEffect(()=>{
+  if(!active||!root.current){setVisible(false);return;}
+  if(typeof IntersectionObserver==="undefined"){setVisible(true);return;}
+  const io=new IntersectionObserver(([entry])=>setVisible(entry.isIntersecting),{threshold:.25});io.observe(root.current);return()=>io.disconnect();
+ },[active]);
+ useEffect(()=>{
+  if(!active||!visible||paused||reduced)return;
+  let timer:ReturnType<typeof setTimeout>;
+  const next=()=>{clearTimeout(timer);if(!document.hidden)timer=setTimeout(()=>setFrame(n=>(n+1)%4),frame===3?2300:1450);};
+  next();document.addEventListener("visibilitychange",next);return()=>{clearTimeout(timer);document.removeEventListener("visibilitychange",next);};
+ },[active,visible,paused,reduced,frame]);
+ const reserve=frame===0||frame===3?0:frame===1?12:30;
+ return <div ref={root} className={`r13-movie r13-movie-${kind}`} data-frame={frame}>
+  {kind==="indexer"?<div className="r13-terminal-cut">
+    <div className="r13-terminal-head"><b>Market / SOL</b><span>Native history</span></div>
+    <div className="r13-receipt-strip"><i/><span>{["Pool migration","Swap receipt","Ordered event","Candle committed"][frame]}</span><b>{frame===3?"✓":"···"}</b></div>
+    <svg viewBox="0 0 320 156" aria-hidden="true"><g stroke="#282c2a" fill="none"><path d="M0 25H320M0 64H320M0 103H320M64 0V135M128 0V135M192 0V135M256 0V135"/></g>{[[98,83,73,111],[83,94,72,104],[94,72,66,106],[72,61,53,80],[61,81,52,91],[81,54,43,90],[54,62,45,73],[62,39,31,71],[39,51,28,60],[51,29,20,58],[29,38,15,49],[38,18,10,46]].map(([o,c,h,l],i)=>{const x=13+i*26,color=c<o?"#00ff8d":"#f0787a";return <g key={i} stroke={color} opacity={i<9+frame?1:.13}><path d={`M${x} ${h}V${l}`}/><rect x={x-5} y={Math.min(o,c)} width="10" height={Math.abs(o-c)} fill={color}/><rect x={x-5} y={150-(i%4+1)*3} width="10" height={(i%4+1)*3} fill={color} opacity=".45"/></g>})}</svg>
+    <div className="r13-terminal-foot"><span>Canonical order</span><span>OHLCV</span></div>
+   </div>:kind==="oracle"?<div className="r13-oracle-cut">
+    <div className="r13-signal-head"><div><span>Fast average</span><strong>30<small>s</small></strong></div><div><span>Slow average</span><strong>300<small>s</small></strong></div></div>
+    <svg viewBox="0 0 320 130" aria-hidden="true"><path d="M0 30H320M0 65H320M0 100H320" stroke="#303832" fill="none"/><path d="M0 108Q85 102 155 74T320 39" stroke="#8b9790" strokeDasharray="4 5" strokeWidth="1.8" fill="none" opacity={frame>=2?1:.24}/><path d="M0 98Q70 88 123 81T207 51T320 22" stroke="#f5f5f5" strokeWidth="1.8" fill="none" opacity={frame>=2?1:.24}/><path key={frame} className="r13-signal-trace" pathLength="100" d="M0 99L26 82L52 91L78 67L104 79L130 59L156 73L182 38L208 52L234 32L260 44L286 16L320 23" fill="none" stroke="#00ff8d" strokeWidth="2.5"/></svg>
+    <div className="r13-status-pill"><i/>{frame===3?"Authenticated feed":phases[frame]}</div>
+   </div>:kind==="risk"?<div className="r13-risk-cut"><div className="r13-terminal-head"><b>Order review</b><span>Isolated SOL</span></div><div className="r13-risk-value"><small>Illustrative leverage request</small><strong>100<span>×</span></strong></div>{["Price integrity","Market exposure","Funded capacity"].map((label,i)=><div className="r13-check" key={label}><span>{label}</span><b data-done={frame>=i+1}>{frame>=i+1?"✓":"—"}</b></div>)}<div className="r13-review-result" data-done={frame===3}>{frame===3?"Eligible in this example":"Checking eligibility"}</div></div>:kind==="pool"?<div className="r13-pool-cut"><div className="r13-pool-total"><strong>{100-reserve}<small>%</small></strong><span>Unreserved capacity</span></div><div className="r13-capacity-pixels" aria-hidden="true">{Array.from({length:100},(_,i)=><i key={i} data-fill={i<reserve}/>)}</div><div className="r13-pool-legend"><span>Unreserved</span><b>{reserve}% reserved</b></div><div className="r13-pool-flow">{["Allocate","Reserve","Release"].map((label,i)=><span key={label} data-current={frame===i+1}>{label}</span>)}</div></div>:<div className="r13-keeper-cut"><div className="r13-terminal-head"><b>Settlement</b><span>Position lifecycle</span></div><div className="r13-keeper-result"><div className="r13-check-orb" data-done={frame===3}>{frame===3?"✓":"···"}</div><div><strong>{frame===3?"Reconciled":phases[frame]}</strong><span>{frame===3?"Reserve released":"Protective workflow"}</span></div></div>{phases.map((label,i)=><div className="r13-check" key={label}><span>{label}</span><b data-done={frame>=i}>{frame>=i?"✓":"—"}</b></div>)}</div>}
+  <div className="r13-movie-footer"><span>Illustrative · {phases[frame]}</span><div className="r13-dots" aria-hidden="true">{phases.map((_,i)=><i key={i} data-current={i===frame}/>)}</div><button type="button" onClick={()=>{if(reduced)setFrame(n=>(n+1)%4);else setPaused(v=>!v);}} aria-label={reduced?"Next illustration step":paused?"Play illustration":"Pause illustration"}>{reduced?"Next":paused?"Play":"Pause"}</button></div>
+ </div>;
+}
