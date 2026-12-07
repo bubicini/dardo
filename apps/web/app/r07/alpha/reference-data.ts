@@ -1,7 +1,7 @@
 // Public third-party reference data only; never an execution oracle.
 export const WSOL='So11111111111111111111111111111111111111112';
 export const addressPattern=/^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-export type ReferenceMarket={mint:string;pool:string;symbol:string;name:string;dex:string;mark:string;liquidityUsd:number;volumeUsd:number|null;changePct:number|null;marketCapUsd:number|null;poolCreatedAt?:string;imageUrl?:string};
+export type ReferenceMarket={mint:string;pool:string;symbol:string;name:string;dex:string;mark:string;liquidityUsd:number;volumeUsd:number|null;changePct:number|null;marketCapUsd:number|null;marketCapSource?:"DEX Screener";poolCreatedAt?:string;imageUrl?:string};
 export type ReferenceCandle={time:number;open:number;high:number;low:number;close:number;volume?:number};
 function object(v:unknown):Record<string,unknown>{return v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:{};}
 function rows(v:unknown):unknown[]{return Array.isArray(v)?v:[];}
@@ -43,7 +43,7 @@ export function normalizeTrending(payload:unknown,minimumLiquidity=10000):Refere
  }
  return [...byMint.values()];
 }
-export function mergeTrending(pages:ReferenceMarket[][]){const out=new Map<string,ReferenceMarket>();for(const page of pages)for(const m of page){const old=out.get(m.mint);if(!old||m.liquidityUsd>old.liquidityUsd)out.set(m.mint,m);}return [...out.values()].sort(compareReferenceMarketCap).slice(0,60);}
+export function mergeTrending(pages:ReferenceMarket[][]){const out=new Map<string,ReferenceMarket>();for(const page of pages)for(const m of page){const old=out.get(m.mint);if(!old||m.liquidityUsd>old.liquidityUsd)out.set(m.mint,m);}return [...out.values()].sort(compareReferenceMarketCap).slice(0,100);}
 export function normalizeCandles(payload:unknown,mint:string,nowSeconds:number):ReferenceCandle[]{
  const p=object(payload),meta=object(p.meta),base=object(meta.base),quote=object(meta.quote);
  if(base.address!==mint||quote.address!==WSOL)throw Error('Pool token mismatch');
@@ -66,4 +66,19 @@ export const savedReferenceMints=[
 export function normalizeSelectedReference(payload:unknown,mint:string):ReferenceMarket|null{
  if(!savedReferenceMints.some(m=>m===mint))return null;
  return normalizeTrending(payload,0).find(row=>row.mint===mint)??null;
+}
+
+// Only fill missing reported market cap. FDV is not market cap, and a different
+// token, chain or non-SOL pool is never used as a substitute.
+export function enrichMarketCaps(markets:ReferenceMarket[],payload:unknown):ReferenceMarket[]{
+ const wanted=new Set(markets.filter(m=>m.marketCapUsd===null).map(m=>m.mint));
+ const best=new Map<string,{cap:number;liquidity:number}>();
+ for(const item of rows(payload).slice(0,2000)){
+  const p=object(item),mint=string(object(p.baseToken).address),quote=string(object(p.quoteToken).address);
+  if(p.chainId!=="solana"||!wanted.has(mint)||quote!==WSOL||!addressPattern.test(string(p.pairAddress))||! /^(pumpswap|pump_swap|raydium|meteora)(?:$|[_-])/i.test(string(p.dexId)))continue;
+  const cap=nonnegative(p.marketCap),liquidity=nonnegative(object(p.liquidity).usd);
+  if(cap===null||cap<=0||liquidity===null||liquidity<10000)continue;
+  const prev=best.get(mint);if(!prev||liquidity>prev.liquidity)best.set(mint,{cap,liquidity});
+ }
+ return markets.map(m=>{const x=best.get(m.mint);return m.marketCapUsd===null&&x?{...m,marketCapUsd:x.cap,marketCapSource:"DEX Screener" as const}:m;});
 }
