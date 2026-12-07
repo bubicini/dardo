@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {initialLedger,prepare,open,close,move,total,reserved,gross,maxMargin,SOL,MAX_DEMO_CAPITAL,SDK_MAX_NOTIONAL,SANDBOX_MIN_MARGIN} from "../../apps/web/app/r07/alpha/engine.ts";
-import {normalizeSelectedReference,normalizeTrending,savedReferenceMints,WSOL} from "../../apps/web/app/r07/alpha/reference-data.ts";
+import {initialLedger,prepare,open,close,move,total,reserved,gross,maxMargin,SOL,MAX_DEMO_CAPITAL,SDK_MAX_NOTIONAL,SANDBOX_MIN_MARGIN,advanceDemo,demoMoveBps,value} from "../../apps/web/app/r07/alpha/engine.ts";
+import {normalizeSelectedReference,normalizeTrending,savedReferenceMints,WSOL,enrichMarketCaps,mergeTrending} from "../../apps/web/app/r07/alpha/reference-data.ts";
 const marks={CLAUDIA:185087159047210n};
 test("custom 250 SOL balance opens and settles 100 SOL at 37x",()=>{
  const a=initialLedger(marks,250n*SOL),p=prepare(a,"CLAUDIA","long",100n*SOL,37);
@@ -35,4 +35,38 @@ test("saved reference can restore reported data below trending threshold without
  const r=normalizeSelectedReference(payload,mint);assert.equal(r.mint,mint);assert.equal(r.marketCapUsd,123456);assert.equal(r.liquidityUsd,9000);assert.equal(r.imageUrl,"https://coin-images.coingecko.com/test.png");
  assert.equal(normalizeSelectedReference({data:[row(other)],included:[token(other)]},mint),null);
  assert.equal(normalizeSelectedReference(payload,"unknown"),null);
+});
+
+test("same autonomous tape independently settles long profit and short liquidation",()=>{
+ const initial=initialLedger(marks,250n*SOL);
+ let long=open(initial,prepare(initial,"CLAUDIA","long",SOL,100)),short=open(initial,prepare(initial,"CLAUDIA","short",SOL,100));
+ let sawLivePnl=false;
+ for(let tick=0;tick<30;tick++){
+  long=advanceDemo(long,[{market:"CLAUDIA",tick}]);short=advanceDemo(short,[{market:"CLAUDIA",tick}]);
+  assert.equal(long.marks.CLAUDIA,short.marks.CLAUDIA);
+  assert.equal(total(long),total(initial));assert.equal(total(short),total(initial));
+  if(long.positions.length&&value(long,long.positions[0]).pnl>0n)sawLivePnl=true;
+ }
+ assert.ok(sawLivePnl);assert.equal(long.positions.length,0);assert.equal(short.positions.length,0);
+ assert.equal(long.history[0].reason,"CAP");assert.equal(short.history[0].reason,"KO");
+ assert.ok(long.history[0].net>0n);assert.ok(short.history[0].net<0n);
+ assert.equal(reserved(long),0n);assert.equal(reserved(short),0n);
+});
+test("downward replay can settle a short profit; market updates remain isolated",()=>{
+ const a=initialLedger({...marks,SECOND:732693110132349n},250n*SOL);
+ let b=open(open(a,prepare(a,"CLAUDIA","short",SOL,100)),prepare(open(a,prepare(a,"CLAUDIA","short",SOL,100)),"SECOND","long",SOL,10));
+ for(let tick=30;tick<60;tick++)b=advanceDemo(b,[{market:"CLAUDIA",tick}]);
+ assert.equal(b.marks.SECOND,a.marks.SECOND);assert.equal(b.positions.length,1);assert.equal(b.positions[0].market,"SECOND");
+ assert.equal(b.history[0].reason,"CAP");assert.equal(total(b),total(a));
+ assert.ok(demoMoveBps(0)>0&&demoMoveBps(30)<0);
+});
+test("cap enrichment uses reported marketCap only and keeps the existing mark, pool and cap",()=>{
+ const source=normalizeTrending({data:[row(mint,50000),row(other,50000)],included:[token(mint),token(other)]});
+ const unknown={...source.find(r=>r.mint===mint),marketCapUsd:null};
+ const known=source.find(r=>r.mint===other);
+ const pair=(overrides={})=>({chainId:"solana",dexId:"pumpswap",pairAddress:pool,baseToken:{address:mint},quoteToken:{address:WSOL},liquidity:{usd:50000},fdv:999999,...overrides});
+ for(const bad of [pair(),pair({marketCap:0}),pair({marketCap:222,chainId:"ethereum"}),pair({marketCap:333,quoteToken:{address:other}}),pair({marketCap:444,liquidity:{usd:999}})])assert.equal(enrichMarketCaps([unknown],[bad])[0].marketCapUsd,null);
+ const result=enrichMarketCaps([unknown,known],[pair({marketCap:654321}),pair({marketCap:999,liquidity:{usd:20000}}),pair({baseToken:{address:other},marketCap:111})]);
+ assert.equal(result[0].marketCapUsd,654321);assert.equal(result[0].marketCapSource,"DEX Screener");assert.equal(result[0].mark,unknown.mark);assert.equal(result[0].pool,unknown.pool);
+ assert.deepEqual(result[1],known);assert.equal(mergeTrending([[unknown,known],[unknown]]).length,2);
 });
