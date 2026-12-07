@@ -46,7 +46,7 @@ export function AlphaShell(){
   const [dialog,setDialog]=useState<DialogContent|null>(null);
   const [notice,setNotice]=useState("");
   useEffect(()=>{if(!notice)return;const id=setTimeout(()=>setNotice(""),10000);return()=>clearTimeout(id);},[notice]);
-  const {catalog,status,refresh}=useReferenceCatalog(view==="trade"||view==="markets");
+  const {catalog,status}=useReferenceCatalog(view==="trade"||view==="markets");
   const scenarios=useMemo(()=>marketsAt(ledger.marks,external),[ledger.marks,external]),scenario=scenarios.find(m=>m.scenarioKey===symbol)!;
   const catalogReference=catalog?.markets.find(m=>m.mint===scenario.mint);
   const savedReference=useSelectedReference(scenario.mint??"",view==="trade"&&!catalogReference);
@@ -88,12 +88,12 @@ export function AlphaShell(){
   }
   function review(){
     if(!q)return;
-    setDialog({title:`${q.side.toUpperCase()} ${q.leverage}× · ${market.symbol}`,description:"Simulated position using Dardo SDK arithmetic. No wallet signature or blockchain transaction.",rows:[["Position size",money(q.notional)],["Margin",money(q.margin)],["Opening fee",money(q.openFee)],["Reserved gross profit",money(q.reserve)],["Entry · SOL",price(q.entry)],["Estimated liquidation",price(q.liquidation)]],confirmLabel:"Open demo position",onConfirm:()=>apply(s=>open(s,q),"Demo position opened.")});
+    setDialog({title:`${q.side.toUpperCase()} ${q.leverage}× · ${market.symbol}`,description:"Simulated position using Dardo SDK arithmetic. No wallet signature or blockchain transaction.",rows:[["Position size",money(q.notional)],["Margin",money(q.margin)],["Opening fee",money(q.openFee)],["Reserved gross profit",money(q.reserve)],["Entry · SOL",price(q.entry)],["Estimated liquidation",price(q.liquidation)]],confirmLabel:"Open position",onConfirm:()=>apply(s=>open(s,q),"Position opened.")});
   }
   function closeReview(id:string){
     const s=current.current,p=s.positions.find(p=>p.id===id);if(!p)return;
     const v=value(s,p),revision=s.revision;
-    setDialog({title:`Close ${displayMarket(p.market)} · ${p.side.toUpperCase()} ${p.leverage}×`,description:"Simulated settlement at the current scenario price. No on-chain transaction.",rows:[["Position size",money(p.notional)],["Closing fee",money(v.closeFee)],["Net PnL",signed(v.payout-p.margin-p.openFee)],["Demo payout",money(v.payout)]],confirmLabel:"Close demo position",onConfirm:()=>apply(state=>{if(state.revision!==revision)throw Error("Price or account changed; review again");return close(state,id);},"Demo position closed.")});
+    setDialog({title:`Close ${displayMarket(p.market)} · ${p.side.toUpperCase()} ${p.leverage}×`,description:"Simulated settlement at the current scenario price. No on-chain transaction.",rows:[["Position size",money(p.notional)],["Closing fee",money(v.closeFee)],["Net PnL",signed(v.payout-p.margin-p.openFee)],["Payout",money(v.payout)]],confirmLabel:"Close position",onConfirm:()=>apply(state=>{if(state.revision!==revision)throw Error("Price or account changed; review again");return close(state,id);},"Position closed.")});
   }
   function step(bps:number){
     const before=current.current;
@@ -107,25 +107,25 @@ export function AlphaShell(){
   }
   function resetCapital(capital:bigint){
     if(current.current.positions.length)throw Error("Close all demo positions before changing virtual capital.");
-    commit(fresh(capital));setCharts(initialCharts());setExternal({});setSymbol("CLAUDIA");setChartMode("scenario");setNotice("Virtual demo account configured.");setDialog(null);
+    commit(fresh(capital));setCharts(initialCharts());setExternal({});setSymbol("CLAUDIA");setChartMode("scenario");setNotice("Capital updated.");setDialog(null);
   }
   function account(){
-    setDialog({title:"Demo account",description:"Set your virtual starting capital and explore 1–100× leverage. No wallet or real SOL. Changing capital resets the demo history and scenarios; close any open positions first.",rows:[["Available",money(current.current.balance)],["Open positions",String(current.current.positions.length)]],extra:<DemoCapitalForm onConfigure={resetCapital} disabled={current.current.positions.length>0}/>});
+    setDialog({title:"Account",description:"Virtual SOL only. Changing capital resets your history and scenarios. Close any open positions first.",rows:[["Available",money(current.current.balance)],["Open positions",String(current.current.positions.length)]],extra:<DemoCapitalForm onConfigure={resetCapital} disabled={current.current.positions.length>0}/>});
   }
   const chart={active:view==="trade",market:{...scenario,price:price(ledger.marks[symbol])},candles:charts[symbol],depthRows:previewDepth,onRisk:()=>navigate("risk")};
   const reserve=reserved(ledger),utilization=ledger.vault>0n?Number(reserve*10000n/ledger.vault)/100:0;
   const vault={market:"Shared virtual pool",capital:money(ledger.vault).replace(" SOL",""),reserved:money(reserve),unreserved:money(ledger.vault-reserve),allocationWidth:utilization+"%",utilization:utilization+"%",withdrawable:"—"};
-  const history=<div className="scroll"><table className="table"><thead><tr><th>Demo ID</th><th>Market</th><th>Side</th><th>Net PnL</th><th>Payout</th><th>Settlement</th></tr></thead><tbody>{ledger.history.map(h=><tr key={h.position.id}><td>{h.position.id}</td><td>{displayMarket(h.position.market)}</td><td data-side={h.position.side.toUpperCase()}>{h.position.side.toUpperCase()} {h.position.leverage}×</td><td className={h.net>=0n?"green":"red"}>{signed(h.net)}</td><td>{money(h.payout)}</td><td>{h.reason==="KO"?"Liquidated":h.reason==="CAP"?"Profit cap":"Closed"}</td></tr>)}</tbody></table>{!ledger.history.length&&<div className="empty"><b>No demo settlements yet</b></div>}</div>;
+  const history=<div className="scroll"><table className="table"><thead><tr><th>ID</th><th>Market</th><th>Side</th><th>Net PnL</th><th>Payout</th><th>Settlement</th></tr></thead><tbody>{ledger.history.map(h=><tr key={h.position.id}><td>{h.position.id}</td><td>{displayMarket(h.position.market)}</td><td data-side={h.position.side.toUpperCase()}>{h.position.side.toUpperCase()} {h.position.leverage}×</td><td className={h.net>=0n?"green":"red"}>{signed(h.net)}</td><td>{money(h.payout)}</td><td>{h.reason==="KO"?"Liquidated":h.reason==="CAP"?"Profit cap":"Closed"}</td></tr>)}</tbody></table>{!ledger.history.length&&<div className="empty"><b>No settled positions</b></div>}</div>;
   return <div className="r07 r07-live alpha-shell">
     <Header view={view} navigate={navigate} onWallet={account} demo/>
     <main>
       <Trade active={view==="trade"} openInterest={money(gross(ledger,symbol))} health="Simulation" usdMarketCap marketStats={marketStats} simulation
         picker={{active:view==="trade",market,markets:rows,onSelect:selectMarket}} chart={chart}
         nativeChart={<><ReferenceChart key={symbol} market={reference} active={view==="trade"} scenario={charts[symbol]} simulatedMark={price(ledger.marks[symbol])} mode={reference?chartMode:"scenario"} onMode={setChartMode} onStep={step} onRisk={()=>navigate("risk")}/></>}
-        positions={{live:{rows:ledger.positions.map(p=>({id:p.id,market:displayMarket(p.market)+" / SOL",side:p.side.toUpperCase(),size:money(p.notional)+" · "+p.leverage+"×",entry:price(p.entry),pnl:signed(value(ledger,p).pnl),disabled:false,close:()=>closeReview(p.id),actionLabel:"Close"})),empty:"No demo positions. Open a Long or Short to begin.",history,latestReceipt:<span className="muted tiny">{ledger.history.length} settled</span>}}}
-        ticket={{compactDemo:true,side,margin,available:money(ledger.balance),availableLabel:"Demo balance",leverage,limit:100,quote,onSide:setSide,onMargin:setMargin,onLeverage:setLeverage,onMax:()=>setMargin(money(maxMargin(current.current,symbol,leverage)).replace(" SOL","")),onReview:review,session:"Simulation only",walletActions:<><button type="button" className="text-button" onClick={account}>Set virtual capital ↗</button>{notice&&<div className="alpha-ticket-note" role="status">{notice}</div>}</>}}/>
+        positions={{live:{rows:ledger.positions.map(p=>({id:p.id,market:displayMarket(p.market)+" / SOL",side:p.side.toUpperCase(),size:money(p.notional)+" · "+p.leverage+"×",entry:price(p.entry),pnl:signed(value(ledger,p).pnl),disabled:false,close:()=>closeReview(p.id),actionLabel:"Close"})),empty:"No open positions",history,latestReceipt:<span className="muted tiny">{ledger.history.length} settled</span>}}}
+        ticket={{compactDemo:true,side,margin,available:money(ledger.balance),availableLabel:"Available",leverage,limit:100,quote,onSide:setSide,onMargin:setMargin,onLeverage:setLeverage,onMax:()=>setMargin(money(maxMargin(current.current,symbol,leverage)).replace(" SOL","")),onReview:review,session:"Virtual SOL",walletActions:<><button type="button" className="alpha-capital-control" onClick={account}><span>Capital</span><span>Adjust ↗</span></button>{notice&&<div className="alpha-ticket-note" role="status">{notice}</div>}</>}}/>
       <Landing active={view==="landing"} navigate={navigate} alpha/>
-      <Markets active={view==="markets"} navigate={navigate} markets={rows} liveMarketCap onTrade={id=>{selectMarket(id);navigate("trade");}} tableLabel="Trending markets" referenceMode extra={<div className="row between alpha-market-status"><p className="tiny muted" role="status">{status||(catalog?catalog.markets.length+" reference markets · "+catalog.pages+"/"+catalog.requestedPages+" pages · "+new Date(catalog.retrievedAt).toLocaleTimeString():"Market references loading")} · GeckoTerminal · trending threshold $10k · saved scenarios may differ</p><button onClick={refresh}>Refresh</button></div>}/>
+      <Markets active={view==="markets"} navigate={navigate} markets={rows} liveMarketCap onTrade={id=>{selectMarket(id);navigate("trade");}} tableLabel="Trending markets" referenceMode extra={status?<p className="market-count" role="status">{catalog?"":status.startsWith("Loading")?"Loading markets…":"Reference data unavailable"}</p>:undefined}/>
       <Vaults active={view==="vaults"} navigate={navigate} example={vault} marketLabel="shared virtual capital" status="Simulation" alpha controls={<div className="row"><button disabled>Deposit liquidity</button><button disabled>Withdraw liquidity</button></div>}/>
       <Protocol active={view==="risk"} navigate={navigate} alpha diagnostics={<><p>Alpha execution is browser simulation using the Dardo SDK. Market references and historical pool candles are from GeckoTerminal, not an authenticated execution oracle. No current V4 live trading, wallet connection or real funds.</p><p>Compiled V4 execution was tested in LiteSVM at 100× with synthetic prices. The private V4 pilot completed 100× long and short cycles; four user transactions finalized. Experimental and unaudited.</p><a href={explorer} target="_blank" rel="noopener noreferrer">View Devnet program ↗</a></>}/>
     </main>
