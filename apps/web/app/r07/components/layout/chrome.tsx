@@ -72,7 +72,7 @@ export function Header({
       </nav>
       <div className="header-right">
         <span
-          className={wallet?"network-state devnet-state":"network-state"}
+          className={wallet||demo?"network-state devnet-state":"network-state"}
           title={demo ? "Simulation only; no on-chain transactions" : wallet ? "Solana Devnet" : "Offline design with sample data; no transactions"}
         >
           <i className="dot" /> {demo ? "Alpha" : wallet ? "Devnet" : "Sample data"}
