@@ -110,7 +110,7 @@ export function AlphaShell(){
     commit(fresh(capital));setCharts(initialCharts());setExternal({});setSymbol("CLAUDIA");setChartMode("scenario");setNotice("Capital updated.");setDialog(null);
   }
   function account(){
-    setDialog({title:"Account",description:"Virtual SOL only. Changing capital resets your history and scenarios. Close any open positions first.",rows:[["Available",money(current.current.balance)],["Open positions",String(current.current.positions.length)]],extra:<DemoCapitalForm onConfigure={resetCapital} disabled={current.current.positions.length>0}/>});
+    setDialog({title:"Account",appearance:"account",description:"Manage your virtual capital.",rows:[["Available",money(current.current.balance)],["Open positions",String(current.current.positions.length)]],extra:<DemoCapitalForm initial={money(current.current.balance).replace(" SOL","")} onConfigure={resetCapital} disabled={current.current.positions.length>0}/>});
   }
   const chart={active:view==="trade",market:{...scenario,price:price(ledger.marks[symbol])},candles:charts[symbol],depthRows:previewDepth,onRisk:()=>navigate("risk")};
   const reserve=reserved(ledger),utilization=ledger.vault>0n?Number(reserve*10000n/ledger.vault)/100:0;
@@ -133,13 +133,13 @@ export function AlphaShell(){
   </div>;
 }
 
-function DemoCapitalForm({onConfigure,disabled}:{onConfigure:(capital:bigint)=>void;disabled:boolean}){
- const [input,setInput]=useState("2"),[error,setError]=useState("");
- return <form className="stack" onSubmit={event=>{event.preventDefault();try{const amount=parseMargin(input);if(amount<SANDBOX_MIN_MARGIN||amount>MAX_DEMO_CAPITAL)throw Error("Enter 0.00001–1,000,000 virtual SOL.");onConfigure(amount);}catch(e){setError(message(e));}}}>
-  <label className="field"><span>Starting virtual SOL</span><input aria-label="Starting virtual SOL" inputMode="decimal" value={input} disabled={disabled} onChange={event=>{setInput(event.target.value);setError("");}}/></label>
-  <p className="tiny muted">Virtual backing scales with your balance. The SDK still enforces its notional limit and finite profit reserve.</p>
-  {disabled&&<p className="tiny muted">Close all simulated positions first.</p>}
+function DemoCapitalForm({initial,onConfigure,disabled}:{initial:string;onConfigure:(capital:bigint)=>void;disabled:boolean}){
+ const [input,setInput]=useState(initial),[error,setError]=useState("");
+ return <form className="account-capital-form" onSubmit={event=>{event.preventDefault();try{const amount=parseMargin(input);if(amount<SANDBOX_MIN_MARGIN||amount>MAX_DEMO_CAPITAL)throw Error("Enter 0.00001–1,000,000 virtual SOL.");onConfigure(amount);}catch(e){setError(message(e));}}}>
+  <label className="account-amount"><span>Starting capital</span><div><input aria-label="Starting virtual SOL" inputMode="decimal" value={input} disabled={disabled} onChange={event=>{setInput(event.target.value);setError("");}}/><b>SOL</b></div></label>
+  <p className="account-note">Updating capital resets local history and scenarios.</p>
+  {disabled&&<p className="tiny muted">Close open positions first.</p>}
   {error&&<p className="tiny red" role="alert">{error}</p>}
-  <button type="submit" className="primary" disabled={disabled}>Reset with this virtual balance</button>
+  <button type="submit" className="primary" disabled={disabled}>Update capital</button>
  </form>;
 }
