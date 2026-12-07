@@ -30,3 +30,10 @@ test('cached keeper health requires same evidence, freshness and open gate',()=>
  assert.deepEqual(keeperReadinessRows(empty,health,13000,true).map(x=>x.ready),[true,false]);
  for(const [now,allowed] of [[13001,true],[999,true],[1000,false]])assert.deepEqual(keeperReadinessRows(empty,health,now,allowed).map(x=>x.ready),[false,false]);
 });
+test('external abort clears readiness before in-flight work drains',async()=>{
+ const controller=new AbortController(),events=[];let release;
+ const blocked=new Promise(resolve=>{release=resolve;});
+ const pair=runWorkerPair({controller,runOracle:async()=>{await blocked;events.push('oracle-drained');},runKeeper:async()=>{await blocked;events.push('keeper-drained');},clearOracle:()=>events.push('oracle-false'),clearKeeper:()=>events.push('keeper-false')});
+ controller.abort();await Promise.resolve();assert.deepEqual(events,['oracle-false','keeper-false']);release();await pair;
+ assert.deepEqual(events,['oracle-false','keeper-false','oracle-drained','keeper-drained']);
+});
