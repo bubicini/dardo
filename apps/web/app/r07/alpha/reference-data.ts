@@ -11,7 +11,7 @@ function nonnegative(v:unknown){const n=numeric(v);return n!==null&&n>=0?n:null;
 function tokenId(v:unknown){const id=string(object(object(v).data).id);return id.startsWith('solana_')?id.slice(7):'';}
 function label(v:unknown,max:number){return string(v).replace(/[\x00-\x1f\x7f]/g,'').trim().slice(0,max);}
 // Only provider-owned image hosts; never fetch arbitrary token metadata on the server.
-export const referenceImageHosts=["assets.coingecko.com","coin-images.coingecko.com","assets.geckoterminal.com","www.geckoterminal.com","geckoterminal.com"] as const;
+export const referenceImageHosts=["assets.coingecko.com","coin-images.coingecko.com","assets.geckoterminal.com","www.geckoterminal.com","geckoterminal.com","cdn.dexscreener.com","dd.dexscreener.com"] as const;
 export function referenceImageUrl(value:unknown):string|undefined{
  if(typeof value!=="string"||value.length>2048)return undefined;
  try{const u=new URL(value);if(u.protocol==="https:"&&!u.username&&!u.password&&!u.port&&referenceImageHosts.some(host=>host===u.hostname))return u.href;}catch{}
@@ -81,4 +81,22 @@ export function enrichMarketCaps(markets:ReferenceMarket[],payload:unknown):Refe
   const prev=best.get(mint);if(!prev||liquidity>prev.liquidity)best.set(mint,{cap,liquidity});
  }
  return markets.map(m=>{const x=best.get(m.mint);return m.marketCapUsd===null&&x?{...m,marketCapUsd:x.cap,marketCapSource:"DEX Screener" as const}:m;});
+}
+
+export function normalizeDexReferences(payload:unknown,mints:readonly string[],minimumLiquidity=10000):ReferenceMarket[]{
+ const wanted=new Set(mints),best=new Map<string,ReferenceMarket>();
+ for(const item of rows(payload).slice(0,2000)){
+  const p=object(item),base=object(p.baseToken),mint=string(base.address),pool=string(p.pairAddress),dex=string(p.dexId);
+  if(p.chainId!=="solana"||!wanted.has(mint)||!addressPattern.test(mint)||!addressPattern.test(pool)||object(p.quoteToken).address!==WSOL||! /^(pumpswap|pump_swap|raydium|meteora)(?:$|[_-])/i.test(dex))continue;
+  const mark=referenceMark(p.priceNative),liquidity=nonnegative(object(p.liquidity).usd),symbol=label(base.symbol,24),imageUrl=referenceImageUrl(object(p.info).imageUrl);
+  if(!mark||liquidity===null||liquidity<minimumLiquidity||!symbol)continue;
+  const cap=nonnegative(p.marketCap)||null,created=numeric(p.pairCreatedAt);
+  const row:ReferenceMarket={mint,pool,dex,mark:String(mark),symbol,name:label(base.name,64)||symbol,liquidityUsd:liquidity,volumeUsd:nonnegative(object(p.volume).h24),changePct:numeric(object(p.priceChange).h24),marketCapUsd:cap,...(cap?{marketCapSource:"DEX Screener" as const}:{}),...(imageUrl?{imageUrl}:{}),...(created!==null&&created>0&&created<8640000000000000?{poolCreatedAt:new Date(created).toISOString()}: {})};
+  const old=best.get(mint);if(!old||liquidity>old.liquidityUsd)best.set(mint,row);
+ }
+ return [...best.values()];
+}
+export function enrichReferenceImages(markets:ReferenceMarket[],payload:unknown){
+ const byMint=new Map(normalizeDexReferences(payload,markets.map(m=>m.mint),0).map(m=>[m.mint,m]));
+ return markets.map(m=>m.imageUrl?m:{...m,imageUrl:byMint.get(m.mint)?.imageUrl});
 }
