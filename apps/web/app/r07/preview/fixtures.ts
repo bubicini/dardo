@@ -18,6 +18,7 @@ export type PreviewMarket = {
   poolAge?: string;
   marketCapSource?: string;
   marketCapUsd?: number|null;
+  liquidityUsd?: number;
 };
 
 export const previewMarkets: readonly PreviewMarket[] = [

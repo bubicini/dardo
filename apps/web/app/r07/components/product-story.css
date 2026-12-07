@@ -588,3 +588,18 @@
 .r07 .r18-signup-dialog{width:min(420px,calc(100vw - 28px));padding:28px}.r07 .r18-signup-form{display:block;background:none;border:0;margin:0;padding:0}.r07 .r18-signup-form p{margin:0 0 18px}
 @media(max-width:760px){.r07 .markets-editorial .page-hero,.r07 .markets-editorial .page-hero.r13-clean-header{min-height:198px;padding:28px 0 22px}.r07 .r18-scene{min-height:270px}}
 @media(prefers-reduced-motion:reduce){.r07 .r18-split i,.r07 .r18-balance,.r07 .r18-maker-flow i{animation:none!important}}
+
+/* R19 — no automatic hyphenation, purposeful roadmap symbols and subtle focus. */
+.r07 #risk .r15-static-detail p,.r07 #risk .r14-technical p{hyphens:none;overflow-wrap:normal;word-break:normal;text-align:justify;text-justify:inter-word}
+.r07 .r19-scene-vector{position:absolute;inset:0;margin:auto;width:32%;height:48%;color:#91efb1;filter:drop-shadow(0 0 10px #00ff8d32);pointer-events:none}
+.r07 .r19-vector-makers{color:#a6ded3}.r07 .r19-vector-funding{color:#d3e8d9}
+.r07 .r19-scale-beam{transform-origin:80px 43px;animation:r19-scale 4s ease-in-out infinite alternate}
+.r07 .r19-flow-dot{animation:r19-flow 3s ease-in-out infinite}
+.r07 .r18-scene[data-motion=false] .r19-scale-beam,.r07 .r18-scene[data-motion=false] .r19-flow-dot{animation-play-state:paused}
+@keyframes r19-scale{from{transform:rotate(-7deg)}to{transform:rotate(7deg)}}
+@keyframes r19-flow{0%,100%{opacity:.3}50%{opacity:1}}
+.r07 .r19-center-coin{z-index:2}
+.r07 .r18-picker-menu input:focus,.r07 .r18-picker-menu input:focus-visible,.r07 .market-search input:focus,.r07 .market-search input:focus-visible{outline:none!important;box-shadow:none!important;border-color:transparent}
+.r07 .r18-picker-menu input:focus{border-color:#53685a}
+.r07 .market-search:focus-within{border-color:#53685a;box-shadow:none}
+@media(prefers-reduced-motion:reduce){.r07 .r19-scale-beam,.r07 .r19-flow-dot{animation:none!important}}

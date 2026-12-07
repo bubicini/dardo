@@ -171,3 +171,18 @@
 @media(max-width:760px){.alpha-shell .market-header .live-market-stats .stat{padding:0 8px}}
 
 .r07 #dialog.r18-signup-dialog{width:min(420px,calc(100vw - 28px))}.r07 #dialog.r18-signup-dialog #dialogText,.r07 #dialog.r18-signup-dialog #dialogSummary{display:none}.r07 #dialog.r18-signup-dialog .r17-waitlist{margin:0;padding:0;border:0;background:transparent}.r07 #dialog.r18-signup-dialog .r17-waitlist form{margin:0}.r07 #dialog.r18-signup-dialog .r17-waitlist button.primary{width:100%}
+
+/* R19 — flush chart/ticket join, borderless selection and bounded overlay. */
+.alpha-shell .market-picker .market-title{background:transparent;border:0;border-radius:0;padding:0;min-height:44px;box-shadow:none}
+.alpha-shell .market-picker .market-title:hover{background:transparent}
+.alpha-shell .center>section:first-child,.alpha-shell .r17-ticket{border-radius:0}
+.alpha-shell .market-picker{z-index:20}
+.alpha-shell .center>section:first-child{position:relative;z-index:3;overflow:visible}
+.alpha-shell .market-menu:not([hidden]){width:min(390px,calc(100vw - 28px))!important;max-height:min(340px,calc(100dvh - 170px))!important;display:flex;flex-direction:column;overflow:hidden;z-index:30;bottom:auto!important;top:calc(100% + 10px)!important}
+.alpha-shell .market-menu #marketlist{flex:1;min-height:0;overflow-y:auto;max-height:235px;padding:6px!important}
+.alpha-shell .market-menu .search input:focus,.alpha-shell .market-menu .search input:focus-visible{outline:none!important;box-shadow:none!important;border:0!important}
+.alpha-shell .market-menu .search:focus-within{border-color:#53685a!important;box-shadow:none}
+.alpha-shell .r19-picker-row{display:flex;align-items:center;gap:3px}
+.alpha-shell .r19-picker-row>.market{flex:1;min-width:0}
+.alpha-shell .r19-watch-star{display:grid;place-items:center;flex:0 0 31px;height:34px;padding:0;border:0;background:transparent;color:#7d8881;border-radius:5px}
+.alpha-shell .r19-watch-star[aria-pressed=true]{color:#00d983}.alpha-shell .r19-watch-star:hover,.alpha-shell .r19-watch-star:focus-visible{background:#1d2b22;color:#9bf4bd;outline:1px solid #506b59}

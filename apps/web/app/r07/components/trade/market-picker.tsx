@@ -14,6 +14,7 @@ export function MarketPicker({
   onSelect,
   onResolve,
   lookup,
+  onToggleWatch,
 }: {
   market: PreviewMarket;
   markets: readonly PreviewMarket[];
@@ -21,6 +22,7 @@ export function MarketPicker({
   onSelect: (symbol: PreviewMarket["symbol"]) => void;
   onResolve?: (mint: string) => void;
   lookup?: string;
+  onToggleWatch?: (mint:string)=>void;
 }) {
   const picker = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -106,7 +108,7 @@ export function MarketPicker({
         className="market-menu"
         id="marketMenu"
         role="dialog"
-        aria-label="Find a market"
+        aria-label="Find a memecoin"
         hidden={!open}
         onKeyDown={(event) => {
           if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -134,7 +136,7 @@ export function MarketPicker({
             <span className="muted">⌕</span>
             <input
               id="search"
-              placeholder="Find a market"
+              placeholder="Find a memecoin"
               aria-label="Search markets"
               ref={searchField}
               value={query}
@@ -160,10 +162,9 @@ export function MarketPicker({
         </div>
         <div id="marketlist" ref={results}>
           {visible.map((item) => (
-            <button
+            <div className="r19-picker-row" key={item.mint??item.symbol}><button
               type="button"
               className={`market${(market.mint ?? market.symbol) === (item.mint ?? item.symbol) ? " selected" : ""}`}
-              key={item.mint ?? item.symbol}
               data-market={item.symbol}
               aria-label={item.watchOnly && item.mint ? `Observe ${item.symbol} ${item.mint}` : `Select ${item.symbol}`}
               onClick={() => {
@@ -183,7 +184,7 @@ export function MarketPicker({
                   {item.change}
                 </span>
               </span>
-            </button>
+            </button>{onToggleWatch&&item.mint&&<button type="button" className="r19-watch-star" aria-label={(item.watch?"Remove ":"Add ")+item.symbol+(item.watch?" from watchlist":" to watchlist")} aria-pressed={item.watch} onClick={()=>onToggleWatch(item.mint!)}><svg width="18" height="18" viewBox="0 0 24 24" fill={item.watch?"currentColor":"none"} stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><path d="m12 3 2.8 5.7 6.3.9-4.6 4.5 1.1 6.3-5.6-3-5.6 3 1.1-6.3L3 9.6l6.3-.9Z"/></svg></button>}</div>
           ))}
           {!visible.length && <p className="muted tiny">No matching markets.</p>}
           {onResolve && !visible.length && mintPattern.test(query.trim()) &&

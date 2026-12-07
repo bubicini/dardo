@@ -2,9 +2,10 @@
 import {useEffect,useId,useRef,useState,type CSSProperties,type FormEvent} from "react";
 import {TokenIcon} from "./brand/token-icon";
 import type {PreviewMarket} from "../preview/fixtures";
+import {selectSceneMarkets} from "../alpha/scene-selection";
 type SceneKind="discovery"|"lp"|"makers"|"funding"|"ecosystem"|"community";
 const layouts:Record<SceneKind,readonly [number,number,number][]>={
- discovery:[[10,21,1],[31,13,.75],[72,15,.85],[90,37,.68],[84,76,1.05],[59,85,.75],[19,79,.88],[47,49,1.55]],
+ discovery:[[10,23,.9],[31,15,.75],[72,15,.85],[90,37,.68],[84,76,1.05],[59,85,.75],[19,79,.88],[11,53,.65]],
  lp:[[16,28,.9],[30,65,.72],[12,83,.65],[70,29,.9],[85,63,.75],[91,18,.6]],
  makers:[[13,27,.95],[32,43,1.1],[12,73,.68],[69,37,1.05],[86,70,.9],[86,15,.7]],
  funding:[[14,25,.75],[28,71,1],[42,26,.95],[58,73,.95],[72,25,1],[87,71,.75]],
@@ -16,14 +17,13 @@ export function TokenScene({markets=[],kind="discovery",active=true,variant=0}:{
  const id=useId(),[visible,setVisible]=useState(false),[foreground,setForeground]=useState(true);
  useEffect(()=>{const sync=()=>setForeground(!document.hidden);sync();document.addEventListener("visibilitychange",sync);return()=>document.removeEventListener("visibilitychange",sync);},[]);
  useEffect(()=>{const root=document.getElementById(id);if(!active||!root){setVisible(false);return;}if(!("IntersectionObserver" in window)){setVisible(true);return;}const io=new IntersectionObserver(([e])=>setVisible(e.isIntersecting),{threshold:.12});io.observe(root);return()=>io.disconnect();},[active,id]);
- const eligible=markets.filter(m=>m.mint&&m.imageUrl&&typeof m.marketCapUsd==="number"&&Number.isFinite(m.marketCapUsd)&&m.marketCapUsd>0&&m.marketCapUsd<=15000000);
- const offset=eligible.length?({discovery:0,lp:2,makers:4,funding:6,community:8,ecosystem:0}[kind]+variant)%eligible.length:0;
- const coins=kind==="ecosystem"?[]:[...eligible.slice(offset),...eligible.slice(0,offset)].slice(0,layouts[kind].length);
+ const selected=selectSceneMarkets(markets,kind==="discovery",({discovery:0,lp:2,makers:4,funding:6,community:8,ecosystem:0}[kind]+variant),layouts[kind].length);
+ const coins=kind==="ecosystem"?[]:selected.coins;
  return <figure id={id} className={"r17-token-scene r18-scene r17-scene-"+kind} data-motion={active&&visible&&foreground} aria-label={sceneCopy[kind]}>
   <div className="r17-scene-grid" aria-hidden="true"/>
   {kind!=="ecosystem"&&<div className="r17-scene-orbit" aria-hidden="true"/>}
-  <div className="r17-token-field" aria-hidden="true">{coins.map((m,i)=>{const [x,y,size]=layouts[kind][i];return <div className="r17-float-coin" key={m.mint} style={{"--i":i,"--x":x+"%","--y":y+"%","--coin-size":size} as CSSProperties}><TokenIcon market={m}/></div>;})}</div>
-  {kind==="ecosystem"?<div className="r18-dardo-only"><div className="r17-dardo-coin"><img src="/r07/dardo-isotipo.svg" alt=""/></div></div>:kind==="lp"?<div className="r18-split" aria-hidden="true"><i/><i/></div>:kind==="makers"?<div className="r18-maker-flow" aria-hidden="true"><i/><i/><i/></div>:kind==="funding"?<div className="r18-balance" aria-hidden="true"><i/><i/></div>:null}
+  <div className="r17-token-field" aria-hidden="true">{selected.center&&<div className="r17-float-coin r19-center-coin" style={{"--i":0,"--x":"50%","--y":"50%","--coin-size":1.65} as CSSProperties}><TokenIcon market={selected.center}/></div>}{coins.map((m,i)=>{const [x,y,size]=layouts[kind][i];return <div className="r17-float-coin" key={m.mint} style={{"--i":i,"--x":x+"%","--y":y+"%","--coin-size":size} as CSSProperties}><TokenIcon market={m}/></div>;})}</div>
+  {kind==="ecosystem"?<div className="r18-dardo-only"><div className="r17-dardo-coin"><img src="/r07/dardo-isotipo.svg" alt=""/></div></div>:kind==="lp"||kind==="makers"||kind==="funding"?<svg className={"r19-scene-vector r19-vector-"+kind} viewBox="0 0 160 140" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">{kind==="lp"?<><rect x="58" y="13" width="44" height="34" rx="7"/><path d="M80 47v23M36 92V70h88v22"/><rect x="13" y="92" width="46" height="34" rx="6"/><rect x="101" y="92" width="46" height="34" rx="6"/><path d="M24 108h24m64 0h24"/><circle className="r19-flow-dot" cx="80" cy="70" r="4" fill="currentColor"/></>:kind==="makers"?<><rect x="8" y="25" width="44" height="34" rx="7"/><rect x="108" y="81" width="44" height="34" rx="7"/><path d="M52 42h28v56h28M108 42H91m17 0-8-8m8 8-8 8M52 98h17m-17 0 8-8m-8 8 8 8"/><circle cx="80" cy="70" r="12"/><path d="m75 70 4 4 7-8"/></>:<><path d="M80 31v91m-27 0h54"/><circle cx="80" cy="31" r="5"/><g className="r19-scale-beam"><path d="M30 43h100M30 43 11 85h38L30 43Zm100 0-19 42h38l-19-42ZM11 85q19 25 38 0m62 0q19 25 38 0"/></g></>}</svg>:null}
  </figure>;
 }
 export function Waitlist({compact=false}:{compact?:boolean}){

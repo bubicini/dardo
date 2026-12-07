@@ -15,8 +15,9 @@ import {Waitlist} from "../components/alpha-editorial";
 import {useStoryReveal} from "../components/story-reveal";
 import { ReferenceChart, useReferenceCatalog, useSelectedReference, referenceUsd, referenceAge } from "./reference-market";
 import { compareReferenceMarketCap, type ReferenceMarket } from "./reference-data";
-import { initialLedger, prepare, open, close, advanceDemo, value, reserved, gross, price, money as exactMoney, parseMargin, maxMargin, liquidity, fundPool, withdrawPool, SANDBOX_MIN_MARGIN, SOL, type Ledger, type Prepared } from "./engine";
+import { initialLedger, prepare, open, close, move, value, reserved, gross, price, money as exactMoney, parseMargin, maxMargin, liquidity, fundPool, withdrawPool, SANDBOX_MIN_MARGIN, SOL, type Ledger, type Prepared } from "./engine";
 import {displayMoney as money} from "./display-money";
+import {replayStep,replayCandle} from "./realistic-replay";
 import {seedReplay,REPLAY_BARS} from "./replay-chart";
 import {SESSION_KEY,encodeSession,decodeSession} from "./session";
 import "../r07.css";
@@ -46,6 +47,9 @@ export function AlphaShell(){
   useStoryReveal("trade",navigationReady&&view==="trade");
   const [ledger,setLedger]=useState(()=>fresh()),current=useRef(ledger);
   const [charts,setCharts]=useState(initialCharts);
+  const [watchlist,setWatchlist]=useState<string[]>([]);
+  useEffect(()=>{try{const raw=JSON.parse(localStorage.getItem("dardo.alpha.watchlist.v1")??"[]");if(Array.isArray(raw))setWatchlist(raw.filter((x:unknown):x is string=>typeof x==="string"&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(x)).slice(0,500));}catch{}},[]);
+  function toggleWatch(mint:string){setWatchlist(old=>{const next=old.includes(mint)?old.filter(x=>x!==mint):[...old,mint].slice(-500);try{localStorage.setItem("dardo.alpha.watchlist.v1",JSON.stringify(next));}catch{}return next;});}
   const autoSelected=useRef(false);
   const [external,setExternal]=useState<Record<string,ReferenceMarket>>({});
   const [running,setRunning]=useState(true),ticks=useRef<Record<string,number>>({});
@@ -98,12 +102,12 @@ export function AlphaShell(){
     const source=[...(catalog?.markets??[])];
     for(const r of Object.values(external)){const i=source.findIndex(m=>m.mint===r.mint);if(i<0)source.push(r);else source[i]={...source[i],imageUrl:source[i].imageUrl??r.imageUrl,marketCapUsd:source[i].marketCapUsd??r.marketCapUsd,marketCapSource:source[i].marketCapUsd!=null?source[i].marketCapSource:r.marketCapSource};}
     if(savedReference){const r=savedReference.market,i=source.findIndex(m=>m.mint===r.mint);if(i<0)source.push(r);else source[i]={...source[i],imageUrl:source[i].imageUrl??r.imageUrl,marketCapUsd:source[i].marketCapUsd??r.marketCapUsd,marketCapSource:source[i].marketCapUsd!=null?source[i].marketCapSource:r.marketCapSource};}
-    for(const r of source.sort(compareReferenceMarketCap))byMint.set(r.mint,{mint:r.mint,symbol:r.symbol,name:r.name,imageUrl:r.imageUrl,price:referenceUsd(r.marketCapUsd),marketCapUsd:r.marketCapUsd,marketCapSource:typeof r.marketCapUsd==="number"&&Number.isFinite(r.marketCapUsd)&&r.marketCapUsd>0?r.marketCapSource??"GeckoTerminal":undefined,unitPrice:price(BigInt(r.mark)),volume24h:referenceUsd(r.volumeUsd),liquidity:referenceUsd(r.liquidityUsd),poolAge:referenceAge(r.poolCreatedAt,r.mint===savedReference?.market.mint&&!catalog?.markets.some(m=>m.mint===r.mint)?savedReference?.retrievedAt:catalog?.retrievedAt),change:r.changePct===null?"—":(r.changePct>=0?"+":"")+r.changePct.toFixed(2)+"%",max:100,watch:false,color:""});
+    for(const r of source.sort(compareReferenceMarketCap))byMint.set(r.mint,{mint:r.mint,symbol:r.symbol,name:r.name,imageUrl:r.imageUrl,price:referenceUsd(r.marketCapUsd),marketCapUsd:r.marketCapUsd,liquidityUsd:r.liquidityUsd,marketCapSource:typeof r.marketCapUsd==="number"&&Number.isFinite(r.marketCapUsd)&&r.marketCapUsd>0?r.marketCapSource??"GeckoTerminal":undefined,unitPrice:price(BigInt(r.mark)),volume24h:referenceUsd(r.volumeUsd),liquidity:referenceUsd(r.liquidityUsd),poolAge:referenceAge(r.poolCreatedAt,r.mint===savedReference?.market.mint&&!catalog?.markets.some(m=>m.mint===r.mint)?savedReference?.retrievedAt:catalog?.retrievedAt),change:r.changePct===null?"—":(r.changePct>=0?"+":"")+r.changePct.toFixed(2)+"%",max:100,watch:false,color:""});
     for(const m of marketsAt(initialMarks))if(m.mint&&!byMint.has(m.mint))byMint.set(m.mint,{...m,price:"—",unitPrice:"—",poolAge:"—",liquidity:"—",volume24h:"—"});
     return [...byMint.values()];
   },[catalog,external,savedReference]);
   const marketRows=rows.filter(m=>m.marketCapSource&&m.price!=="—"&&catalog?.markets.some(r=>r.mint===m.mint));
-  const pickerRows=rows.filter(m=>m.mint===scenario.mint||m.unitPrice!=="—");
+  const pickerRows=rows.filter(m=>m.mint===scenario.mint||m.unitPrice!=="—").map(m=>({...m,watch:!!m.mint&&watchlist.includes(m.mint)}));
   const market={...scenario,...(rows.find(m=>m.mint===scenario.mint)??{}),scenarioKey:scenario.scenarioKey};
   const displayMarket=(key:string)=>scenarios.find(m=>m.scenarioKey===key)?.symbol??key;
   const marketStats={price:price(ledger.marks[symbol]),age:market.poolAge??"—",volume:market.volume24h??"—",volumePartial:false,liquidity:market.liquidity??"—"};
@@ -169,7 +173,7 @@ export function AlphaShell(){
       const markets=[...new Set([symbol,...before.positions.map(p=>p.market)])];
       const moves=markets.map(market=>({market,tick:ticks.current[market]??(market==="CLAUDIA"?0:Array.from(market).reduce((sum,ch)=>sum+ch.charCodeAt(0),0)%72)}));
       try{
-        const after=advanceDemo(before,moves);
+        const after=moves.reduce((state,{market,tick})=>move(state,market,replayStep(market,tick)),before);
         for(const {market,tick} of moves)ticks.current[market]=tick+1;
         commit(after);
         setChartClock(prev=>{const next={...prev};for(const m of markets)next[m]=(prev[m]??0)+1;return next;});
@@ -177,7 +181,7 @@ export function AlphaShell(){
           const next={...prev};
           for(const m of markets){
             const a=Number(before.marks[m])/1e18,b=Number(after.marks[m])/1e18;
-            const candle:Candle=[a,Math.max(a,b),Math.min(a,b),b,Math.min(1,.15+Math.abs(b/a-1)*100)];
+            const candle=replayCandle(m,(ticks.current[m]??1)-1,a,b);
             next[m]=[...(prev[m]??[]).slice(-(REPLAY_BARS-1)),candle];
           }
           return next;
@@ -202,7 +206,7 @@ export function AlphaShell(){
     <Header view={view} navigate={navigate} onWallet={account} demo/>
     <main>
       <Trade active={view==="trade"} openInterest={money(gross(ledger,symbol))} health="Simulation" usdMarketCap marketStats={marketStats} simulation
-        picker={{active:view==="trade",market,markets:pickerRows,onSelect:selectMarket}} chart={chart}
+        picker={{active:view==="trade",market,markets:pickerRows,onSelect:selectMarket,onToggleWatch:toggleWatch}} chart={chart}
         nativeChart={<><ReferenceChart key={symbol} entries={entries} active={view==="trade"} scenario={charts[symbol]} clock={chartClock[symbol]??0} running={running} reviewing={!!dialog} onToggle={()=>setRunning(v=>!v)} onRisk={()=>navigate("risk")}/></>}
         positions={{live:{rows:ledger.positions.map(p=>({id:p.id,market:displayMarket(p.market)+" / SOL",side:p.side.toUpperCase(),size:money(p.notional)+" · "+p.leverage+"×",entry:price(p.entry),pnl:signed(value(ledger,p).payout-p.margin-p.openFee),disabled:false,close:()=>closeReview(p.id),actionLabel:"Close"})),empty:"No open positions",history,latestReceipt:<span className="muted tiny">{ledger.history.length} settled</span>}}}
         ticket={{compactDemo:true,market,side,margin,available:money(ledger.balance),availableLabel:"Available",leverage,limit:100,quote,onSide:setSide,onMargin:setMargin,onLeverage:setLeverage,onMax:()=>setMargin(exactMoney(maxMargin(current.current,symbol,leverage)).replace(" SOL","")),onReview:review,session:"Demo"}}/>

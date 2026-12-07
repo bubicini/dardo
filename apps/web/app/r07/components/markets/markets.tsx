@@ -44,7 +44,6 @@ export function Markets({
         <h1>
           Find your <span className="green">next move.</span>
         </h1>
-        <p>Explore the long tail.</p>
       </div>
       {extra}
       <div className="section-line row between">
@@ -58,7 +57,7 @@ export function Markets({
             onChange={(event) => setSearch(event.target.value)}
             id="marketPageSearch"
             aria-label="Search market list"
-            placeholder="Search markets"
+            placeholder="Find a memecoin"
           />
         </div>
       </div>
