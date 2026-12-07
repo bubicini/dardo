@@ -50,3 +50,42 @@ The private live pilot requires original authorized custody, current governance,
 - Native candle history is still partial (last maintenance result 4, 9, 11 five-minute candles). Do not claim a complete chart history, hundreds of active markets, continuous 100x availability or Mainnet readiness.
 
 Video not recorded; screenshots and final asset selection require owner review. The accepted offline browser screenshots are available in the owner's P0E temporary browser output (not live trading screenshots); use historical Beta assets for the Devnet portion. No new execution/deployment in this documentation checkpoint.
+
+
+## S1 — Recording-ready edit (target 2:00; timings are editorial)
+
+Use landscape 16:9, 1080p if the Mac handles it smoothly, otherwise 720p. Use native screen recording (macOS Shift-Command-5) and hide browser toolbars, tabs, bookmarks, notifications and account identifiers as practical. Keep the Dardo interface legible, don't enlarge leverage at the expense of context, and don't show an invented gain or chart. Use Obsidian #060607, Dardo Green #00FF8D and Off White #F5F5F5 on editorial title cards; no purple. Keep labels on screen for the entire relevant segment.
+
+| Time | Shot / action | On-screen label |
+|---|---|---|
+| 00:00–00:08 | Landing, Dardo wordmark and tagline | DARDO / TRADE THE LONG TAIL |
+| 00:08–00:22 | Enter terminal, open market picker, select an available market | PUBLIC ALPHA · SIMULATION |
+| 00:22–00:43 | Choose virtual margin and leverage, demonstrate Long and simulated close; show the terminal receipt/history if available | VIRTUAL SOL · NO REAL TRADE |
+| 00:43–01:08 | Authentic prior CLAUDIA Devnet position screenshots and four Explorer links; no reenactment | PRIVATE DEVNET PILOT · TEST SOL / 100x / 0.05 SOL MARGIN / 5 SOL NOTIONAL |
+| 01:08–01:35 | Simple architecture: pools/RPC -> publisher and indexer; publisher -> price feed/risk engine; wallet/gateway -> on-chain settlement; keeper -> eligible protection | ON-CHAIN RISK / NATIVE DATA / WALLET-FIRST |
+| 01:35–01:50 | Acceptance summary, only the verified numbers | 91 TECHNICAL + 2 BROWSER TESTS PASSED / OFFLINE |
+| 01:50–02:00 | Logo and demo address | DARDO / dardo-alpha.vercel.app |
+
+### English voiceover (record against actual cuts)
+
+Memecoin traders can access an enormous range of spot markets, but leveraged markets for the long tail are often missing. We built Dardo to address that gap.
+
+Dardo brings long and short exposure into a single, wallet-first trading terminal. Try this public Alpha without connecting a wallet. Here, we select a market, set virtual collateral and leverage, and open and close a simulated position.
+
+The protocol is more than an interface. In our private Solana Devnet pilot, we opened and manually closed both a long and a short on CLAUDIA at one hundred times leverage. Each used zero point zero five test SOL margin, for five SOL of notional exposure. All four user transactions finalized successfully according to our reconciliation.
+
+Dardo combines native SOL accounting and on-chain settlement with authenticated price observations, a risk engine, a keeper and our own blockchain receipt indexer. The protocol checks market conditions and funded capacity before admitting new exposure. Helius powers RPC access, and Solflare was used for the Devnet trading cycles.
+
+Our optimized Beta passed ninety-one technical tests and two browser tests offline, together with TypeScript checks and a production build. We're demonstrating a bounded Devnet prototype, not an audited Mainnet exchange.
+
+Dardo. Trade the long tail. Explore the public Alpha today.
+
+### Asset checklist and fallback
+
+- Record public Alpha only after a logged-out/Incognito smoke check. Vercel metadata READY at exact Alpha2115df3; anonymous render not independently verified by assistant. If unavailable, preserve deployment and report exact error, don't change protection blindly.
+- Gather actual historical Beta screenshots already captured by owner; use the four public receipt links separately. If screenshots are unavailable, substitute an evidence card explicitly labeled historical reconciliation, not an imitation of a live terminal. Do not infer short receipt instruction order or profit from wallet balance.
+- Use local accepted P0E result summary, not full terminal logs or private filesystem paths. Browser fixtures are synthetic; label any offline screen accordingly.
+- No new beta trading session required. Do not film API keys, approvals, private URLs or custody material.
+- Before submit: check video playback in Incognito, captions/labels, final demo URL, the actual form and required fields. Owner retains publication and submission control.
+
+This is a proposed edit, not a recorded video. Source checkpoints are frozen; only documentation was changed.
