@@ -1,5 +1,5 @@
-import {reserved,value,liquidity,type Ledger,type Position} from "./engine";
-import {addressPattern,referenceImageUrl,type ReferenceMarket} from "./reference-data";
+import {reserved,value,liquidity,type Ledger,type Position} from "./engine.ts";
+import {addressPattern,referenceImageUrl,type ReferenceMarket} from "./reference-data.ts";
 
 export const SESSION_KEY="dardo.alpha.session.v1";
 export type DemoSession={ledger:Ledger;external:Record<string,ReferenceMarket>;ticks:Record<string,number>;symbol:string};
@@ -14,7 +14,7 @@ export function decodeSession(raw:string):DemoSession{
  const l:Ledger=s.ledger;
  if(!amount(l.balance)||!amount(l.vault)||!amount(l.fees)||l.sandbox!==true||!integer(l.revision)||!integer(l.nextId)||l.nextId<1||!l.marks||!Object.hasOwn(l.marks,s.symbol)||!Array.isArray(l.positions)||!Array.isArray(l.history)||l.positions.length>32||l.history.length>1000)throw Error("Invalid saved account");
  const keys=Object.keys(l.marks);
- if(keys.length<5||keys.length>105||keys.some(k=>!keyOk(k)||!amount(l.marks[k])||l.marks[k]<=0n||l.marks[k]>100000000000000000000000n))throw Error("Invalid saved markets");
+ if(!["CLAUDIA","STONK","mihao","NIO","TROLL"].every(k=>Object.hasOwn(l.marks,k))||keys.length>105||keys.some(k=>!keyOk(k)||!amount(l.marks[k])||l.marks[k]<=0n||l.marks[k]>100000000000000000000000n))throw Error("Invalid saved markets");
  const ids=new Set<string>();
  function position(p:Position){
   if(!p||!/^DEMO-\d+$/.test(p.id)||ids.has(p.id)||!Object.hasOwn(l.marks,p.market)||!["long","short"].includes(p.side)||!integer(p.leverage)||p.leverage<1||p.leverage>100||![p.margin,p.entry,p.reserve,p.notional,p.openFee].every(amount)||p.margin<=0n||p.entry<=0n||p.reserve<=0n||p.notional!==p.margin*BigInt(p.leverage)||Number(p.id.slice(5))>=l.nextId)throw Error("Invalid saved position");
