@@ -56,7 +56,7 @@ export function Ticket({
       <div className="row between"><span>Est. liquidation price</span><b id="qKO">{quote.liquidation}</b></div>
     </div>
     <button className={`primary hybrid-open${side==="short"?" is-short":""}`} id="submit" type="button" disabled={quote.disabled} onClick={onReview}>{quote.action}</button>
-    <div className="row between tiny muted"><span>Simulation only · Virtual SOL</span><span>{limit}× max</span></div>
+    <div className="row between tiny muted alpha-trade-context"><span>Virtual SOL</span></div>
     <details id="quoteDetails"><summary><span>Fees &amp; details</span><span id="qFeeTotal" className="muted">{quote.totalFee}</span></summary><div className="stack" style={{paddingTop:12}}><div className="row between"><span>Open / close fee est.</span><b id="qFee">{quote.fee}</b></div><div className="row between"><span>Profit cap price</span><b id="qCap">{quote.capPrice}</b></div><p className="detail-note">Virtual amounts. Gross profit reserve before fees; not guaranteed. Settlement uses the simulated mark.</p></div></details>
     {walletActions}
   </aside>;
