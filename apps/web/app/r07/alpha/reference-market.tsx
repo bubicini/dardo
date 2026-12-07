@@ -13,11 +13,22 @@ export function referenceAge(created:string|undefined,observed:string|undefined)
 }
 const sol=(n:number)=>n===0?"0":n>=1?n.toFixed(6):n.toPrecision(6);
 type Catalog={source:string;markets:ReferenceMarket[];retrievedAt:string;pages:number;requestedPages:number};
+const CATALOG_KEY="dardo.alpha.references.v1";
+function validCatalog(d:Catalog){return d?.source==="GeckoTerminal"&&Array.isArray(d.markets)&&d.markets.length<=100&&Number.isFinite(Date.parse(d.retrievedAt))&&d.markets.every(m=>addressPattern.test(m.mint)&&addressPattern.test(m.pool)&&typeof m.mark==="string"&&/^\d{1,24}$/.test(m.mark)&&BigInt(m.mark)>0n);}
 export function useReferenceCatalog(active:boolean){
  const [catalog,setCatalog]=useState<Catalog|null>(null),[status,setStatus]=useState(""),[revision,setRevision]=useState(0);
+ const latest=useRef<Catalog|null>(null);
  useEffect(()=>{
-  if(!active)return;const controller=new AbortController();setStatus("Loading market references…");
-  fetch("/api/alpha/catalog",{signal:controller.signal,cache:"no-store"}).then(async r=>{if(!r.ok)throw Error();const d=await r.json() as Catalog;if(d.source!=="GeckoTerminal"||!Array.isArray(d.markets))throw Error();return d;}).then(d=>{if(!controller.signal.aborted){setCatalog(d);setStatus(d.markets.length?"":"No qualifying SOL pools returned.");}}).catch(()=>{if(!controller.signal.aborted){setCatalog(null);setStatus("Market references unavailable · saved scenarios remain available");}});
+  if(!active)return;
+  try{if(!latest.current){const raw=localStorage.getItem(CATALOG_KEY);if(raw){const d=JSON.parse(raw) as Catalog;if(validCatalog(d)&&Date.now()-Date.parse(d.retrievedAt)<86400000){latest.current=d;setCatalog(d);}}}}catch{}
+  if(latest.current&&Date.now()-Date.parse(latest.current.retrievedAt)<180000&&revision===0){setStatus("");return;}
+  const controller=new AbortController();setStatus(latest.current?"Cached references · refreshing":"Loading market references…");
+  fetch("/api/alpha/catalog",{signal:controller.signal,cache:"no-store"}).then(async r=>{if(!r.ok)throw Error();const d=await r.json() as Catalog;if(!validCatalog(d))throw Error();return d;}).then(d=>{
+    if(controller.signal.aborted)return;
+    if(!d.markets.length&&latest.current?.markets.length){setStatus("Cached references · update unavailable");return;}
+    latest.current=d;setCatalog(d);setStatus(d.markets.length?"":"No qualifying SOL pools returned.");
+    try{localStorage.setItem(CATALOG_KEY,JSON.stringify(d));}catch{}
+  }).catch(()=>{if(!controller.signal.aborted)setStatus(latest.current?"Cached references · update unavailable":"Market references unavailable");});
   return()=>controller.abort();
  },[active,revision]);
  return {catalog,status,refresh:()=>setRevision(n=>n+1)};
@@ -83,7 +94,7 @@ export function useSelectedReference(mint:string,enabled:boolean){
   fetch("/api/alpha/reference?mint="+encodeURIComponent(mint),{signal,cache:"no-store"}).then(async response=>{
    if(!response.ok)throw Error("Reference unavailable");
    const d=await response.json();
-   if(d.source!=="GeckoTerminal"||d.mint!==mint||d.market?.mint!==mint||!addressPattern.test(d.market.pool)||d.executionAuthorized!==false||!Number.isFinite(Date.parse(d.retrievedAt)))throw Error("Invalid reference");
+   if(!["GeckoTerminal","DEX Screener"].includes(d.source)||d.mint!==mint||d.market?.mint!==mint||!addressPattern.test(d.market.pool)||d.executionAuthorized!==false||!Number.isFinite(Date.parse(d.retrievedAt)))throw Error("Invalid reference");
    const value={market:d.market as ReferenceMarket,retrievedAt:d.retrievedAt as string,fetchedAt:Date.now()};
    if(!controller.signal.aborted){savedReferenceCache.set(mint,value);setEntry(value);}
   }).catch(()=>{if(!controller.signal.aborted)setEntry(null);});
