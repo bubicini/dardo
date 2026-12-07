@@ -29,14 +29,14 @@ export function referenceMark(v:unknown):bigint|null{
  if(Math.abs(shift)>80)return null;const n=BigInt(m[1]+fraction),result=shift>=0?n*10n**BigInt(shift):n/10n**BigInt(-shift);
  return result>0n&&result<=100_000_000_000_000_000_000_000n?result:null;
 }
-export function normalizeTrending(payload:unknown):ReferenceMarket[]{
+export function normalizeTrending(payload:unknown,minimumLiquidity=10000):ReferenceMarket[]{
  const p=object(payload),tokens=new Map(rows(p.included).map(x=>{const r=object(x);return [string(r.id),object(r.attributes)] as const;}));
  const byMint=new Map<string,ReferenceMarket>();
  for(const item of rows(p.data).slice(0,100)){
   const r=object(item),a=object(r.attributes),rel=object(r.relationships),pool=string(a.address),mint=tokenId(rel.base_token),quote=tokenId(rel.quote_token),dex=string(object(object(rel.dex).data).id);
   if(r.type!=='pool'||r.id!=='solana_'+pool||!addressPattern.test(pool)||!addressPattern.test(mint)||mint===WSOL||quote!==WSOL||! /^(pumpswap|pump_swap|raydium|meteora)(?:$|[_-])/i.test(dex))continue;
   const t=tokens.get('solana_'+mint),symbol=label(t?.symbol,24),name=label(t?.name,64),mark=referenceMark(a.base_token_price_quote_token),liquidity=nonnegative(a.reserve_in_usd);
-  if(!symbol||mark===null||liquidity===null||liquidity<10000)continue;
+  if(!symbol||mark===null||liquidity===null||liquidity<minimumLiquidity)continue;
   const imageUrl=referenceImageUrl(t?.image_url);
   const row={mint,pool,symbol,name:name||symbol,dex,mark:String(mark),...(imageUrl?{imageUrl}:{}),liquidityUsd:liquidity,volumeUsd:nonnegative(object(a.volume_usd).h24),changePct:numeric(object(a.price_change_percentage).h24),marketCapUsd:nonnegative(a.market_cap_usd),...(typeof a.pool_created_at==='string'&&Number.isFinite(Date.parse(a.pool_created_at))?{poolCreatedAt:a.pool_created_at}:{})};
   const old=byMint.get(mint);if(!old||old.liquidityUsd<liquidity)byMint.set(mint,row);
@@ -54,4 +54,16 @@ export function normalizeCandles(payload:unknown,mint:string,nowSeconds:number):
   const volume=nonnegative(row[5]);out.set(time,{time,open,high,low,close,...(volume===null?{}:{volume})});
  }
  return [...out.values()].sort((a,b)=>a.time-b.time);
+}
+
+export const savedReferenceMints=[
+ "2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM",
+ "6GmAFSYs4gk3FDao5FzzySQpPZaWsa4rUJHacpMpUNgx",
+ "4CxjZyMNoF1p6eXHXHv1TWpS2X47CuUmLwtGe18spump",
+ "7SL2VnfYsChvog5oQY9Nmtqu1wceaMiQzWoqoLQpump",
+ "5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2"
+] as const;
+export function normalizeSelectedReference(payload:unknown,mint:string):ReferenceMarket|null{
+ if(!savedReferenceMints.some(m=>m===mint))return null;
+ return normalizeTrending(payload,0).find(row=>row.mint===mint)??null;
 }
