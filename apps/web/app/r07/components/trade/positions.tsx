@@ -73,7 +73,7 @@ export function Positions({ live }: {
         </table>
       </div>}
       {tab === "orders" && live?.orders ? live.orders : tab === "history" && live?.history ? live.history : rows.length === 0 && <div className="empty" id="positionEmpty">
-        {live ? (tab === "positions" ? <b>{live.empty}</b> :
+        {live ? (tab === "positions" ? <b className="r10-position-empty">{live.empty}</b> :
           <b>No confirmed transactions saved on this device</b>) : <>
         <b>{tab === "positions" ? "No open positions" : `No ${tab} yet`}</b>
         {tab === "positions"
