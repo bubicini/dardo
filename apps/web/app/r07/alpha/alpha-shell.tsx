@@ -70,13 +70,15 @@ export function AlphaShell(){
     function changed(event:StorageEvent){if(event.key===SESSION_KEY&&event.newValue!==savedRaw.current){storageBlocked.current=true;storageConflict.current=true;setRunning(false);setStorageWarning("Account changed in another tab. Reload this tab before continuing.");}}
     window.addEventListener("storage",changed);return()=>window.removeEventListener("storage",changed);
   },[]);
-  useEffect(()=>{
-    if(!ready||storageBlocked.current)return;
+  function persist(snapshot:Ledger,metadata:Record<string,ReferenceMarket>,selected:string){
+    if(!ready||storageBlocked.current||Object.keys(snapshot.marks).some(k=>k.startsWith("mint:")&&!metadata[k]))return;
     try{
       if(localStorage.getItem(SESSION_KEY)!==savedRaw.current){storageBlocked.current=true;storageConflict.current=true;setRunning(false);setStorageWarning("Account changed in another tab. Reload before continuing.");return;}
-      const raw=encodeSession({ledger,external,ticks:ticks.current,symbol});localStorage.setItem(SESSION_KEY,raw);savedRaw.current=raw;
+      const raw=encodeSession({ledger:snapshot,external:metadata,ticks:ticks.current,symbol:selected});
+      if(raw!==savedRaw.current){localStorage.setItem(SESSION_KEY,raw);savedRaw.current=raw;}
     }catch{storageBlocked.current=true;setStorageWarning("Browser storage unavailable. Changes in this session will not be saved.");}
-  },[ready,ledger,external,symbol]);
+  }
+  useEffect(()=>{persist(ledger,external,symbol);},[ready,ledger,external,symbol]);
   const {catalog,status}=useReferenceCatalog(view==="trade"||view==="markets");
   const scenarios=useMemo(()=>marketsAt(ledger.marks,external),[ledger.marks,external]),scenario=scenarios.find(m=>m.scenarioKey===symbol)!;
   const catalogReference=catalog?.markets.find(m=>m.mint===scenario.mint);
@@ -84,7 +86,7 @@ export function AlphaShell(){
   useEffect(()=>{
     const ref=catalogReference??savedReference?.market;
     if(!ready||!ref||ref.mint!==scenario.mint)return;
-    setExternal(old=>{const prev=old[symbol];const next={...ref,imageUrl:ref.imageUrl??savedReference?.market.imageUrl??prev?.imageUrl,marketCapUsd:ref.marketCapUsd??savedReference?.market.marketCapUsd??prev?.marketCapUsd??null};return JSON.stringify(prev)===JSON.stringify(next)?old:{...old,[symbol]:next};});
+    setExternal(old=>{const prev=old[symbol];const capRef=ref.marketCapUsd!==null?ref:savedReference?.market.marketCapUsd!=null?savedReference.market:prev;const next={...ref,imageUrl:ref.imageUrl??savedReference?.market.imageUrl??prev?.imageUrl,marketCapUsd:capRef?.marketCapUsd??null,marketCapSource:capRef?.marketCapSource};return JSON.stringify(prev)===JSON.stringify(next)?old:{...old,[symbol]:next};});
   },[ready,symbol,catalogReference,savedReference,scenario.mint]);
   const rows=useMemo(()=>{
     const byMint=new Map<string,PreviewMarket>();
@@ -104,7 +106,7 @@ export function AlphaShell(){
   try{if(ready&&!storageConflict.current)prepared=prepare(ledger,symbol,side,parseMargin(margin),leverage);}catch(e){problem=message(e);}
   const q=prepared;
   const quote:PreviewQuote=q?{disabled:false,action:`Open ${side==="long"?"Long":"Short"}`,notional:money(q.notional),liquidation:price(q.liquidation),capPrice:q.capPrice>0n?price(q.capPrice):"Not reachable",loss:money(q.margin+q.openFee),profit:money(q.reserve),fee:money(q.openFee).replace(" SOL","")+" / "+money(q.closeFee),totalFee:money(q.openFee+q.closeFee)}:{disabled:true,action:problem||"Enter valid margin",notional:"—",liquidation:"—",capPrice:"—",loss:"—",profit:"—",fee:"—",totalFee:"—"};
-  function commit(s:Ledger){current.current=s;setLedger(s);}
+  function commit(s:Ledger){current.current=s;setLedger(s);persist(s,external,symbol);}
   function announceSettlement(h:Ledger["history"][number]){
     notify(h.reason==="KO"?"Position liquidated":h.reason==="CAP"?"Profit limit reached":"Position closed",displayMarket(h.position.market)+" · "+h.position.side.toUpperCase()+" "+h.position.leverage+"× · "+signed(h.net),h.net>=0n?"success":"error");
   }
@@ -163,8 +165,8 @@ export function AlphaShell(){
       const moves=markets.map(market=>({market,tick:ticks.current[market]??(market==="CLAUDIA"?0:Array.from(market).reduce((sum,ch)=>sum+ch.charCodeAt(0),0)%72)}));
       try{
         const after=advanceDemo(before,moves);
-        commit(after);
         for(const {market,tick} of moves)ticks.current[market]=tick+1;
+        commit(after);
         setChartClock(prev=>{const next={...prev};for(const m of markets)next[m]=(prev[m]??0)+1;return next;});
         setCharts(prev=>{
           const next={...prev};
