@@ -205,3 +205,34 @@
 .alpha-shell #dialog.r20-review .dialog-summary .row{gap:12px}.alpha-shell #dialog.r20-review .dialog-summary b{font-variant-numeric:tabular-nums;color:#f5f5f5}
 .alpha-shell #dialog.r20-review form>.row{display:grid;grid-template-columns:1fr 2fr;gap:8px}
 .alpha-shell #dialog.r20-review button{border-radius:8px;min-height:42px}.alpha-shell #dialog.r20-review .primary{background:var(--review-accent);color:#08130b}
+
+/* R21 — modal transitions and minimal black review. */
+.alpha-shell #dialog.r18-signup-dialog[open],.alpha-shell #dialog.r20-review[open]{animation:r21-modal-in .24s cubic-bezier(.2,.8,.2,1) both}
+.alpha-shell #dialog.r18-signup-dialog[data-closing=true],.alpha-shell #dialog.r20-review[data-closing=true]{animation:r21-modal-out .18s ease-in both;pointer-events:none}
+.alpha-shell #dialog.r18-signup-dialog[open]::backdrop,.alpha-shell #dialog.r20-review[open]::backdrop{animation:r21-backdrop-in .24s ease-out both}
+.alpha-shell #dialog.r18-signup-dialog[data-closing=true]::backdrop,.alpha-shell #dialog.r20-review[data-closing=true]::backdrop{animation:r21-backdrop-out .18s ease-in both}
+@keyframes r21-modal-in{from{opacity:0;transform:translateY(8px) scale(.985)}to{opacity:1;transform:none}}
+@keyframes r21-modal-out{from{opacity:1;transform:none}to{opacity:0;transform:translateY(5px) scale(.985)}}
+@keyframes r21-backdrop-in{from{opacity:0}to{opacity:1}}
+@keyframes r21-backdrop-out{from{opacity:1}to{opacity:0}}
+.alpha-shell #dialog.r20-review,.alpha-shell #dialog.r20-review[data-trade-side=short]{background:#0a0a0b;border-color:#333637}
+.alpha-shell #dialog.r20-review .dialog-summary{background:#101011;border-color:#292c2d}
+.alpha-shell #dialog.r20-review h2{color:#f5f5f5}
+.alpha-shell .r21-timeframe{position:relative;display:inline-flex;align-items:center}
+.alpha-shell .r21-timeframe select{appearance:none;padding:6px 27px 6px 11px;min-width:70px;background:#111213;color:#e4e9e5;border:1px solid #303432;border-radius:5px;font:inherit;font-size:12px;cursor:pointer}
+.alpha-shell .r21-timeframe svg{position:absolute;right:8px;pointer-events:none;color:#a4b1a8}
+.alpha-shell .r21-timeframe select:focus-visible{outline:1px solid #688775;outline-offset:2px}
+.alpha-shell .alpha-toasts{top:auto;bottom:16px;right:16px}
+.alpha-shell .market-menu:not([hidden]){left:0!important;padding:0!important}
+.alpha-shell .market-menu .rail-head{margin:0!important;padding:12px 12px 4px!important}
+.alpha-shell .market-menu .tabs{margin:0!important;padding:0 12px!important}
+.alpha-shell .market-menu #marketlist{padding:4px 8px!important;margin:0!important}
+.alpha-shell .market-menu .r19-picker-row{padding:0;gap:3px}
+.alpha-shell .market-menu .r19-picker-row>.market{width:0;padding:9px 4px!important;margin:0!important;border:0;min-width:0}
+.alpha-shell .r19-watch-star,.alpha-shell .r19-watch-star:hover,.alpha-shell .r19-watch-star:focus-visible,.alpha-shell .r19-watch-star:active{border:0!important;background:transparent!important;box-shadow:none!important;outline:0!important}
+.alpha-shell .r19-watch-star:focus-visible svg{filter:drop-shadow(0 0 3px #80efac)}
+.alpha-shell .r19-watch-star svg{transition:transform .16s ease}
+.alpha-shell .r19-watch-star:active svg{transform:scale(.8)}
+.alpha-shell .r19-watch-star[aria-pressed=true] svg{animation:r21-star .24s ease-out}
+@keyframes r21-star{0%{transform:scale(.8)}60%{transform:scale(1.2)}100%{transform:scale(1)}}
+@media(prefers-reduced-motion:reduce){.alpha-shell #dialog[open],.alpha-shell #dialog[open]::backdrop,.alpha-shell .r19-watch-star svg{animation:none!important;transition:none!important}}
