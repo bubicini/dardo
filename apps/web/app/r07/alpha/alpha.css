@@ -89,3 +89,30 @@
 .r07 .editorial-account .account-amount b{color:#a1a3a5;font-size:15px;font-weight:500}
 .r07 .editorial-account .account-note{font-size:11px;line-height:1.5;color:#a1a3a5;margin:0}
 .r07 .editorial-account .account-capital-form .primary{width:100%;min-height:44px;border-radius:9px;font-size:14px}
+
+/* R14 / local demo notifications, liquidity and replay controls */
+.alpha-shell .alpha-market-motion{display:flex;align-items:center;gap:6px;font-size:12px;color:#aeb9b2}
+.alpha-shell .alpha-market-motion[data-running=true] .dot{background:var(--green);box-shadow:0 0 8px #00ff8d66}
+.alpha-shell .alpha-replay-intervals{display:flex;gap:6px;margin-right:auto;margin-left:14px}
+.alpha-shell .alpha-replay-intervals button{padding:4px 7px;font-size:11px}
+.alpha-shell .alpha-toasts{position:fixed;right:18px;bottom:20px;width:min(350px,calc(100vw - 36px));z-index:100;display:grid;gap:8px;pointer-events:none}
+.alpha-shell .alpha-toast{pointer-events:auto;display:grid;grid-template-columns:24px minmax(0,1fr) 24px;align-items:start;gap:10px;border:1px solid #3a4740;background:#151917;border-radius:12px;padding:13px 12px;box-shadow:0 8px 24px #0006;animation:d9-reveal .25s ease-out}
+.alpha-shell .alpha-toast-icon{display:grid;place-items:center;background:#232c26;color:#aab7af;width:24px;height:24px;border-radius:50%;font-weight:650}
+.alpha-shell .alpha-toast[data-tone=success] .alpha-toast-icon{color:#00ff8d;background:#143825}
+.alpha-shell .alpha-toast[data-tone=error] .alpha-toast-icon{color:#ff777d;background:#3e2225}
+.alpha-shell .alpha-toast b{font-size:13px;color:#f5f5f5}
+.alpha-shell .alpha-toast p{font-size:12px;color:#aeb9b2;margin:4px 0 0;overflow-wrap:anywhere}
+.alpha-shell .alpha-toast button{background:none;border:0;color:#b4bcb7;font-size:20px;padding:0}
+.alpha-shell .alpha-storage-warning{position:fixed;bottom:10px;left:10px;max-width:min(540px,90vw);background:#2a2115;color:#ffd89b;padding:10px 14px;border-radius:8px;z-index:101;font-size:12px}
+.alpha-shell .alpha-lp-controls{display:grid;gap:10px;border-top:1px solid #303432;padding-top:16px;margin-top:5px}
+.alpha-shell .alpha-lp-equity{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;color:#aeb9b2}
+.alpha-shell .alpha-lp-equity strong{color:#f5f5f5;font-size:19px;font-weight:550;overflow-wrap:anywhere}
+.alpha-shell .alpha-lp-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#191c1a;border-radius:8px;padding:4px}
+.alpha-shell .alpha-lp-tabs button{border:0;background:transparent;color:#aeb9b2;padding:9px;border-radius:6px}
+.alpha-shell .alpha-lp-tabs button[aria-pressed=true]{background:#183c29;color:#00ff8d}
+.alpha-shell .alpha-lp-amount{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid #353b37;border-radius:8px;font-size:12px;color:#aeb9b2}
+.alpha-shell .alpha-lp-amount input{min-width:0;width:55%;text-align:right;background:none;border:0;color:#f5f5f5;font-size:22px}
+.alpha-shell .alpha-lp-controls .primary{min-height:40px;border-radius:8px}
+.alpha-shell .alpha-lp-controls small{font-size:11px}
+@media(max-width:760px){.alpha-shell .alpha-replay-intervals{margin-left:3px;gap:2px}.alpha-shell .native-chart-header{flex-wrap:wrap}}
+@media(prefers-reduced-motion:reduce){.alpha-shell .alpha-toast{animation:none}}
