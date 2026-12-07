@@ -8,13 +8,13 @@ export function Landing({active,navigate,alpha=false,live=false,hybrid=false}:{a
  useStoryReveal("landing",active);
  return <section id="landing" className={`view product-story${active?" show":""}`}>
   <div className="hero r4hero d9-hero"><DotMatrix active={active} variant="hero"/><div className="hero-copy">
-   <span className="d9-eyebrow">PERPETUALS ON SOLANA</span><h1>Trade the<br/>long <span>tail.</span></h1><p>Long or short the memecoins you follow.</p>
+   <h1>Trade the<br/>long <span>tail.</span></h1><p>Long or short the memecoins you follow.</p>
    <div className="d9-actions"><button className="d9-primary" onClick={()=>navigate("trade")}>{alpha?"Try Alpha":"Launch app"} <span>↗</span></button><button className="d9-quiet" onClick={()=>navigate("risk")}>How it works <span>→</span></button></div>
-   <small>{alpha?"Simulation · Virtual SOL":live?hybrid?"Private Devnet · Test SOL":"Devnet · Test SOL":"Sample preview"}</small>
+   {!alpha&&<small>{live?hybrid?"Private Devnet · Test SOL":"Devnet · Test SOL":"Sample preview"}</small>}
   </div></div>
   <div className="d9-wrap d10-landing">
    <section className="d10-story d10-leverage-story" data-story-reveal=""><div className="d10-copy"><span className="d9-eyebrow">LEVERAGE</span><h2>Up to<br/><strong className="d10-huge">100<span>×</span></strong></h2><p>More exposure when market conditions allow.</p><button className="d9-quiet" onClick={()=>navigate("markets")}>Explore markets ↗</button></div><LeverageVisual/></section>
-   <section className="d10-story d10-light-story" data-story-reveal=""><div className="d10-copy"><span className="d9-eyebrow">WALLET-FIRST</span><h2>One signature.<br/>No separate deposit.</h2><p>After authentication, review and sign your trade.</p><button className="d9-dark-button" onClick={()=>navigate("trade")}>Explore the terminal ↗</button></div><ProductVisual kind="wallet"/></section>
+   <section className="d10-story d10-light-story" data-story-reveal=""><div className="d10-copy"><span className="d9-eyebrow">WALLET-FIRST</span><h2>One signature.<br/>No separate deposit.</h2><p>After authentication, review and sign your trade.</p><button className="d9-dark-button" onClick={()=>navigate("trade")}>Explore the terminal ↗</button></div><ProductVisual kind="wallet" active={active}/></section>
    <section className="d10-story d10-stack-story" data-story-reveal=""><div className="d10-copy"><span className="d9-eyebrow">NATIVE INFRASTRUCTURE</span><h2>Built from<br/>the ground <span className="green">up.</span></h2><p>Our oracle, risk engine, pool, keeper and indexer. One native SOL protocol.</p><button className="d9-quiet" onClick={()=>navigate("risk")}>Explore the protocol →</button></div><ProductVisual kind="stack"/></section>
   </div>
  </section>;
