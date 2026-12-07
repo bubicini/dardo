@@ -22,10 +22,12 @@ phase=preflight
 trap 'echo "DARDO_P0E_BLOCKED:$phase"' ERR
 clean node -e 'if(+process.versions.node.split(".")[0]<22||+process.versions.node.split(".")[0]>=25)throw Error("Node 22–24 required");for(const m of ["@solana/web3.js","@coral-xyz/anchor","@playwright/test"])require.resolve(m);require("node:sqlite");'
 clean corepack pnpm --version
+phase=syntax
+for file in services/market-data/source.mjs services/hybrid/multivenue-workers-devnet.mjs tests/p0e/browser.config.cjs tests/p0e/terminal.spec.cjs; do clean node --check "$file"; done
 phase=focused
 clean node --experimental-strip-types --test tests/fixtures/hybrid-ticket-poll.test.mjs tests/fixtures/native-series-cache.test.mjs services/market-data/history-parity.test.mjs services/market-data/receipt-prefetch.test.mjs services/hybrid/v4-recovery-cadence.test.mjs services/hybrid/worker-supervision.test.mjs 2>&1 | tee "$out/focused.log"
 phase=regressions
-clean node --experimental-strip-types --test tests/market-data/engine.test.mjs tests/market-data/historical-usd.test.mjs tests/hybrid/native-data-boundary.test.mjs tests/hybrid/pilot-health.test.mjs tests/hybrid/auto-terms.test.mjs services/hybrid/oracle-delivery-recovery.test.mjs services/hybrid/oracle-devnet-sender.test.mjs services/hybrid/v4-settled-resume.test.mjs 2>&1 | tee "$out/regressions.log"
+clean node --experimental-strip-types --test tests/market-data/engine.test.mjs tests/market-data/historical-usd.test.mjs tests/hybrid/native-data-boundary.test.mjs tests/hybrid/pilot-health.test.mjs tests/hybrid/auto-terms.test.mjs tests/hybrid/keeper-journal.test.mjs services/market-data/native-pilot-refresh.test.mjs services/hybrid/oracle-delivery-recovery.test.mjs services/hybrid/oracle-devnet-sender.test.mjs services/hybrid/v4-settled-resume.test.mjs 2>&1 | tee "$out/regressions.log"
 phase=typecheck
 clean corepack pnpm --filter @adaptive-perps/web typecheck 2>&1 | tee "$out/typecheck.log"
 phase=build
