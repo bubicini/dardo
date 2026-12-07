@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useMemo,useRef,useState} from "react";
 import {CandlestickSeries,HistogramSeries,ColorType,PriceScaleMode,createChart,type IChartApi,type ISeriesApi,type UTCTimestamp,type Time} from "lightweight-charts";
-import {addressPattern,savedReferenceMints,type ReferenceMarket,type ReferenceCandle} from "./reference-data";
+import {addressPattern,savedReferenceMints,type ReferenceMarket} from "./reference-data";
 import type {Candle} from "../preview/fixtures";
 
 export const referenceUsd=(n:number|null|undefined)=>n==null||!Number.isFinite(n)?"—":new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",notation:"compact",maximumFractionDigits:2}).format(n);
@@ -11,7 +11,6 @@ export function referenceAge(created:string|undefined,observed:string|undefined)
  return !Number.isFinite(n)||n<0?"—":n>=86400?Math.floor(n/86400)+"d":n>=3600?Math.floor(n/3600)+"h":Math.floor(n/60)+"m";
 }
 const sol=(n:number)=>n===0?"0":n>=1?n.toFixed(6):n.toPrecision(6);
-const intervals=["5m","15m","1h","4h"] as const;
 type Catalog={source:string;markets:ReferenceMarket[];retrievedAt:string;pages:number;requestedPages:number};
 export function useReferenceCatalog(active:boolean){
  const [catalog,setCatalog]=useState<Catalog|null>(null),[status,setStatus]=useState(""),[revision,setRevision]=useState(0);
@@ -24,32 +23,20 @@ export function useReferenceCatalog(active:boolean){
 }
 type View={chart:IChartApi;series:ISeriesApi<"Candlestick">;volume:ISeriesApi<"Histogram">};
 const syntheticTime=1700000000;
-export function ReferenceChart({market,active,scenario,simulatedMark,mode,onMode,onStep,onRisk}:{market?:ReferenceMarket;active:boolean;scenario:readonly Candle[];simulatedMark:string;mode:"history"|"scenario";onMode:(m:"history"|"scenario")=>void;onStep:(bps:number)=>void;onRisk:()=>void}){
- const [interval,setInterval]=useState<typeof intervals[number]>("5m"),[snapshot,setSnapshot]=useState<{scope:string;rows:ReferenceCandle[];received:string}|null>(null),[status,setStatus]=useState("");
+export function ReferenceChart({active,scenario,simulatedMark,clock,running,reviewing,onToggle,onRisk}:{active:boolean;scenario:readonly Candle[];simulatedMark:string;clock:number;running:boolean;reviewing:boolean;onToggle:()=>void;onRisk:()=>void}){
  const [auto,setAuto]=useState(true),[log,setLog]=useState(false);
- const [controls,setControls]=useState(false),mount=useRef<HTMLDivElement>(null),hover=useRef<HTMLOutputElement>(null),view=useRef<View|null>(null);
+ const mount=useRef<HTMLDivElement>(null),hover=useRef<HTMLOutputElement>(null),view=useRef<View|null>(null);
  const scale=useRef({auto,log});scale.current={auto,log};
- const modeRef=useRef(false);
- const historical=mode==="history"&&!!market,scope=market?market.mint+":"+market.pool+":"+interval:"";
- modeRef.current=historical;
- useEffect(()=>{
-  if(!active||!historical||!market)return;
-  const controller=new AbortController();setStatus("Loading historical candles…");
-  if(!addressPattern.test(market.mint)||!addressPattern.test(market.pool)){setStatus("Invalid pool reference");return;}
-  const params=new URLSearchParams({mint:market.mint,pool:market.pool,interval});
-  fetch("/api/alpha/candles?"+params,{signal:controller.signal,cache:"no-store"}).then(async r=>{if(!r.ok)throw Error();const d=await r.json();if(d.mint!==market.mint||d.pool!==market.pool||d.interval!==interval||!Array.isArray(d.rows))throw Error();return d;}).then(d=>{if(!controller.signal.aborted){setSnapshot({scope,rows:d.rows,received:d.retrievedAt});setStatus(d.rows.length?"":"No historical candles available.");}}).catch(()=>{if(!controller.signal.aborted){setSnapshot(null);setStatus("Historical candles unavailable. Select Scenario.");}});
-  return()=>controller.abort();
- },[active,historical,market?.mint,market?.pool,interval,scope]);
- const rows=useMemo(()=>historical?(snapshot?.scope===scope?snapshot.rows:[]):scenario.map(([open,high,low,close,volume],i)=>({time:syntheticTime+i*300,open,high,low,close,volume})).filter(r=>[r.open,r.high,r.low,r.close].every(n=>Number.isFinite(n)&&n>0)),[historical,snapshot,scope,scenario]);
- const hasData=active&&rows.length>0&&(!historical||!status),seriesScope=historical?scope:"scenario";
+ const rows=useMemo(()=>scenario.map(([open,high,low,close,volume],i)=>({time:syntheticTime+(clock+i)*300,open,high,low,close,volume})).filter(r=>[r.open,r.high,r.low,r.close].every(n=>Number.isFinite(n)&&n>0)),[scenario,clock]);
+ const hasData=active&&rows.length>0,seriesScope="scenario";
  useEffect(()=>{
   if(!active||!mount.current)return;
-  const chart=createChart(mount.current,{autoSize:true,layout:{background:{type:ColorType.Solid,color:"#060607"},textColor:"#a5aca8",attributionLogo:true,panes:{separatorColor:"#202224",separatorHoverColor:"#202224",enableResize:false}},grid:{vertLines:{color:"#151719"},horzLines:{color:"#151719"}},rightPriceScale:{minimumWidth:84,borderColor:"#242426",autoScale:scale.current.auto,mode:scale.current.log?PriceScaleMode.Logarithmic:PriceScaleMode.Normal,scaleMargins:{top:0.14,bottom:0.14}},timeScale:{minimumHeight:26,timeVisible:true,borderColor:"#242426",rightOffset:4,barSpacing:7,minBarSpacing:2,shiftVisibleRangeOnNewBar:false,tickMarkFormatter:(t:Time)=>typeof t==="number"?(modeRef.current?new Date(t*1000).toLocaleString("en-GB",{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false,timeZone:"UTC"}):"#"+(Math.round((t-syntheticTime)/300)+1)):""},localization:{locale:"en-GB",timeFormatter:(t:Time)=>typeof t==="number"?(modeRef.current?new Date(t*1000).toLocaleString():"Scenario step "+(Math.round((t-syntheticTime)/300)+1)):String(t)}});
+  const chart=createChart(mount.current,{autoSize:true,layout:{background:{type:ColorType.Solid,color:"#060607"},textColor:"#a5aca8",attributionLogo:true,panes:{separatorColor:"#202224",separatorHoverColor:"#202224",enableResize:false}},grid:{vertLines:{color:"#151719"},horzLines:{color:"#151719"}},rightPriceScale:{minimumWidth:84,borderColor:"#242426",autoScale:scale.current.auto,mode:scale.current.log?PriceScaleMode.Logarithmic:PriceScaleMode.Normal,scaleMargins:{top:0.14,bottom:0.14}},timeScale:{minimumHeight:26,timeVisible:true,borderColor:"#242426",rightOffset:4,barSpacing:7,minBarSpacing:2,shiftVisibleRangeOnNewBar:true,tickMarkFormatter:(t:Time)=>typeof t==="number"?("#"+(Math.round((t-syntheticTime)/300)+1)):""},localization:{locale:"en-GB",timeFormatter:(t:Time)=>typeof t==="number"?("Scenario step "+(Math.round((t-syntheticTime)/300)+1)):String(t)}});
   const series=chart.addSeries(CandlestickSeries,{upColor:"#00ff8d",downColor:"#ff676e",borderVisible:false,wickUpColor:"#00ff8d",wickDownColor:"#ff676e",priceFormat:{type:"custom",minMove:1e-12,formatter:sol}});
   const volume=chart.addSeries(HistogramSeries,{priceFormat:{type:"volume"},lastValueVisible:false,priceLineVisible:false},1);volume.priceScale().applyOptions({minimumWidth:84});chart.panes()[1]?.setHeight(62);
   view.current={chart,series,volume};
   chart.subscribeCrosshairMove(e=>{const r=e.seriesData.get(series);if(hover.current)hover.current.textContent=r&&"open" in r?"O "+sol(r.open)+"  H "+sol(r.high)+"  L "+sol(r.low)+"  C "+sol(r.close):"";});
-  return()=>{chart.remove();view.current=null;};
+  return()=>{chart.remove();view.current=null;lastScope.current="";};
  },[active]);
  const lastScope=useRef("");
  useEffect(()=>{
@@ -62,11 +49,10 @@ export function ReferenceChart({market,active,scenario,simulatedMark,mode,onMode
   if(lastScope.current!==seriesScope||!range){const end=rows.length+4;v.chart.timeScale().setVisibleLogicalRange({from:end-69,to:end});lastScope.current=seriesScope;}else v.chart.timeScale().setVisibleLogicalRange(range);
  },[rows,hasData,seriesScope,active]);
  useEffect(()=>{view.current?.series.priceScale().applyOptions({autoScale:auto,mode:log?PriceScaleMode.Logarithmic:PriceScaleMode.Normal});},[auto,log,hasData,seriesScope,active]);
- return <section className="native-chart" aria-label={historical?"Historical reference chart":"Simulated scenario chart"}>
-  <div className="row between native-chart-header"><div className="tabs" role="group" aria-label="Candle interval">{intervals.map(i=><button key={i} type="button" disabled={!historical} className={historical&&i===interval?"active":undefined} aria-pressed={historical&&i===interval} onClick={()=>setInterval(i)}>{i}</button>)}</div><div className="row native-denomination"><button type="button" disabled={!market} aria-pressed={historical} onClick={()=>onMode("history")}>Market history</button><button type="button" aria-pressed={!historical} onClick={()=>onMode("scenario")}>Scenario</button><button type="button" aria-expanded={controls} onClick={()=>setControls(v=>!v)}>Test price</button><button type="button" onClick={onRisk}>Risk ↗</button></div></div>
-  {controls&&<div className="row between alpha-scenario-controls"><span className="tiny muted">Move scenario price</span><div className="row alpha-steps">{[-100,-40,40,100].map(bps=><button type="button" key={bps} onClick={()=>{onMode("scenario");onStep(bps);}}>{bps>0?"+":""}{bps/100}%</button>)}</div></div>}
-  <output className="native-ohlc" ref={hover}/><div className="native-chart-body"><div ref={mount} className="native-chart-surface" data-candle-count={hasData?rows.length:0}/>{!hasData&&<div className="alpha-chart-overlay muted" role="status">{historical?status||"Historical candles unavailable":"Scenario chart unavailable"}</div>}<div className="row native-scale-controls native-scale-corner"><button type="button" aria-pressed={log} onClick={()=>setLog(v=>!v)}>Log</button><button type="button" aria-pressed={auto} onClick={()=>setAuto(v=>!v)}>Auto</button></div></div>
-  <div className="chart-footer alpha-chart-caption"><span className="muted">{historical?"Market history · Reference data":"Scenario · Illustrative volume"}</span><span className="green" title="Scenario mark used by the simulation">{historical?"Scenario mark "+simulatedMark:""}</span></div>
+ return <section className="native-chart" aria-label="Animated simulated market chart">
+  <div className="row between native-chart-header"><div className="alpha-market-motion" data-running={running&&!reviewing}><i className="dot"/><span>{reviewing?"Review paused":running?"Market replay":"Paused"}</span></div><div className="row native-denomination"><button type="button" aria-pressed={!running} onClick={onToggle}>{running?"Pause":"Resume"}</button><button type="button" onClick={()=>view.current?.chart.timeScale().scrollToRealTime()}>Latest</button><button type="button" onClick={onRisk}>Risk ↗</button></div></div>
+  <output className="native-ohlc" ref={hover}/><div className="native-chart-body"><div ref={mount} className="native-chart-surface" data-candle-count={hasData?rows.length:0} data-replay-tick={clock}/>{!hasData&&<div className="alpha-chart-overlay muted" role="status">Chart unavailable</div>}<div className="row native-scale-controls native-scale-corner"><button type="button" aria-pressed={log} onClick={()=>setLog(v=>!v)}>Log</button><button type="button" aria-pressed={auto} onClick={()=>setAuto(v=>!v)}>Auto</button></div></div>
+  <div className="chart-footer alpha-chart-caption"><span className="muted">Simulated prices · Virtual SOL</span><span className="green">{simulatedMark} SOL</span></div>
  </section>;
 }
 
