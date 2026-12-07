@@ -8,29 +8,31 @@ type Catalog={source:"GeckoTerminal";markets:ReferenceMarket[];retrievedAt:strin
 let cached:Catalog|undefined,until=0,flight:Promise<Catalog>|undefined,backoffUntil=0;
 async function load():Promise<Catalog>{
  const pages:ReferenceMarket[][]=[];
- for(let page=1;page<=pageCount;page++){
-  try{
-   const response=await fetch("https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?include=base_token%2Cquote_token%2Cdex&duration=1h&page="+page,{next:{revalidate:180},signal:AbortSignal.timeout(5000)});
-   if(!response.ok)break;
-   const payload:unknown=await response.json();
-   if(!payload||typeof payload!=="object"||!("data" in payload)||!Array.isArray(payload.data))break;
-   if(!payload.data.length)break;
-   pages.push(normalizeTrending(payload));
-  }catch{break;}
+ async function readPage(page:number){
+  const response=await fetch("https://api.geckoterminal.com/api/v2/networks/solana/trending_pools?include=base_token%2Cquote_token%2Cdex&duration=1h&page="+page,{next:{revalidate:180},signal:AbortSignal.timeout(5000)});
+  if(!response.ok)throw Error("Reference provider unavailable");
+  const payload:unknown=await response.json();
+  if(!payload||typeof payload!=="object"||!("data" in payload)||!Array.isArray(payload.data))throw Error("Unexpected reference response");
+  return {rows:normalizeTrending(payload),empty:!payload.data.length};
+ }
+ // At most three concurrent calls first; don't extend the batch after a failed page.
+ for(const batch of [[1,2,3],[4,5]]){
+  const results=await Promise.allSettled(batch.map(readPage));
+  for(const result of results)if(result.status==="fulfilled"&&!result.value.empty)pages.push(result.value.rows);
+  if(results.some(r=>r.status==="rejected"||r.value.empty))break;
  }
  if(!pages.length)throw Error("No source response");
  let markets=mergeTrending(pages);
  const missing=markets.filter(m=>m.marketCapUsd===null).map(m=>m.mint);
- for(let i=0;i<missing.length;i+=30){
-  try{
-   const batch=missing.slice(i,i+30);
+ const batches=Array.from({length:Math.ceil(missing.length/30)},(_,i)=>missing.slice(i*30,i*30+30));
+ const enrichments=await Promise.allSettled(batches.map(async batch=>{
    const response=await fetch("https://api.dexscreener.com/tokens/v1/solana/"+batch.join(","),{next:{revalidate:180},signal:AbortSignal.timeout(5000)});
-   if(!response.ok)break;
+   if(!response.ok)throw Error("Market cap provider unavailable");
    const data:unknown=await response.json();
-   if(!Array.isArray(data))break;
-   markets=enrichMarketCaps(markets,data);
-  }catch{break;}
- }
+   if(!Array.isArray(data))throw Error("Invalid cap response");
+   return data;
+ }));
+ for(const result of enrichments)if(result.status==="fulfilled")markets=enrichMarketCaps(markets,result.value);
  return {source:"GeckoTerminal",markets:markets.sort(compareReferenceMarketCap),retrievedAt:new Date().toISOString(),pages:pages.length,requestedPages:pageCount,executionAuthorized:false};
 }
 export async function GET(){
