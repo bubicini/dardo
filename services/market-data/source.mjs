@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { receiptPrefetch } from "./receipt-prefetch.mjs";
 import { PublicKey } from "@solana/web3.js";
 import { AMM, PUMP, WSOL, TOKEN, TOKEN_2022, canonicalPool, decodeSnapshot, decodeObservationSnapshot } from "../live/pumpswap.mjs";
 import { assert, decodeSwaps, metadataAddress, migrationProof, tokenMetadata, TROLL, TROLL_MIGRATION, IDL_REVISION } from "./wire.mjs";
@@ -469,11 +470,13 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
       let oldestCovered, skipped=0;const auditRows=[];
       const result = await page(item.pool, key, checked, async rows => {
         const output = [];
-        for (const row of rows) {
-          if (row.slot < historyFloorSlot) break;
+        // Parallel receipt reads are restricted to the stopped-runtime native
+        // maintenance mint scope. Decode and block-order proof remain serial.
+        const eligible = rows.filter(row => row.slot >= historyFloorSlot);
+        const width = partialCandidate && partialBackfillMints.includes(mint) ? 4 : 1;
+        for await (const [row, observation] of receiptPrefetch(eligible, row => receipt(row), width)) {
           oldestCovered = row;
           if (row.err){auditRows.push({signature:row.signature,slot:row.slot,time:row.blockTime,state:"failed-tx"});continue;}
-          const observation = await receipt(row);
           try { const events=(await verifiedSwaps(observation,row.signature,item,checked)).events;output.push(...events);auditRows.push({signature:row.signature,slot:row.slot,time:row.blockTime,state:events.length?"indexed":"non-swap"}); }
           catch(error){
             if(!partialCandidate || !/^(unsupported-|unreviewed-|ambiguous-|unmatched-|short-|missing-swap-|swap-|boost-|historical-swap-|historical-amount-proof|zero-swap)/.test(error.message))throw error;
@@ -568,10 +571,9 @@ export function sourceEngine(rpc, store, guard, changed = () => {}, {
     validateRows(rows, progress.before);
     const eligible = rows.filter(row => row.slot >= checked.revisions[1].slot && row.slot >= item.slot);
     const events = [],auditRows=[];let skipped=0;
-    for (const row of eligible) {
+    for await (const [row, observation] of receiptPrefetch(eligible, row => receipt(row,4), scoped ? 4 : 1)) {
       const audit={signature:row.signature,slot:row.slot,time:row.blockTime};
       if (row.err) {if(scoped)auditRows.push({...audit,state:"failed-tx"});continue;}
-      const observation=await receipt(row,4);
       try{const decoded=(await verifiedSwaps(observation,row.signature,item,checked,4)).events;events.push(...decoded);if(scoped)auditRows.push({...audit,state:decoded.length?"indexed":"non-swap"});}
       catch(error){
         if(!partialCandidate||!["unsupported-swap-fee-mode","unsupported-event-layout","unsupported-boost-revision","unreviewed-pool-instruction","unsupported-hop-layout"].includes(error.message))throw error;
