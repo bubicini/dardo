@@ -1,6 +1,6 @@
 # Dardo — hackathon submission working draft
 
-Status: December 6, 2026. One product, one submission. Draft for owner approval; not yet submitted. Main track: perpetuals, with integrated trading and infrastructure. Public Alpha and private Beta are separate demonstrations of the same product.
+Status: December 6, 2026. Offline Beta candidate accepted. One product, one submission. Editable draft for owner approval; not yet submitted. Main track: perpetuals, with integrated trading and infrastructure. Public Alpha and private Beta are separate demonstrations of the same product.
 
 ## Submission copy (English)
 
@@ -14,16 +14,18 @@ Try our public Alpha to explore the interface and simulated perpetual positions 
 
 Solana lets us couple rapid wallet-signed transactions with program-enforced custody, risk checks and settlement. Helius supplies blockchain RPC access for our authenticated publisher and native receipt indexer; Solflare was used for the successful Devnet trading cycles.
 
+Our optimized Beta source passed 91 offline technical tests, desktop and mobile browser checks, TypeScript validation and a production build. The browser checks use synthetic market data; they do not represent new on-chain trades. The four finalized Devnet receipts are separate evidence from the earlier private pilot.
+
 **Public interactive demo:** https://dardo-alpha.vercel.app
 
 ## What was built
 
 | Layer | Implemented | Current boundary |
 |---|---|---|
-| Trading terminal | R07 interface, market selection, wallet-first review, long/short, position close, receipts | Public Alpha is simulation; Beta owner allowlist and bounded lease |
+| Trading terminal | R07 interface, market selection, wallet-first review, long/short, position close, receipts; scoped market cache and responsive offline smoke checks | Public Alpha is simulation; Beta owner allowlist and bounded lease; no new live execution validation of optimized code |
 | Protocol | Rust/Anchor SBF, SOL accounting, bounded profit reserves, admission and settlement | V4 pilot, not audited for Mainnet; one trading-enabled market demonstrated |
-| Oracle and keeper | Authenticated ordered observations, fast/slow TWAP, readiness gating, exact-packet recovery and reconciliation | Warmup, freshness and risk gates can suspend entries; permanent availability not established |
-| Indexer | Native verified-receipt ingestion, SQLite candles and resumable cursors, shared RPC accounting | Beta cached during pilot; partial historical coverage and scalability work remain |
+| Oracle and keeper | Authenticated ordered observations, fast/slow TWAP, readiness gating, exact-packet recovery, durable reconciliation and deterministic supervision tests | Warmup, freshness and risk gates can suspend entries; independent protective lifecycle and permanent availability not established |
+| Indexer | Native verified-receipt ingestion, SQLite candles and resumable cursors, shared RPC accounting, bounded receipt prefetch and offline parity checks | Beta cached during pilot; partial historical coverage; enhanced history RPC not activated; network-scale performance not measured |
 
 ### Architecture / how it works
 
@@ -54,6 +56,8 @@ flowchart TD
 The Alpha is a separate browser SDK simulation, with virtual SOL and optional public reference data (including GeckoTerminal); that reference service is not part of Beta execution or the Beta native chart. Alpha is frozen.
 
 ## Evidence
+
+- Optimized Beta offline acceptance: [9040401](https://github.com/bubicini/dardo/commit/90404013f56cf1fe2edea7fb9df1c25fd4fc54c2), owner Mac Node22.23.5/pnpm10.33.0, 35 focused + 56 regression + 2 synthetic Chromium tests passed; typecheck/build passed. No optimized runtime deployment implied. [Optimization and acceptance record](BETA_OPTIMIZATION_PLAN.md).
 
 - Public Alpha accepted visual revision: [2115df3](https://github.com/bubicini/dardo/commit/2115df3fb12ad5702b99bb4dfc3b17c5eb34fb1d).
 - Compiled-program local 100x evidence: [R4A](https://github.com/bubicini/dardo/commit/7e278ea311206d0eeac5f42b3bfcd2aeab106cf3); LiteSVM synthetic-price tests, not Devnet trades.
