@@ -1,5 +1,4 @@
 import {Component} from "react";
-import {DotMatrix} from "../brand/dot-matrix";
 import type {ReactNode} from "react";
 import type {Navigate} from "../../navigation";
 import type {PreviewVault} from "../../preview/fixtures";
@@ -11,7 +10,7 @@ export class Vaults extends Component<Props,{step:number;allocation:number}>{
  state={step:1,allocation:30};
  render(){const {active,navigate,example,controls,marketLabel="TROLL / SOL",status="Locked",alpha=false,shared=false}=this.props;const {step,allocation}=this.state;const reserved=step===1?allocation:0;const stage=stages[step];
  return <section id="vaults" className={`view wide editorial-page product-story markets-editorial${active?" show":""}`}>
-  <div className="page-hero"><DotMatrix active={active}/><h1>One pool. <span className="green">More markets.</span></h1><p>Adaptive liquidity. Shared SOL backing.</p></div>
+  <div className="page-hero r13-clean-header"><h1>One pool.<br/><span className="green">More markets.</span></h1><p>Adaptive liquidity. Shared SOL backing.</p></div>
   <div className="d9-pool-layout">
    <div className="d9-light d9-pool-art"><div className="d9-line"><span className="d9-eyebrow">CAPITAL MODEL</span><span className="d9-caption">Illustrative · 100 units</span></div>
     <div className="d9-pool-numbers" aria-live="polite"><div><strong>{100-reserved}<small>%</small></strong><span>Unreserved</span></div><div><strong>{reserved}<small>%</small></strong><span>Reserved</span></div></div>
