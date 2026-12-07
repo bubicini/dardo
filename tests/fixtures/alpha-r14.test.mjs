@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {initialLedger,prepare,open,close,move,advanceDemo,total,reserved,liquidity,fundPool,withdrawPool,SOL} from '../../apps/web/app/r07/alpha/engine.ts';
+import {encodeSession,decodeSession} from '../../apps/web/app/r07/alpha/session.ts';
+import {seedReplay,aggregateReplay,REPLAY_BARS} from '../../apps/web/app/r07/alpha/replay-chart.ts';
+import {normalizeDexReferences,enrichReferenceImages,enrichMarketCaps,WSOL,savedReferenceMints} from '../../apps/web/app/r07/alpha/reference-data.ts';
+const marks={CLAUDIA:185087159047210n,STONK:732693110132349n,mihao:47760443030516n,NIO:22397389882551n,TROLL:335766736423829n};
+const fresh=()=>initialLedger(marks,250n*SOL);
+const enter=(s,side='long',leverage=100)=>open(s,prepare(s,'CLAUDIA',side,SOL,leverage));
+test('LP deposits and full amount redemption conserve the local ledger',()=>{
+ const a=fresh(),b=fundPool(a,10n*SOL);assert.equal(b.balance,a.balance-10n*SOL);assert.equal(b.vault,a.vault+10n*SOL);assert.equal(liquidity(b).equity,10n*SOL);assert.equal(total(b),total(a));
+ const c=withdrawPool(b,3n*SOL),d=withdrawPool(c,liquidity(c).available);assert.equal(d.balance,a.balance);assert.equal(d.vault,a.vault);assert.equal(liquidity(d).shares,0n);assert.equal(total(d),total(a));
+});
+test('open positions lock LP changes; LP equity follows realized trader PnL',()=>{
+ const a=fundPool(fresh(),100n*SOL),b=enter(a);assert.equal(liquidity(b).available,0n);assert.throws(()=>fundPool(b,SOL));assert.throws(()=>withdrawPool(b,SOL));
+ const c=close(move(b,'CLAUDIA',40),b.positions[0].id);assert.ok(liquidity(c).equity<liquidity(a).equity);assert.equal(reserved(c),0n);assert.equal(total(c),total(a));
+ const d=withdrawPool(c,liquidity(c).available);assert.equal(liquidity(d).shares,0n);assert.equal(total(d),total(a));
+});
+test('session round trip retains open positions, automatic KO, history, LP shares, ticks and next ID',()=>{
+ const a=fundPool(fresh(),10n*SOL);const b=move(enter(a,'short'),'CLAUDIA',100);const c=enter(b,'long',10);
+ const session={ledger:c,external:{},ticks:{CLAUDIA:41},symbol:'CLAUDIA'};
+ assert.deepEqual(decodeSession(encodeSession(session)),session);assert.equal(c.history[0].reason,'KO');assert.equal(c.positions[0].id,'DEMO-2');assert.equal(total(c),total(a));
+ const restored=decodeSession(encodeSession(session));const d=close(restored.ledger,restored.ledger.positions[0].id);assert.equal(d.history.length,2);assert.equal(d.nextId,3);
+});
+test('saved-account decoder rejects truncated marks, invalid versions and duplicated position IDs',()=>{
+ const a=enter(fresh()),s={ledger:a,external:{},ticks:{},symbol:'CLAUDIA'};
+ assert.throws(()=>decodeSession('not-json'));assert.throws(()=>decodeSession(encodeSession(s).replace('"version":1','"version":2')));
+ const bad={...a,marks:{...a.marks}};delete bad.marks.NIO;assert.throws(()=>decodeSession(encodeSession({...s,ledger:bad})));
+ assert.throws(()=>decodeSession(encodeSession({...s,ledger:{...a,positions:[a.positions[0],a.positions[0]]}})));
+});
+test('replay aggregation preserves open/high/low/close, volume and aligned time buckets',()=>{
+ const sample=[[1,3,.5,2,4],[2,4,1,3,5],[3,3.5,2,2.5,6],[2.5,5,2,4,7]];
+ const result=aggregateReplay(sample,0,'15m');assert.deepEqual(result,[{time:1440000000,open:1,high:4,low:.5,close:2.5,volume:15},{time:1440000900,open:2.5,high:5,low:2,close:4,volume:7}]);
+ const seeded=seedReplay(.0002);assert.equal(seeded.length,REPLAY_BARS);assert.equal(seeded.at(-1)[3],.0002);
+ for(const [interval,count] of [['5m',1440],['15m',480],['1h',120],['4h',30]]){const rows=aggregateReplay(seeded,0,interval);assert.equal(rows.length,count);assert.equal(rows.at(-1).close,.0002);assert.ok(rows.every(r=>r.low>0&&r.high>=Math.max(r.open,r.close)));}
+ const shifted=aggregateReplay(seeded,48,'4h');assert.equal(shifted[0].time,1440014400);
+});
+test('reference fallback accepts exact SOL pair, rejects unrelated pair and does not use FDV as cap',()=>{
+ const mint=savedReferenceMints[0],pool=savedReferenceMints[1],base={chainId:'solana',dexId:'pumpswap',pairAddress:pool,baseToken:{address:mint,symbol:'CLAUDIA',name:'Claudia'},quoteToken:{address:WSOL},priceNative:'0.0002',liquidity:{usd:50000},fdv:900000,info:{imageUrl:'https://cdn.dexscreener.com/test.png'}};
+ const [r]=normalizeDexReferences([base],[mint]);assert.equal(r.marketCapUsd,null);assert.equal(r.mark,'200000000000000');assert.equal(r.imageUrl,base.info.imageUrl);
+ assert.deepEqual(normalizeDexReferences([{...base,quoteToken:{address:pool}}],[mint]),[]);
+ assert.equal(enrichMarketCaps([r],[{...base,marketCap:12345}])[0].marketCapUsd,12345);assert.equal(enrichReferenceImages([{...r,imageUrl:undefined}],[base])[0].imageUrl,base.info.imageUrl);
+ const [invalid]=normalizeDexReferences([{...base,info:{imageUrl:'https://untrusted.example/image.png'}}],[mint]);assert.equal(invalid.imageUrl,undefined);
+});
+test('existing side-independent replay and automatic settlement still conserve total capital',()=>{
+ const a=fresh();let long=enter(a),short=enter(a,'short');for(let i=0;i<30;i++){long=advanceDemo(long,[{market:'CLAUDIA',tick:i}]);short=advanceDemo(short,[{market:'CLAUDIA',tick:i}]);assert.equal(long.marks.CLAUDIA,short.marks.CLAUDIA);assert.equal(total(long),total(a));assert.equal(total(short),total(a));}assert.equal(long.history[0].reason,'CAP');assert.equal(short.history[0].reason,'KO');assert.equal(reserved(long),0n);assert.equal(reserved(short),0n);
+});
