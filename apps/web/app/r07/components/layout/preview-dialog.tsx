@@ -1,7 +1,8 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 export type DialogContent = {
   title: string;
+  extra?: ReactNode;
   market?: string;
   description: string;
   rows?: readonly (readonly [string, string])[];
@@ -64,6 +65,7 @@ export function PreviewDialog({
           </div>
         ))}
       </div>
+      {content?.extra}
       {content?.details && <details key={`details:${content.title}`} className="review-advanced">
         <summary>Fees &amp; execution details</summary>
         {content.details.map(([label, value]) => <div className="row between" key={label}><span>{label}</span><b>{value}</b></div>)}
