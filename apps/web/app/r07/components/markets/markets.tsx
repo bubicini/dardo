@@ -7,6 +7,7 @@ import {
   type PreviewMarket,
 } from "../../preview/fixtures";
 import { TokenIcon } from "../brand/token-icon";
+import "../product-story.css";
 
 export function Markets({
   active,
@@ -28,19 +29,19 @@ export function Markets({
   return (
     <section
       id="markets"
-      className={`view wide editorial-page${active ? " show" : ""}`}
+      className={`view wide editorial-page markets-editorial${active ? " show" : ""}`}
     >
       <div className="page-hero">
         <DotMatrix active={active} />
         <div className="eyebrow">DISCOVER</div>
         <h1>
-          Discover the <span className="green">long tail.</span>
+          Find your <span className="green">next move.</span>
         </h1>
-        <p>Browse SOL-denominated markets and compare their reference data. Discovery alone does not authorize execution.</p>
+        <p>Discover markets. Find your edge.</p>
       </div>
       <div className="section-line row between">
         <div>
-          <h2>Markets</h2>
+          <h2>Markets</h2><span className="market-count" title="Listed markets; observation does not authorize execution">{markets.length} markets</span>
         </div>
         <div className="search market-search">
           <span className="muted">⌕</span>
@@ -59,7 +60,7 @@ export function Markets({
             <tr>
               <th>Market</th>
               <th>{liveMarketCap ? "Market cap · USD" : "Mark · SOL"}</th>
-              {liveMarketCap && <><th>Price · SOL</th><th>24h volume</th><th>Liquidity</th><th>Pool age</th></>}
+              {liveMarketCap && <><th>Price · SOL</th><th title="~ means partial indexed coverage">24h volume</th><th title="Reference pool liquidity, not executable depth">Liquidity</th><th>Pool age</th></>}
               <th>24h change</th>
               <th>Max leverage</th>
               <th>Market type</th>
@@ -94,24 +95,9 @@ export function Markets({
             ))}
           </tbody>
         </table>
-        {liveMarketCap && <p className="muted tiny market-data-note">~ Indexed volume is partial. — Data not verified or unavailable.</p>}
         <p id="noMarket" className="muted" hidden={visibleMarkets.length > 0}>
           No markets match your search.
         </p>
-      </div>
-      <div className="page-note">
-        <div>
-          <span className="index">MARKET ADMISSION</span>
-          <h3>Liquidity comes first.</h3>
-          <p>Market observation is separate from execution admission. Price integrity, market risk and funded capacity determine live eligibility.</p>
-        </div>
-        <button
-          data-go="risk"
-          onClick={() => navigate("risk")}
-          className="text-button"
-        >
-          See admission rules →
-        </button>
       </div>
     </section>
   );
