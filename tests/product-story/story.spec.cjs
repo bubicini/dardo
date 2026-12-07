@@ -22,7 +22,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   if(!u.pathname.startsWith("/api/"))return route.continue();
   if(u.pathname==="/api/waitlist"&&req.method()==="POST"){expect(req.postDataJSON().consent).toBe(true);return route.fulfill({json:{ok:true}});}
   if(req.method()!=="GET"){writes.push(u.pathname);return route.fulfill({status:403,json:{error:"offline"}});}
-  if(u.pathname==="/api/alpha/catalog")return route.fulfill({json:{source:"GeckoTerminal",markets:[{...fixture,imageUrl:undefined},{...fixture,mint:A,pool:A,symbol:"NO_CAP",marketCapUsd:null,imageUrl:undefined}],pages:1,requestedPages:5,retrievedAt:new Date().toISOString(),executionAuthorized:false}});
+  if(u.pathname==="/api/alpha/catalog")return route.fulfill({json:{source:"GeckoTerminal",markets:[fixture,{...fixture,mint:A,pool:A,symbol:"NO_CAP",marketCapUsd:null,imageUrl:undefined}],pages:1,requestedPages:5,retrievedAt:new Date().toISOString(),executionAuthorized:false}});
   if(u.pathname==="/api/alpha/reference"){selected.push(u.searchParams.get("mint"));return route.fulfill({json:{source:"GeckoTerminal",mint:C,market:fixture,retrievedAt:new Date().toISOString(),executionAuthorized:false}});}
   if(u.pathname==="/api/terminal"&&u.searchParams.has("markets"))return route.fulfill({json:{mints:[A]}});
   if(u.pathname==="/api/market-data"){
@@ -77,6 +77,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  await expect(markets.locator("h1")).toContainText("Find your");
  await expect(markets.locator(".page-hero > .eyebrow")).toHaveCount(0);
  const headerStyle=async(root)=>root.locator(".page-hero").evaluate(el=>{const s=getComputedStyle(el),h=getComputedStyle(el.querySelector("h1"));return [s.minHeight,s.paddingTop,s.paddingBottom,h.fontSize,h.lineHeight];});
+ const marketsHeader=await headerStyle(markets);
  await expect(markets.getByRole("button",{name:"Refresh",exact:true})).toHaveCount(0);
  await expect(markets.locator(".market-data-note")).toHaveCount(0);
  await expect(markets.locator(".section-line .market-count")).toHaveCount(0);
@@ -91,6 +92,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  await expect(pool.locator(".page-hero .matrix-field")).toHaveCount(0);
  await expect(pool.locator(".page-hero > .d9-eyebrow")).toHaveCount(0);
  const commonHeader=await headerStyle(pool);
+ if(alpha)expect(marketsHeader).toEqual(commonHeader);
  await expect(pool.locator(".d12-pool-info")).not.toContainText("Virtual capital · No deposits");
  await expect(pool.locator(".d11-engine h3")).toHaveText("Hybrid Liquidity Engine.");
  if(alpha){const community=pool.locator("#r17-community-pools");await expect(community).toBeVisible();await community.getByRole("textbox",{name:"Community token amount"}).fill("100");await community.getByRole("button",{name:/Preview contribution/}).click();await expect(community.getByRole("status")).toContainText("No tokens transferred");await expect(community.locator(".r17-community-value").last()).toContainText("100");}
@@ -133,7 +135,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   await expect(risk.getByText("Under the hood",{exact:true})).toHaveCount(0);
   await expect(price.locator(".r13-card-copy .r15-static-detail")).toBeVisible();
   await expect(risk.locator("#execution .r13-feature-copy .r15-static-detail")).toBeVisible();
-  await expect(risk.locator("#lp-incentives")).toContainText("50/50");await expect(risk.locator("#makers")).toBeVisible();await expect(risk.locator("#dardo-token")).toContainText("no token is required to trade");await expect(risk.locator("#community-pools")).toBeVisible();
+  await expect(risk.locator("#lp-incentives")).toContainText("50/50");await expect(risk.locator("#makers")).toBeVisible();await expect(risk.locator("#dardo-token")).toContainText("no token is required to trade");await expect(risk.locator("#community-pools")).toBeVisible();await expect(risk.locator("#dardo-token .r17-float-coin")).toHaveCount(0);
   expect(await price.locator(".r15-static-detail p").first().evaluate(el=>getComputedStyle(el).fontSize)).toBe("13px");
   expect(await risk.locator("#discover").evaluate(el=>getComputedStyle(el).backgroundColor)).toBe("rgb(245, 245, 245)");
   expect(await risk.locator("#leverage").evaluate(el=>!!(el.compareDocumentPosition(document.querySelector("#execution")) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);

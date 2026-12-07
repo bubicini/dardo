@@ -169,3 +169,5 @@
 .alpha-shell .r17-ticket .hybrid-open{min-height:50px;border-radius:9px}
 @media(max-width:1100px){.alpha-shell .market-header .live-market-stats .stat{padding:0 7px}.alpha-shell .market-header .live-market-stats{row-gap:12px}}
 @media(max-width:760px){.alpha-shell .market-header .live-market-stats .stat{padding:0 8px}}
+
+.r07 #dialog.r18-signup-dialog{width:min(420px,calc(100vw - 28px))}.r07 #dialog.r18-signup-dialog #dialogText,.r07 #dialog.r18-signup-dialog #dialogSummary{display:none}.r07 #dialog.r18-signup-dialog .r17-waitlist{margin:0;padding:0;border:0;background:transparent}.r07 #dialog.r18-signup-dialog .r17-waitlist form{margin:0}.r07 #dialog.r18-signup-dialog .r17-waitlist button.primary{width:100%}
