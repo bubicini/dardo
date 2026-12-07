@@ -1,0 +1,1 @@
+export function hybridPollPlan(input:{visible:boolean;inFlight:boolean;actionInFlight:boolean;unresolved:boolean;force:boolean;now:number;inventoryAt:number}):{kind:"idle"}|{kind:"wait";delayMs:number}|{kind:"read"};
