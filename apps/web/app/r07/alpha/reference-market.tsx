@@ -19,7 +19,7 @@ function validCatalog(d:Catalog){return d?.source==="GeckoTerminal"&&Array.isArr
 export function useReferenceCatalog(active:boolean){
  const [catalog,setCatalog]=useState<Catalog|null>(null),[status,setStatus]=useState(""),[revision,setRevision]=useState(0);
  const latest=useRef<Catalog|null>(null);
- useEffect(()=>{if(!active)return;const refresh=()=>{if(!document.hidden&&(!latest.current||Date.now()-Date.parse(latest.current.retrievedAt)>=180000))setRevision(n=>n+1);};const timer=window.setInterval(refresh,195000);document.addEventListener("visibilitychange",refresh);return()=>{window.clearInterval(timer);document.removeEventListener("visibilitychange",refresh);};},[active]);
+ useEffect(()=>{if(!active)return;const refresh=()=>{if(!document.hidden&&(!latest.current||Date.now()-Date.parse(latest.current.retrievedAt)>=180000))setRevision(n=>n+1);};const timer=window.setInterval(refresh,195000+Math.floor(Math.random()*15000));document.addEventListener("visibilitychange",refresh);return()=>{window.clearInterval(timer);document.removeEventListener("visibilitychange",refresh);};},[active]);
  useEffect(()=>{
   if(!active)return;
   try{if(!latest.current){const raw=localStorage.getItem(CATALOG_KEY);if(raw){const d=JSON.parse(raw) as Catalog;if(validCatalog(d)&&Date.now()-Date.parse(d.retrievedAt)<86400000){latest.current=d;setCatalog(d);}}}}catch{}

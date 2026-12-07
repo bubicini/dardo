@@ -174,7 +174,7 @@ export function AlphaShell(){
       const markets=[...new Set([symbol,...before.positions.map(p=>p.market)])];
       const moves=markets.map(market=>({market,tick:ticks.current[market]??(market==="CLAUDIA"?0:Array.from(market).reduce((sum,ch)=>sum+ch.charCodeAt(0),0)%72)}));
       try{
-        const after=moves.reduce((state,{market,tick})=>move(state,market,Math.sign(replayStep(market,tick))*Math.max(1,Math.round(Math.abs(replayStep(market,tick))*.45))),before);
+        const after=moves.reduce((state,{market,tick})=>{const step=replayStep(market,tick);return move(state,market,Math.sign(step)*Math.max(1,Math.round(Math.abs(step)*.45)));},before);
         for(const {market,tick} of moves)ticks.current[market]=tick+1;
         commit(after);
         const newBars=new Set(markets.filter(m=>(barTicks.current[m]??0)%REPLAY_TICKS_PER_BAR===0));
