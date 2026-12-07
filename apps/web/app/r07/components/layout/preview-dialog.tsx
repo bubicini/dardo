@@ -3,6 +3,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 export type DialogContent = {
   title: string;
   extra?: ReactNode;
+  appearance?: "account";
   market?: string;
   description: string;
   rows?: readonly (readonly [string, string])[];
@@ -39,7 +40,7 @@ export function PreviewDialog({
   return (
     <dialog
       id="dialog"
-      className={content?.actions ? "wallet-chooser" : content?.compact ? "compact-review" : undefined}
+      className={content?.appearance==="account" ? "editorial-account" : content?.actions ? "wallet-chooser" : content?.compact ? "compact-review" : undefined}
       ref={ref}
       data-trade-side={direction}
       aria-labelledby="dialogTitle"
@@ -48,6 +49,7 @@ export function PreviewDialog({
       onCancel={(event) => { if (content?.busy) event.preventDefault(); }}
     >
       {direction && <div className="review-market"><span>{content?.market ?? "TROLL / SOL"}</span><span>Devnet</span></div>}
+      {content?.appearance==="account"&&<button type="button" className="account-close" aria-label="Close account" onClick={onClose}>×</button>}
       <h2 id="dialogTitle">{content?.title}</h2>
       <p className="muted" id="dialogText">
         {content?.description}
@@ -102,7 +104,7 @@ export function PreviewDialog({
             <button type="button" className="primary" disabled={content.confirmDisabled} onClick={content.onConfirm}>{content.confirmLabel}</button>
           </div>
         </form>
-      ) : (
+      ) : content?.appearance==="account" ? null : (
         <form method="dialog">
           <button className="primary">Got it</button>
         </form>
