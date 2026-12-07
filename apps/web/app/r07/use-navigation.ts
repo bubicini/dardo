@@ -21,7 +21,7 @@ export function useNavigation() {
 
   function navigate(next: View) {
     setView(next);
-    history.replaceState(null, "", `#${next}`);
+    history.replaceState(null, "", `#${next === "vaults" ? "pool" : next}`);
     window.scrollTo(0, 0);
     requestAnimationFrame(() => window.scrollTo(0, 0));
   }
