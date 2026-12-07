@@ -110,7 +110,7 @@ export function AlphaShell(){
     commit(fresh(capital));setCharts(initialCharts());setExternal({});setSymbol("CLAUDIA");setChartMode("scenario");setNotice("Capital updated.");setDialog(null);
   }
   function account(){
-    setDialog({title:"Account",appearance:"account",description:"Manage your virtual capital.",rows:[["Available",money(current.current.balance)],["Open positions",String(current.current.positions.length)]],extra:<DemoCapitalForm initial={money(current.current.balance).replace(" SOL","")} onConfigure={resetCapital} disabled={current.current.positions.length>0}/>});
+    setDialog({title:"Account",appearance:"account",description:"Manage your virtual capital.",rows:[["Available",money(current.current.balance)],["Open positions",String(current.current.positions.length)]],extra:<DemoCapitalForm initial={(current.current.balance/SOL).toString()+"."+(current.current.balance%SOL).toString().padStart(9,"0")} onConfigure={resetCapital} disabled={current.current.positions.length>0}/>});
   }
   const chart={active:view==="trade",market:{...scenario,price:price(ledger.marks[symbol])},candles:charts[symbol],depthRows:previewDepth,onRisk:()=>navigate("risk")};
   const reserve=reserved(ledger),utilization=ledger.vault>0n?Number(reserve*10000n/ledger.vault)/100:0;
