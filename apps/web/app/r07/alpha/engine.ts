@@ -11,7 +11,7 @@ const min=(...v:bigint[])=>v.reduce((a,b)=>a<b?a:b);
 const requireOk=(v:unknown,m:string)=>{if(!v)throw Error(m);};
 export type Position={id:string;market:string;side:Side;margin:bigint;leverage:number;entry:bigint;reserve:bigint;notional:bigint;openFee:bigint};
 export type History={position:Position;mark:bigint;net:bigint;payout:bigint;reason:'KO'|'CAP'|'VOLUNTARY'};
-export type Ledger={balance:bigint;vault:bigint;fees:bigint;marks:Record<string,bigint>;positions:Position[];history:History[];nextId:number;revision:number;sandbox?:true};
+export type Ledger={balance:bigint;vault:bigint;fees:bigint;marks:Record<string,bigint>;positions:Position[];history:History[];nextId:number;revision:number;sandbox?:true;lpShares?:bigint;poolShares?:bigint};
 export function initialLedger(marks:Record<string,bigint>,virtualCapital?:bigint):Ledger{
  requireOk(Object.keys(marks).length>0&&Object.values(marks).every(m=>m>0n&&m<=PRICE_MAX),'Invalid market marks');
  if(virtualCapital!==undefined){
@@ -53,7 +53,7 @@ export function close(s:Ledger,id:string):Ledger{
  const p=s.positions.find(p=>p.id===id);if(!p)throw Error('Position already settled');const q=value(s,p);
  const reason=q.reason;if(reason!=='KO'&&reason!=='CAP'&&reason!=='VOLUNTARY')throw Error('Unknown settlement reason');
  const h:History={position:p,mark:s.marks[p.market],net:q.payout-p.margin-p.openFee,payout:q.payout,reason};
- return {...s,balance:s.balance+q.payout,vault:s.vault-q.pnl,fees:s.fees+q.closeFee,positions:s.positions.filter(p=>p.id!==id),history:[h,...s.history].slice(0,100),revision:s.revision+1};
+ return {...s,balance:s.balance+q.payout,vault:s.vault-q.pnl,fees:s.fees+q.closeFee,positions:s.positions.filter(p=>p.id!==id),history:[h,...s.history].slice(0,1000),revision:s.revision+1};
 }
 export function move(s:Ledger,market:string,bps:number):Ledger{
  requireOk(Object.hasOwn(s.marks,market)&&Number.isInteger(bps)&&Math.abs(bps)<=1000&&bps!==0,'Invalid replay step');
@@ -74,4 +74,28 @@ export function advanceDemo(s:Ledger,marketTicks:readonly {market:string;tick:nu
  let next=s;
  for(const {market,tick} of marketTicks)next=move(next,market,demoMoveBps(tick));
  return next;
+}
+
+// Local Alpha LP model. Initial virtual backing belongs to seed shares;
+// user deposits acquire proportional shares, rather than minting a fixed SOL claim.
+export function liquidity(s:Ledger){
+ const supply=s.poolShares??s.vault,shares=s.lpShares??0n;
+ const equity=supply>0n?shares*s.vault/supply:0n;
+ const available=s.positions.length?0n:min(equity,s.vault>MIN_VAULT?s.vault-MIN_VAULT:0n);
+ return {supply,shares,equity,available};
+}
+export function fundPool(s:Ledger,amount:bigint):Ledger{
+ requireOk(s.sandbox&&s.positions.length===0,"Close open positions before adjusting liquidity");
+ requireOk(amount>=SANDBOX_MIN_MARGIN&&amount<=s.balance,"Insufficient available virtual SOL");
+ const {supply,shares}=liquidity(s),minted=amount*supply/s.vault;
+ requireOk(minted>0n,"Deposit too small");
+ return {...s,balance:s.balance-amount,vault:s.vault+amount,poolShares:supply+minted,lpShares:shares+minted,revision:s.revision+1};
+}
+export function withdrawPool(s:Ledger,amount:bigint):Ledger{
+ const {supply,shares,available}=liquidity(s);
+ requireOk(s.sandbox&&s.positions.length===0,"Close open positions before adjusting liquidity");
+ requireOk(amount>0n&&amount<=available,"Amount exceeds withdrawable liquidity");
+ const burned=(amount*supply+s.vault-1n)/s.vault;
+ requireOk(burned<=shares&&burned<supply,"Invalid share redemption");
+ return {...s,balance:s.balance+amount,vault:s.vault-amount,poolShares:supply-burned,lpShares:shares-burned,revision:s.revision+1};
 }
