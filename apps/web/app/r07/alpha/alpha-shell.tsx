@@ -13,7 +13,8 @@ import { previewCandles, previewDepth, type Candle, type PreviewMarket } from ".
 import { type Side, type PreviewQuote } from "../preview/quote";
 import { ReferenceChart, useReferenceCatalog, useSelectedReference, referenceUsd, referenceAge } from "./reference-market";
 import { compareReferenceMarketCap, type ReferenceMarket } from "./reference-data";
-import { initialLedger, prepare, open, close, advanceDemo, value, reserved, gross, price, money, parseMargin, maxMargin, MAX_DEMO_CAPITAL, SANDBOX_MIN_MARGIN, SOL, type Ledger, type Prepared } from "./engine";
+import { initialLedger, prepare, open, close, advanceDemo, value, reserved, gross, price, money, parseMargin, maxMargin, liquidity, fundPool, withdrawPool, MAX_DEMO_CAPITAL, SANDBOX_MIN_MARGIN, SOL, type Ledger, type Prepared } from "./engine";
+import {SESSION_KEY,encodeSession,decodeSession} from "./session";
 import "../r07.css";
 import "./alpha.css";
 
@@ -46,32 +47,72 @@ export function AlphaShell(){
   const [symbol,setSymbol]=useState<string>("CLAUDIA"),[side,setSide]=useState<Side>("long");
   const [margin,setMargin]=useState("0.05"),[leverage,setLeverage]=useState(100);
   const [dialog,setDialog]=useState<DialogContent|null>(null);
-  const [notice,setNotice]=useState("");
-  useEffect(()=>{if(!notice)return;const id=setTimeout(()=>setNotice(""),10000);return()=>clearTimeout(id);},[notice]);
+  const [ready,setReady]=useState(false),[storageWarning,setStorageWarning]=useState("");
+  const savedRaw=useRef<string|null>(null),storageBlocked=useRef(false);
+  const [notices,setNotices]=useState<{id:number;title:string;detail?:string;tone:"success"|"error"|"neutral"}[]>([]),noticeId=useRef(0);
+  function notify(title:string,detail?:string,tone:"success"|"error"|"neutral"="neutral"){const id=++noticeId.current;setNotices(prev=>[...prev.slice(-4),{id,title,detail,tone}]);}
+  function dismiss(id:number){setNotices(prev=>prev.filter(n=>n.id!==id));}
+  function setNotice(title:string){notify(title);}
+  useEffect(()=>{
+    try{
+      const raw=localStorage.getItem(SESSION_KEY);savedRaw.current=raw;
+      if(raw){
+        const restored=decodeSession(raw);
+        current.current=restored.ledger;setLedger(restored.ledger);setExternal(restored.external);
+        ticks.current=restored.ticks;setSymbol(restored.symbol);
+        setCharts(Object.fromEntries(marketsAt(restored.ledger.marks,restored.external).map(m=>[m.scenarioKey,previewCandles(m)])));
+      }
+    }catch{storageBlocked.current=true;setStorageWarning("Saved account could not be read. Local saving is disabled; existing data was not overwritten.");}
+    setReady(true);
+    function changed(event:StorageEvent){if(event.key===SESSION_KEY&&event.newValue!==savedRaw.current){storageBlocked.current=true;setRunning(false);setStorageWarning("Account changed in another tab. Reload this tab before continuing.");}}
+    window.addEventListener("storage",changed);return()=>window.removeEventListener("storage",changed);
+  },[]);
+  useEffect(()=>{
+    if(!ready||storageBlocked.current)return;
+    try{
+      if(localStorage.getItem(SESSION_KEY)!==savedRaw.current){storageBlocked.current=true;setRunning(false);setStorageWarning("Account changed in another tab. Reload before continuing.");return;}
+      const raw=encodeSession({ledger,external,ticks:ticks.current,symbol});localStorage.setItem(SESSION_KEY,raw);savedRaw.current=raw;
+    }catch{storageBlocked.current=true;setStorageWarning("Browser storage unavailable. Changes in this session will not be saved.");}
+  },[ready,ledger,external,symbol]);
   const {catalog,status}=useReferenceCatalog(view==="trade"||view==="markets");
   const scenarios=useMemo(()=>marketsAt(ledger.marks,external),[ledger.marks,external]),scenario=scenarios.find(m=>m.scenarioKey===symbol)!;
   const catalogReference=catalog?.markets.find(m=>m.mint===scenario.mint);
-  const savedReference=useSelectedReference(scenario.mint??"",view==="trade"&&!catalogReference);
+  const savedReference=useSelectedReference(scenario.mint??"",view==="trade"&&(!catalogReference||!catalogReference.imageUrl||catalogReference.marketCapUsd===null));
+  useEffect(()=>{
+    const ref=catalogReference??savedReference?.market;
+    if(!ready||!ref||ref.mint!==scenario.mint)return;
+    setExternal(old=>{const prev=old[symbol];const next={...ref,imageUrl:ref.imageUrl??savedReference?.market.imageUrl??prev?.imageUrl,marketCapUsd:ref.marketCapUsd??savedReference?.market.marketCapUsd??prev?.marketCapUsd??null};return JSON.stringify(prev)===JSON.stringify(next)?old:{...old,[symbol]:next};});
+  },[ready,symbol,catalogReference,savedReference,scenario.mint]);
   const rows=useMemo(()=>{
     const byMint=new Map<string,PreviewMarket>();
     const source=[...(catalog?.markets??[])];
-    for(const r of Object.values(external))if(!source.some(m=>m.mint===r.mint))source.push(r);
-    if(savedReference&&!source.some(r=>r.mint===savedReference.market.mint))source.push(savedReference.market);
+    for(const r of Object.values(external)){const i=source.findIndex(m=>m.mint===r.mint);if(i<0)source.push(r);else source[i]={...source[i],imageUrl:source[i].imageUrl??r.imageUrl,marketCapUsd:source[i].marketCapUsd??r.marketCapUsd};}
+    if(savedReference){const r=savedReference.market,i=source.findIndex(m=>m.mint===r.mint);if(i<0)source.push(r);else source[i]={...source[i],imageUrl:source[i].imageUrl??r.imageUrl,marketCapUsd:source[i].marketCapUsd??r.marketCapUsd};}
     for(const r of source.sort(compareReferenceMarketCap))byMint.set(r.mint,{mint:r.mint,symbol:r.symbol,name:r.name,imageUrl:r.imageUrl,price:referenceUsd(r.marketCapUsd),marketCapSource:r.marketCapUsd===null?undefined:r.marketCapSource??"GeckoTerminal",unitPrice:price(BigInt(r.mark)),volume24h:referenceUsd(r.volumeUsd),liquidity:referenceUsd(r.liquidityUsd),poolAge:referenceAge(r.poolCreatedAt,r.mint===savedReference?.market.mint&&!catalog?.markets.some(m=>m.mint===r.mint)?savedReference?.retrievedAt:catalog?.retrievedAt),change:r.changePct===null?"—":(r.changePct>=0?"+":"")+r.changePct.toFixed(2)+"%",max:100,watch:false,color:""});
     for(const m of marketsAt(initialMarks))if(m.mint&&!byMint.has(m.mint))byMint.set(m.mint,{...m,price:"—",unitPrice:"—",poolAge:"—",liquidity:"—",volume24h:"—"});
     return [...byMint.values()];
   },[catalog,external,savedReference]);
+  const marketRows=rows.filter(m=>catalog?.markets.some(r=>r.mint===m.mint));
   const market={...scenario,...(rows.find(m=>m.mint===scenario.mint)??{}),scenarioKey:scenario.scenarioKey};
   const displayMarket=(key:string)=>scenarios.find(m=>m.scenarioKey===key)?.symbol??key;
   const marketStats={price:price(ledger.marks[symbol]),age:market.poolAge??"—",volume:market.volume24h??"—",volumePartial:false,liquidity:market.liquidity??"—"};
   let prepared:Prepared|null=null,problem="";
-  try{prepared=prepare(ledger,symbol,side,parseMargin(margin),leverage);}catch(e){problem=message(e);}
+  try{if(ready)prepared=prepare(ledger,symbol,side,parseMargin(margin),leverage);}catch(e){problem=message(e);}
   const q=prepared;
   const quote:PreviewQuote=q?{disabled:false,action:`Open ${side==="long"?"Long":"Short"}`,notional:money(q.notional),liquidation:price(q.liquidation),capPrice:q.capPrice>0n?price(q.capPrice):"Not reachable",loss:money(q.margin+q.openFee),profit:money(q.reserve),fee:money(q.openFee).replace(" SOL","")+" / "+money(q.closeFee),totalFee:money(q.openFee+q.closeFee)}:{disabled:true,action:problem||"Enter valid margin",notional:"—",liquidation:"—",capPrice:"—",loss:"—",profit:"—",fee:"—",totalFee:"—"};
   function commit(s:Ledger){current.current=s;setLedger(s);}
+  function announceSettlement(h:Ledger["history"][number]){
+    notify(h.reason==="KO"?"Position liquidated":h.reason==="CAP"?"Profit limit reached":"Position closed",displayMarket(h.position.market)+" · "+h.position.side.toUpperCase()+" "+h.position.leverage+"× · "+signed(h.net),h.net>=0n?"success":"error");
+  }
   function apply(run:(s:Ledger)=>Ledger,success:string){
-    try{commit(run(current.current));setNotice(success);setDialog(null);}
-    catch(e){setNotice(message(e));setDialog({title:"Review required",description:message(e)});}
+    if(!ready)return;
+    try{const before=current.current,after=run(before);commit(after);setDialog(null);
+      const opened=after.positions.filter(p=>!before.positions.some(old=>old.id===p.id));
+      const settled=after.history.filter(h=>!before.history.some(old=>old.position.id===h.position.id));
+      for(const p of opened)notify("Position opened",displayMarket(p.market)+" · "+p.side.toUpperCase()+" "+p.leverage+"× · "+money(p.notional),"success");
+      for(const h of settled)announceSettlement(h);
+      if(!opened.length&&!settled.length)notify(success,undefined,"success");
+    }catch(e){notify("Review required",message(e),"error");setDialog({title:"Review required",description:message(e)});}
   }
   function selectMarket(id:string){const r=catalog?.markets.find(m=>m.mint===id);if(r){simulateReference(r);return;}const m=scenarios.find(m=>m.mint===id||m.symbol===id);if(m){setSymbol(m.scenarioKey);setDialog(null);}}
   function simulateReference(r:ReferenceMarket){
@@ -104,7 +145,7 @@ export function AlphaShell(){
   // Browser-local price stream. Freeze reviewed quotes and do not catch up hidden tabs.
   useEffect(()=>{reviewing.current=dialog!==null;},[dialog]);
   useEffect(()=>{
-    if(!running||dialog||view!=="trade")return;
+    if(!ready||!running||dialog||view!=="trade")return;
     const timer=window.setInterval(()=>{
       if(document.hidden||reviewing.current)return;
       const before=current.current;
@@ -125,22 +166,24 @@ export function AlphaShell(){
           return next;
         });
         const settled=after.history.filter(h=>!before.history.some(old=>old.position.id===h.position.id));
-        if(settled.length)setNotice(settled.map(h=>`${h.reason==="KO"?"Liquidated":"Profit limit reached"} · ${signed(h.net)}`).join(" · "));
+        for(const h of settled)announceSettlement(h);
       }catch(e){setRunning(false);setNotice(message(e));}
     },1000);
     return()=>window.clearInterval(timer);
-  },[running,dialog,view,symbol]);
+  },[ready,running,dialog,view,symbol,external]);
   function resetCapital(capital:bigint){
     if(current.current.positions.length)throw Error("Close all demo positions before changing virtual capital.");
-    commit(fresh(capital));ticks.current={};setChartClock({});setCharts(initialCharts());setExternal({});setSymbol("CLAUDIA");setNotice("Capital updated.");setDialog(null);
+    const old=current.current,backing=fresh(capital);
+    commit({...old,balance:capital,...(liquidity(old).shares===0n?{vault:backing.vault,poolShares:backing.vault,lpShares:0n}:{}),revision:old.revision+1});notify("Capital updated","Trade history is preserved.","success");setDialog(null);
   }
   function account(){
     reviewing.current=true;
     setDialog({title:"Account",appearance:"account",description:"Manage your virtual capital.",rows:[["Available",money(current.current.balance)],["Open positions",String(current.current.positions.length)]],extra:<DemoCapitalForm initial={money(current.current.balance).replace(" SOL","")} onConfigure={resetCapital} disabled={current.current.positions.length>0}/>});
   }
   const chart={active:view==="trade",market:{...scenario,price:price(ledger.marks[symbol])},candles:charts[symbol],depthRows:previewDepth,onRisk:()=>navigate("risk")};
+  const lp=liquidity(ledger);
   const reserve=reserved(ledger),utilization=ledger.vault>0n?Number(reserve*10000n/ledger.vault)/100:0;
-  const vault={market:"Shared virtual pool",capital:money(ledger.vault).replace(" SOL",""),reserved:money(reserve),unreserved:money(ledger.vault-reserve),allocationWidth:utilization+"%",utilization:utilization+"%",withdrawable:"—"};
+  const vault={market:"Shared virtual pool",capital:money(ledger.vault).replace(" SOL",""),reserved:money(reserve),unreserved:money(ledger.vault-reserve),allocationWidth:utilization+"%",utilization:utilization+"%",withdrawable:money(lp.available)};
   const history=<div className="scroll"><table className="table"><thead><tr><th>ID</th><th>Market</th><th>Side</th><th>Net PnL</th><th>Payout</th><th>Settlement</th></tr></thead><tbody>{ledger.history.map(h=><tr key={h.position.id}><td>{h.position.id}</td><td>{displayMarket(h.position.market)}</td><td data-side={h.position.side.toUpperCase()}>{h.position.side.toUpperCase()} {h.position.leverage}×</td><td className={h.net>=0n?"green":"red"}>{signed(h.net)}</td><td>{money(h.payout)}</td><td>{h.reason==="KO"?"Liquidated":h.reason==="CAP"?"Profit cap":"Closed"}</td></tr>)}</tbody></table>{!ledger.history.length&&<div className="empty"><b>No settled positions</b></div>}</div>;
   return <div className="r07 r07-live alpha-shell">
     <Header view={view} navigate={navigate} onWallet={account} demo/>
@@ -149,12 +192,14 @@ export function AlphaShell(){
         picker={{active:view==="trade",market,markets:rows,onSelect:selectMarket}} chart={chart}
         nativeChart={<><ReferenceChart key={symbol} active={view==="trade"} scenario={charts[symbol]} simulatedMark={price(ledger.marks[symbol])} clock={chartClock[symbol]??0} running={running} reviewing={!!dialog} onToggle={()=>setRunning(v=>!v)} onRisk={()=>navigate("risk")}/></>}
         positions={{live:{rows:ledger.positions.map(p=>({id:p.id,market:displayMarket(p.market)+" / SOL",side:p.side.toUpperCase(),size:money(p.notional)+" · "+p.leverage+"×",entry:price(p.entry),pnl:signed(value(ledger,p).payout-p.margin-p.openFee),disabled:false,close:()=>closeReview(p.id),actionLabel:"Close"})),empty:"No open positions",history,latestReceipt:<span className="muted tiny">{ledger.history.length} settled</span>}}}
-        ticket={{compactDemo:true,side,margin,available:money(ledger.balance),availableLabel:"Available",leverage,limit:100,quote,onSide:setSide,onMargin:setMargin,onLeverage:setLeverage,onMax:()=>setMargin(money(maxMargin(current.current,symbol,leverage)).replace(" SOL","")),onReview:review,session:"Virtual SOL",walletActions:<><button type="button" className="alpha-capital-control" onClick={account}><span>Capital</span><span>Adjust ↗</span></button>{notice&&<div className="alpha-ticket-note" role="status">{notice}</div>}</>}}/>
+        ticket={{compactDemo:true,side,margin,available:money(ledger.balance),availableLabel:"Available",leverage,limit:100,quote,onSide:setSide,onMargin:setMargin,onLeverage:setLeverage,onMax:()=>setMargin(money(maxMargin(current.current,symbol,leverage)).replace(" SOL","")),onReview:review,session:"Virtual SOL",walletActions:<><button type="button" className="alpha-capital-control" onClick={account}><span>Capital</span><span>Adjust ↗</span></button></>}}/>
       <Landing active={view==="landing"} navigate={navigate} alpha/>
-      <Markets active={view==="markets"} navigate={navigate} markets={rows} liveMarketCap onTrade={id=>{selectMarket(id);navigate("trade");}} tableLabel="Trending markets" referenceMode extra={status&&!catalog?<p className="market-count" role="status">{status.startsWith("Loading")?"Loading markets…":"Reference data unavailable"}</p>:undefined}/>
-      <Vaults active={view==="vaults"} navigate={navigate} example={vault} marketLabel="shared virtual capital" status="Simulation" alpha controls={<div className="row"><button disabled>Deposit liquidity</button><button disabled>Withdraw liquidity</button></div>}/>
+      <Markets active={view==="markets"} navigate={navigate} markets={marketRows} liveMarketCap onTrade={id=>{selectMarket(id);navigate("trade");}} tableLabel="Trending markets" referenceMode extra={status&&!catalog?<p className="market-count" role="status">{status.startsWith("Loading")?"Loading markets…":"Reference data unavailable"}</p>:undefined}/>
+      <Vaults active={view==="vaults"} navigate={navigate} example={vault} marketLabel="shared virtual capital" status="Simulation" alpha controls={<LiquidityControls balance={ledger.balance} equity={lp.equity} available={lp.available} locked={ledger.positions.length>0||!ready} onFund={amount=>apply(s=>fundPool(s,amount),"Liquidity added")} onWithdraw={amount=>apply(s=>withdrawPool(s,amount),"Liquidity withdrawn")}/>}/>
       <Protocol active={view==="risk"} navigate={navigate} alpha diagnostics={<><p>Alpha execution is browser simulation using the Dardo SDK. Market references are from GeckoTerminal with DEX Screener market-cap enrichment. Price movement is synthetic, not an authenticated execution oracle. No current V4 live trading, wallet connection or real funds.</p><p>Compiled V4 execution was tested in LiteSVM at 100× with synthetic prices. The private V4 pilot completed 100× long and short cycles; four user transactions finalized. Experimental and unaudited.</p><a href={explorer} target="_blank" rel="noopener noreferrer">View Devnet program ↗</a></>}/>
     </main>
+    {storageWarning&&<div className="alpha-storage-warning" role="status">{storageWarning}</div>}
+    <div className="alpha-toasts" aria-live="polite">{notices.map(n=><AlphaToast key={n.id} notice={n} dismiss={()=>dismiss(n.id)}/>)}</div>
     <Footer navigate={navigate}/><PreviewDialog content={dialog} onClose={()=>setDialog(null)}/>
   </div>;
 }
@@ -163,9 +208,20 @@ function DemoCapitalForm({initial,onConfigure,disabled}:{initial:string;onConfig
  const [input,setInput]=useState(initial),[error,setError]=useState("");
  return <form className="account-capital-form" onSubmit={event=>{event.preventDefault();try{const amount=parseMargin(input);if(amount<SANDBOX_MIN_MARGIN||amount>MAX_DEMO_CAPITAL)throw Error("Enter 0.00001–1,000,000 virtual SOL.");onConfigure(amount);}catch(e){setError(message(e));}}}>
   <label className="account-amount"><span>Starting capital</span><div><input aria-label="Starting virtual SOL" inputMode="decimal" value={input} disabled={disabled} onChange={event=>{setInput(event.target.value);setError("");}}/><b>SOL</b></div></label>
-  <p className="account-note">Updating capital resets local history and scenarios.</p>
+  <p className="account-note">Updates available virtual SOL. Trade history is kept.</p>
   {disabled&&<p className="tiny muted">Close open positions first.</p>}
   {error&&<p className="tiny red" role="alert">{error}</p>}
   <button type="submit" className="primary" disabled={disabled}>Update capital</button>
  </form>;
+}
+
+function AlphaToast({notice,dismiss}:{notice:{title:string;detail?:string;tone:string};dismiss:()=>void}){
+ const close=useRef(dismiss);close.current=dismiss;
+ useEffect(()=>{const timer=setTimeout(()=>close.current(),10000);return()=>clearTimeout(timer);},[]);
+ return <div className="alpha-toast" data-tone={notice.tone}><span className="alpha-toast-icon" aria-hidden="true">{notice.tone==="success"?"✓":notice.tone==="error"?"!":"·"}</span><div><b>{notice.title}</b>{notice.detail&&<p>{notice.detail}</p>}</div><button type="button" aria-label="Dismiss notification" onClick={dismiss}>×</button></div>;
+}
+function LiquidityControls({balance,equity,available,locked,onFund,onWithdraw}:{balance:bigint;equity:bigint;available:bigint;locked:boolean;onFund:(amount:bigint)=>void;onWithdraw:(amount:bigint)=>void}){
+ const [mode,setMode]=useState<"deposit"|"withdraw">("deposit"),[input,setInput]=useState("1");
+ const limit=mode==="deposit"?balance:available,amount=parseMargin(input);
+ return <div className="alpha-lp-controls"><div className="alpha-lp-equity"><span>Your liquidity</span><strong>{money(equity)}</strong></div><div className="alpha-lp-tabs" role="group" aria-label="Liquidity action"><button type="button" aria-pressed={mode==="deposit"} onClick={()=>setMode("deposit")}>Deposit</button><button type="button" aria-pressed={mode==="withdraw"} onClick={()=>setMode("withdraw")}>Withdraw</button></div><label className="alpha-lp-amount"><span>Amount · SOL</span><input aria-label="Liquidity amount" inputMode="decimal" value={input} onChange={e=>setInput(e.target.value)}/></label><div className="row between tiny muted"><span>Available · {money(limit)}</span><button type="button" onClick={()=>setInput(money(limit).replace(" SOL",""))}>Max</button></div><button type="button" className="primary" disabled={locked||amount<=0n||amount>limit||mode==="deposit"&&amount<SANDBOX_MIN_MARGIN} onClick={()=>mode==="deposit"?onFund(amount):onWithdraw(amount)}>{mode==="deposit"?"Deposit liquidity":"Withdraw liquidity"}</button><small className="muted">{locked?"Close positions to change liquidity.":"Virtual SOL · Proportional pool shares"}</small></div>;
 }
