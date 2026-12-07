@@ -10,7 +10,8 @@ import {nextScopedOracleDelay} from "./v4-cadence.mjs";
 import {mainnetRead,compatibility} from "../market-data/source.mjs";
 import {DLMM} from "../live/meteora-observation.mjs";
 import {readReleaseSourceBatch,DLMM_REVISION} from "../live/release-source-batch.mjs";
-import {helius,requireCluster,signer,pause} from "../live/runtime.mjs";
+import {helius,requireCluster,signer} from "../live/runtime.mjs";
+import {runWorkerPair,waitWorker,keeperOpeningSnapshotAllowed,keeperReadinessRows} from "./worker-supervision.mjs";
 import {parseHybridMultivenueManifest} from "./manifest.mjs";
 import {parseMultivenueOracleApproval,sha256} from "./multivenue-oracle-policy.mjs";
 import {openMultivenueOwnerSubmission} from "./owner-submission.mjs";
@@ -87,7 +88,7 @@ async function main(){
   const ready=createMultivenueReadiness(common);let previousReady="";
   const write=(role,markets)=>{
    const scoped=role==="oracle"?scopeOracleHealth(manifest,oracleApproval,markets):markets;
-   writeMultivenueHealth({...common,role,markets:Date.now()+180000<deadline&&(role!=="oracle"||finiteOpeningReady())?scoped:scoped.map(m=>({...m,ready:false}))});
+   writeMultivenueHealth({...common,role,markets:!abort.signal.aborted&&Date.now()+180000<deadline&&(role!=="oracle"||finiteOpeningReady())?scoped:scoped.map(m=>({...m,ready:false}))});
    const mints=empty.filter(m=>ready(m.mint,m.evidenceHash)).map(m=>m.mint),key=mints.join(",");
    if(key!==previousReady){previousReady=key;log("DARDO_V4_RUNTIME_READINESS",{readyMints:mints,expiresAt:deadline,openingsReady:mints.length>0,devnetOnly:true});}
   };
@@ -103,12 +104,16 @@ async function main(){
    // Aim inside the on-chain 5–10s interval, not exactly at its lower edge.
    // Early source snapshots, pending intents and local denials get an earlier
    // fresh read; publish still checks source timestamp, slot and journal.
-   if(armed())await pause(activeMarkets.length===1?nextScopedOracleDelay(Date.now()-start,results):Math.max(1000,(recovery?2500:6500)-(Date.now()-start)));
+   if(armed())await waitWorker(activeMarkets.length===1?nextScopedOracleDelay(Date.now()-start,results):Math.max(1000,(recovery?2500:6500)-(Date.now()-start)),abort.signal);
   }};
   const runKeeper=async()=>{while(armed()){
    try{
     const report=await keeper.tick({signal:abort.signal}),j=keeper.status();
-    if(report.mint){
+    const openingHealthAllowed=()=>keeperOpeningSnapshotAllowed({now:Date.now(),deadline,journal:j,openingBudgetReady:finiteOpeningReady(),aborted:abort.signal.aborted});
+    // The protective tick always runs under the original lease. These are
+    // additional reads for NEW openings, not part of settlement eligibility.
+    if(report.reconciliation||!openingHealthAllowed())keeperHealth.clear();
+    if(report.mint&&openingHealthAllowed()){
      const m=manifest.markets.find(x=>String(x.mint)===report.mint),p=oracleApproval.markets.find(x=>x.mint===report.mint);
      // The keeper still scans and protects every registered market. Only the
      // extra opening-readiness snapshot is unnecessary for fenced markets.
@@ -118,13 +123,12 @@ async function main(){
       keeperHealth.set(p.mint,{mint:p.mint,evidenceHash:p.evidenceHash,at:Date.now(),ready:s.active&&s.riskV2.entryAllowed===true&&s.riskV2.evidenceHash===p.evidenceHash&&s.walletSol>=10020000n});
      }
     }
-    const rows=empty.map(p=>{const x=keeperHealth.get(p.mint);return {...p,ready:!!x&&x.ready&&Date.now()-x.at<=12000&&!j.pending&&j.budgetLamports-j.reserved>=40000};});
+    const rows=keeperReadinessRows(empty,keeperHealth,Date.now(),openingHealthAllowed());
     write("keeper",rows);log("DARDO_V4_KEEPER_TICK",{report,journal:j});
    }catch{keeperHealth.clear();write("keeper",empty);log("DARDO_V4_KEEPER_BLOCKED",{reason:"keeper-unavailable"});}
-   if(armed())await pause(2000);
+   if(armed())await waitWorker(2000,abort.signal);
   }};
-  try{await Promise.all([runOracle(),runKeeper()]);}
-  finally{write("oracle",empty);write("keeper",empty);}
+  await runWorkerPair({controller:abort,runOracle,runKeeper,clearOracle:()=>write("oracle",empty),clearKeeper:()=>write("keeper",empty)});
   log("DARDO_MULTIVENUE_WORKERS_STOPPED",{oracle:oracle.status(),keeper:keeper.status(),mainnetCalls:calls});
  }finally{keeper?.close();oracle.close();}
 }
