@@ -185,6 +185,15 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   await page.waitForTimeout(2300);
   expect(Math.abs(Number(await surface.getAttribute("data-time-from"))-timeFrom)).toBeLessThan(300);
   expect(Math.abs(Number(await surface.getAttribute("data-time-to"))-timeTo)).toBeLessThan(300);
+  await page.locator("#trade").getByRole("button",{name:"Auto",exact:true}).click();await expect(surface).toHaveAttribute("data-auto-scale","false");
+  await expect.poll(async()=>Number(await surface.getAttribute("data-price-to"))).toBeGreaterThan(0);
+  await page.waitForTimeout(1150);
+  const priceFrom=Number(await surface.getAttribute("data-price-from")),priceTo=Number(await surface.getAttribute("data-price-to"));
+  expect(priceTo).toBeGreaterThan(priceFrom);
+  await page.waitForTimeout(2200);
+  expect(Number(await surface.getAttribute("data-price-from"))).toBeCloseTo(priceFrom,12);
+  expect(Number(await surface.getAttribute("data-price-to"))).toBeCloseTo(priceTo,12);
+  await page.locator("#trade").getByRole("button",{name:"Auto",exact:true}).click();
   await page.locator("#trade").getByRole("button",{name:"Latest",exact:true}).click();await expect(surface).toHaveAttribute("data-following","true");
   await page.locator("#trade").getByRole("button",{name:"Pause",exact:true}).click();
   await page.getByRole("button",{name:"Account",exact:true}).click();

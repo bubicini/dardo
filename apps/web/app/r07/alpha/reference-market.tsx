@@ -42,6 +42,7 @@ export function ReferenceChart({active,scenario,simulatedMark,clock,running,revi
  const mount=useRef<HTMLDivElement>(null),hover=useRef<HTMLOutputElement>(null),view=useRef<View|null>(null);
  const scale=useRef({auto,log});scale.current={auto,log};
  const following=useRef(true),dragging=useRef(false);
+ const [gestureRevision,setGestureRevision]=useState(0);
  const lines=useRef(new Map<string,{line:IPriceLine;price:number;side:Entry["side"]}>());
  const rows=useMemo(()=>aggregateReplay(scenario,clock,interval),[scenario,clock,interval]);
  const hasData=active&&rows.length>0,seriesScope=interval;
@@ -52,7 +53,7 @@ export function ReferenceChart({active,scenario,simulatedMark,clock,running,revi
   const volume=chart.addSeries(HistogramSeries,{priceFormat:{type:"volume"},lastValueVisible:false,priceLineVisible:false,priceScaleId:"replay-volume"});volume.priceScale().applyOptions({scaleMargins:{top:0.82,bottom:0.025}});
   view.current={chart,series,volume};
   chart.subscribeCrosshairMove(e=>{const r=e.seriesData.get(series);if(hover.current)hover.current.textContent=r&&"open" in r?"O "+sol(r.open)+"  H "+sol(r.high)+"  L "+sol(r.low)+"  C "+sol(r.close):"";});
-  const release=()=>{dragging.current=false;};
+  const release=()=>{if(dragging.current){dragging.current=false;setGestureRevision(n=>n+1);}};
   window.addEventListener("pointerup",release);window.addEventListener("pointercancel",release);
   return()=>{window.removeEventListener("pointerup",release);window.removeEventListener("pointercancel",release);dragging.current=false;lines.current.clear();chart.remove();view.current=null;lastScope.current="";lastRows.current=null;};
  },[active]);
@@ -81,7 +82,7 @@ export function ReferenceChart({active,scenario,simulatedMark,clock,running,revi
   }
   lastScope.current=seriesScope;lastRows.current=next;
   if(mount.current){const actual=timeScale.getVisibleLogicalRange(),vertical=priceScale.getVisibleRange();mount.current.dataset.following=String(following.current);if(actual){mount.current.dataset.timeFrom=String(next.first+actual.from*next.unit);mount.current.dataset.timeTo=String(next.first+actual.to*next.unit);}if(vertical){mount.current.dataset.priceFrom=String(vertical.from);mount.current.dataset.priceTo=String(vertical.to);}}
- },[rows,hasData,seriesScope,active]);
+ },[rows,hasData,seriesScope,active,gestureRevision]);
  useEffect(()=>{
   const v=view.current;if(!v)return;
   const wanted=new Map(entries.filter(e=>Number.isFinite(e.price)&&e.price>0).map(e=>[e.id,e]));
@@ -94,7 +95,7 @@ export function ReferenceChart({active,scenario,simulatedMark,clock,running,revi
  function toggleLog(){const p=view.current?.series.priceScale();if(!p)return;p.applyOptions({mode:p.options().mode===PriceScaleMode.Logarithmic?PriceScaleMode.Normal:PriceScaleMode.Logarithmic});syncScale();}
  return <section className="native-chart" aria-label="Animated simulated market chart">
   <div className="row between native-chart-header"><div className="alpha-market-motion" data-running={running&&!reviewing}><i className="dot"/><span>{reviewing?"Review paused":running?"Market replay":"Paused"}</span></div><div className="tabs alpha-replay-intervals" role="group" aria-label="Replay timeframe">{(["5m","15m","1h","4h"] as const).map(i=><button type="button" key={i} className={i===interval?"active":undefined} aria-pressed={i===interval} onClick={()=>setInterval(i)}>{i}</button>)}</div><div className="row native-denomination"><button type="button" aria-pressed={!running} onClick={onToggle}>{running?"Pause":"Resume"}</button><button type="button" onClick={()=>{following.current=true;view.current?.chart.timeScale().scrollToRealTime();if(mount.current)mount.current.dataset.following="true";}}>Latest</button><button type="button" onClick={onRisk}>Risk ↗</button></div></div>
-  <output className="native-ohlc" ref={hover}/><div className="native-chart-body"><div ref={mount} className="native-chart-surface" data-candle-count={hasData?rows.length:0} data-replay-tick={clock} data-interval={interval} data-scale-mode={log?"log":"linear"} data-auto-scale={auto} onPointerDown={()=>{dragging.current=true;following.current=false;}} onWheel={()=>{following.current=false;}} onPointerUp={()=>{dragging.current=false;requestAnimationFrame(syncScale);}} onDoubleClick={()=>requestAnimationFrame(syncScale)}/>{!hasData&&<div className="alpha-chart-overlay muted" role="status">Chart unavailable</div>}<div className="row native-scale-controls native-scale-corner"><button type="button" aria-pressed={log} onClick={toggleLog}>Log</button><button type="button" aria-pressed={auto} onClick={toggleAuto}>Auto</button></div></div>
+  <output className="native-ohlc" ref={hover}/><div className="native-chart-body"><div ref={mount} className="native-chart-surface" data-candle-count={hasData?rows.length:0} data-replay-tick={clock} data-interval={interval} data-scale-mode={log?"log":"linear"} data-auto-scale={auto} onPointerDown={event=>{dragging.current=true;const rect=event.currentTarget.getBoundingClientRect();if(event.clientX<rect.right-(view.current?.series.priceScale().width()??84))following.current=false;}} onWheel={event=>{const rect=event.currentTarget.getBoundingClientRect();if(event.clientX<rect.right-(view.current?.series.priceScale().width()??84))following.current=false;}} onPointerUp={()=>{if(dragging.current){dragging.current=false;setGestureRevision(n=>n+1);}requestAnimationFrame(syncScale);}} onDoubleClick={()=>requestAnimationFrame(syncScale)}/>{!hasData&&<div className="alpha-chart-overlay muted" role="status">Chart unavailable</div>}<div className="row native-scale-controls native-scale-corner"><button type="button" aria-pressed={log} onClick={toggleLog}>Log</button><button type="button" aria-pressed={auto} onClick={toggleAuto}>Auto</button></div></div>
   <div className="chart-footer alpha-chart-caption"><span className="muted">Simulated time · Illustrative volume</span><span className="green">{simulatedMark} SOL</span></div>
  </section>;
 }

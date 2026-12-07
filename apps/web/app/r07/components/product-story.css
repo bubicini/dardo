@@ -505,3 +505,6 @@
 .r07 .product-story .r16-token{justify-items:center;text-align:center;padding:42px 20px}
 .r07 .product-story .r16-token-mark{border:1px solid #364a40;border-radius:50%;width:76px;height:76px;display:grid;place-items:center;color:#00ff8d;font-size:44px;font-weight:600}
 .r07 .product-story .r16-token>strong{font-size:clamp(28px,5vw,52px);letter-spacing:.16em;font-weight:550}
+
+.r07 .product-story .r16-actual-pool{display:flex;flex-direction:column}
+.r07 .product-story .r16-token-mark img{width:44px;height:44px;object-fit:contain}
