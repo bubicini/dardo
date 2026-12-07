@@ -2,7 +2,8 @@
 import {useEffect,useMemo,useRef,useState} from "react";
 import {CandlestickSeries,HistogramSeries,ColorType,PriceScaleMode,LineStyle,createChart,type IPriceLine,type IChartApi,type ISeriesApi,type UTCTimestamp,type Time} from "lightweight-charts";
 import {addressPattern,savedReferenceMints,type ReferenceMarket} from "./reference-data";
-import {aggregateReplay,type ReplayInterval} from "./replay-chart";
+import {aggregateReplay,replayIntervals,type ReplayInterval} from "./replay-chart";
+import {preserveReplayRange,type ReplayWindow} from "./chart-viewport";
 import type {Candle} from "../preview/fixtures";
 
 export const referenceUsd=(n:number|null|undefined)=>n==null||!Number.isFinite(n)?"—":new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",notation:"compact",maximumFractionDigits:2}).format(n);
@@ -40,55 +41,60 @@ export function ReferenceChart({active,scenario,simulatedMark,clock,running,revi
  const [auto,setAuto]=useState(true),[log,setLog]=useState(false),[interval,setInterval]=useState<ReplayInterval>("5m");
  const mount=useRef<HTMLDivElement>(null),hover=useRef<HTMLOutputElement>(null),view=useRef<View|null>(null);
  const scale=useRef({auto,log});scale.current={auto,log};
+ const following=useRef(true),dragging=useRef(false);
  const lines=useRef(new Map<string,{line:IPriceLine;price:number;side:Entry["side"]}>());
  const rows=useMemo(()=>aggregateReplay(scenario,clock,interval),[scenario,clock,interval]);
  const hasData=active&&rows.length>0,seriesScope=interval;
  useEffect(()=>{
   if(!active||!mount.current)return;
-  const chart=createChart(mount.current,{autoSize:true,layout:{background:{type:ColorType.Solid,color:"#060607"},textColor:"#a5aca8",attributionLogo:true,panes:{separatorColor:"#202224",separatorHoverColor:"#202224",enableResize:false}},grid:{vertLines:{color:"#151719"},horzLines:{color:"#151719"}},rightPriceScale:{minimumWidth:84,borderColor:"#242426",autoScale:scale.current.auto,mode:scale.current.log?PriceScaleMode.Logarithmic:PriceScaleMode.Normal,scaleMargins:{top:0.10,bottom:0.23}},timeScale:{minimumHeight:26,timeVisible:true,borderColor:"#242426",rightOffset:4,barSpacing:7,minBarSpacing:2,shiftVisibleRangeOnNewBar:true,tickMarkFormatter:(t:Time)=>typeof t==="number"?("#"+(Math.round((t-syntheticTime)/300)+1)):""},localization:{locale:"en-GB",timeFormatter:(t:Time)=>typeof t==="number"?("Scenario step "+(Math.round((t-syntheticTime)/300)+1)):String(t)}});
+  const chart=createChart(mount.current,{autoSize:true,layout:{background:{type:ColorType.Solid,color:"#060607"},textColor:"#a5aca8",attributionLogo:true,panes:{separatorColor:"#202224",separatorHoverColor:"#202224",enableResize:false}},grid:{vertLines:{color:"#151719"},horzLines:{color:"#151719"}},rightPriceScale:{minimumWidth:84,borderColor:"#242426",autoScale:scale.current.auto,mode:scale.current.log?PriceScaleMode.Logarithmic:PriceScaleMode.Normal,scaleMargins:{top:0.10,bottom:0.23}},timeScale:{minimumHeight:26,timeVisible:true,borderColor:"#242426",rightOffset:4,barSpacing:7,minBarSpacing:2,shiftVisibleRangeOnNewBar:false,tickMarkFormatter:(t:Time)=>typeof t==="number"?("#"+(Math.round((t-syntheticTime)/300)+1)):""},localization:{locale:"en-GB",timeFormatter:(t:Time)=>typeof t==="number"?("Scenario step "+(Math.round((t-syntheticTime)/300)+1)):String(t)}});
   const series=chart.addSeries(CandlestickSeries,{upColor:"#00ff8d",downColor:"#ff676e",borderVisible:false,wickUpColor:"#00ff8d",wickDownColor:"#ff676e",priceFormat:{type:"custom",minMove:1e-12,formatter:sol}});
   const volume=chart.addSeries(HistogramSeries,{priceFormat:{type:"volume"},lastValueVisible:false,priceLineVisible:false,priceScaleId:"replay-volume"});volume.priceScale().applyOptions({scaleMargins:{top:0.82,bottom:0.025}});
   view.current={chart,series,volume};
   chart.subscribeCrosshairMove(e=>{const r=e.seriesData.get(series);if(hover.current)hover.current.textContent=r&&"open" in r?"O "+sol(r.open)+"  H "+sol(r.high)+"  L "+sol(r.low)+"  C "+sol(r.close):"";});
-  return()=>{lines.current.clear();chart.remove();view.current=null;lastScope.current="";lastRows.current=null;};
+  const release=()=>{dragging.current=false;};
+  window.addEventListener("pointerup",release);window.addEventListener("pointercancel",release);
+  return()=>{window.removeEventListener("pointerup",release);window.removeEventListener("pointercancel",release);dragging.current=false;lines.current.clear();chart.remove();view.current=null;lastScope.current="";lastRows.current=null;};
  },[active]);
  const lastScope=useRef("");
- const lastRows=useRef<{first:number;last:number;count:number}|null>(null);
+ const lastRows=useRef<ReplayWindow|null>(null);
  useEffect(()=>{
-  const v=view.current;if(!v)return;
+  const v=view.current;if(!v||dragging.current)return;
   if(!hasData){v.series.setData([]);v.volume.setData([]);lastScope.current="";if(hover.current)hover.current.textContent="";return;}
   if(lastScope.current!==seriesScope&&hover.current)hover.current.textContent="";
-  const range=v.chart.timeScale().getVisibleLogicalRange(),previous=lastRows.current;
-  const first=rows[0].time,last=rows[rows.length-1].time;
-  const follow=!range||!previous||range.to>=previous.count-3;
+  const timeScale=v.chart.timeScale(),priceScale=v.series.priceScale();
+  const range=timeScale.getVisibleLogicalRange(),previous=lastRows.current;
+  const manualPrice=priceScale.options().autoScale?null:priceScale.getVisibleRange();
+  const next={first:rows[0].time,last:rows[rows.length-1].time,count:rows.length,unit:replayIntervals[interval]*300};
   const candle=({time,open,high,low,close}:(typeof rows)[number])=>({time:time as UTCTimestamp,open,high,low,close});
   const bar=(r:(typeof rows)[number])=>({time:r.time as UTCTimestamp,value:r.volume,color:r.close>=r.open?"#008a5466":"#983b4766"});
+  // The bounded replay drops its oldest sample and may change the first aggregate bucket.
+  // Reconcile the full window, then restore native viewports instead of re-fitting the chart.
   v.series.setData(rows.map(candle));v.volume.setData(rows.map(bar));
-  if(lastScope.current!==seriesScope||!range||!previous){
-    const end=rows.length-1+4;v.chart.timeScale().setVisibleLogicalRange({from:Math.max(-3,end-69),to:end});
-  }else if(follow){
-    const end=rows.length-1+4,width=Math.min(range.to-range.from,rows.length+7);
-    v.chart.timeScale().setVisibleLogicalRange({from:end-width,to:end});
+  if(!range||!previous){
+    const end=next.count-1+4;timeScale.setVisibleLogicalRange({from:Math.max(-3,end-69),to:end});
   }else{
-    const unit=rows.length>1?rows[1].time-first:300;
-    const offset=Math.max(0,Math.round((first-previous.first)/unit));
-    v.chart.timeScale().setVisibleLogicalRange({from:range.from-offset,to:range.to-offset});
+    timeScale.setVisibleLogicalRange(preserveReplayRange(range,previous,next,following.current));
   }
-  lastScope.current=seriesScope;lastRows.current={first,last,count:rows.length};
+  if(manualPrice&&Number.isFinite(manualPrice.from)&&Number.isFinite(manualPrice.to)&&manualPrice.to>manualPrice.from){
+    priceScale.setVisibleRange(manualPrice);
+  }
+  lastScope.current=seriesScope;lastRows.current=next;
+  if(mount.current){const actual=timeScale.getVisibleLogicalRange(),vertical=priceScale.getVisibleRange();mount.current.dataset.following=String(following.current);if(actual){mount.current.dataset.timeFrom=String(next.first+actual.from*next.unit);mount.current.dataset.timeTo=String(next.first+actual.to*next.unit);}if(vertical){mount.current.dataset.priceFrom=String(vertical.from);mount.current.dataset.priceTo=String(vertical.to);}}
  },[rows,hasData,seriesScope,active]);
  useEffect(()=>{
   const v=view.current;if(!v)return;
   const wanted=new Map(entries.filter(e=>Number.isFinite(e.price)&&e.price>0).map(e=>[e.id,e]));
   for(const [id,old] of lines.current){const e=wanted.get(id);if(!e||e.price!==old.price||e.side!==old.side){v.series.removePriceLine(old.line);lines.current.delete(id);}}
-  for(const [id,e] of wanted)if(!lines.current.has(id)){const color=e.side==="long"?"#00ff8d":"#ff676e";const line=v.series.createPriceLine({price:e.price,color,lineWidth:1,lineStyle:LineStyle.Dashed,axisLabelVisible:true,title:"Entry · "+e.side.toUpperCase()+" · "+id});lines.current.set(id,{line,price:e.price,side:e.side});}
+  for(const [id,e] of wanted)if(!lines.current.has(id)){const color=e.side==="long"?"#00ff8d":"#ff676e";const line=v.series.createPriceLine({price:e.price,color,lineWidth:1,lineStyle:LineStyle.Dashed,axisLabelVisible:true,title:"Entry"});lines.current.set(id,{line,price:e.price,side:e.side});}
   if(mount.current)mount.current.dataset.entryCount=String(lines.current.size);
  },[active,entries]);
  function syncScale(){const options=view.current?.series.priceScale().options();if(!options)return;setAuto(options.autoScale);setLog(options.mode===PriceScaleMode.Logarithmic);}
  function toggleAuto(){const p=view.current?.series.priceScale();if(!p)return;p.applyOptions({autoScale:!p.options().autoScale});syncScale();}
  function toggleLog(){const p=view.current?.series.priceScale();if(!p)return;p.applyOptions({mode:p.options().mode===PriceScaleMode.Logarithmic?PriceScaleMode.Normal:PriceScaleMode.Logarithmic});syncScale();}
  return <section className="native-chart" aria-label="Animated simulated market chart">
-  <div className="row between native-chart-header"><div className="alpha-market-motion" data-running={running&&!reviewing}><i className="dot"/><span>{reviewing?"Review paused":running?"Market replay":"Paused"}</span></div><div className="tabs alpha-replay-intervals" role="group" aria-label="Replay timeframe">{(["5m","15m","1h","4h"] as const).map(i=><button type="button" key={i} className={i===interval?"active":undefined} aria-pressed={i===interval} onClick={()=>setInterval(i)}>{i}</button>)}</div><div className="row native-denomination"><button type="button" aria-pressed={!running} onClick={onToggle}>{running?"Pause":"Resume"}</button><button type="button" onClick={()=>view.current?.chart.timeScale().scrollToRealTime()}>Latest</button><button type="button" onClick={onRisk}>Risk ↗</button></div></div>
-  <output className="native-ohlc" ref={hover}/><div className="native-chart-body"><div ref={mount} className="native-chart-surface" data-candle-count={hasData?rows.length:0} data-replay-tick={clock} data-interval={interval} data-scale-mode={log?"log":"linear"} data-auto-scale={auto} onPointerUp={()=>requestAnimationFrame(syncScale)} onDoubleClick={()=>requestAnimationFrame(syncScale)}/>{!hasData&&<div className="alpha-chart-overlay muted" role="status">Chart unavailable</div>}<div className="row native-scale-controls native-scale-corner"><button type="button" aria-pressed={log} onClick={toggleLog}>Log</button><button type="button" aria-pressed={auto} onClick={toggleAuto}>Auto</button></div></div>
+  <div className="row between native-chart-header"><div className="alpha-market-motion" data-running={running&&!reviewing}><i className="dot"/><span>{reviewing?"Review paused":running?"Market replay":"Paused"}</span></div><div className="tabs alpha-replay-intervals" role="group" aria-label="Replay timeframe">{(["5m","15m","1h","4h"] as const).map(i=><button type="button" key={i} className={i===interval?"active":undefined} aria-pressed={i===interval} onClick={()=>setInterval(i)}>{i}</button>)}</div><div className="row native-denomination"><button type="button" aria-pressed={!running} onClick={onToggle}>{running?"Pause":"Resume"}</button><button type="button" onClick={()=>{following.current=true;view.current?.chart.timeScale().scrollToRealTime();if(mount.current)mount.current.dataset.following="true";}}>Latest</button><button type="button" onClick={onRisk}>Risk ↗</button></div></div>
+  <output className="native-ohlc" ref={hover}/><div className="native-chart-body"><div ref={mount} className="native-chart-surface" data-candle-count={hasData?rows.length:0} data-replay-tick={clock} data-interval={interval} data-scale-mode={log?"log":"linear"} data-auto-scale={auto} onPointerDown={()=>{dragging.current=true;following.current=false;}} onWheel={()=>{following.current=false;}} onPointerUp={()=>{dragging.current=false;requestAnimationFrame(syncScale);}} onDoubleClick={()=>requestAnimationFrame(syncScale)}/>{!hasData&&<div className="alpha-chart-overlay muted" role="status">Chart unavailable</div>}<div className="row native-scale-controls native-scale-corner"><button type="button" aria-pressed={log} onClick={toggleLog}>Log</button><button type="button" aria-pressed={auto} onClick={toggleAuto}>Auto</button></div></div>
   <div className="chart-footer alpha-chart-caption"><span className="muted">Simulated time · Illustrative volume</span><span className="green">{simulatedMark} SOL</span></div>
  </section>;
 }

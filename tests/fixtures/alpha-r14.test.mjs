@@ -51,3 +51,12 @@ test('SOL display truncates to three decimals without changing exact transaction
  assert.equal(displayMoney(184857809203n),'184.857 SOL');assert.equal(displayMoney(0n),'0 SOL');assert.equal(displayMoney(1000000000n),'1 SOL');assert.equal(displayMoney(1234567n),'0.001 SOL');assert.equal(displayMoney(999999n),'<0.001 SOL');assert.equal(displayMoney(-999999n),'−<0.001 SOL');
  const a=fresh(),b=fundPool(a,1234567890n);assert.equal(b.balance,a.balance-1234567890n);assert.equal(total(b),total(a));
 });
+
+import {preserveReplayRange} from '../../apps/web/app/r07/alpha/chart-viewport.ts';
+test('replay preserves historical time and follows live tail without resetting zoom',()=>{
+ const old={first:0,last:431700,count:1440,unit:300},next={first:300,last:432000,count:1440,unit:300};
+ assert.deepEqual(preserveReplayRange({from:100,to:175},old,next,false),{from:99,to:174});
+ assert.deepEqual(preserveReplayRange({from:1380,to:1443},old,next,true),{from:1380,to:1443});
+ assert.deepEqual(preserveReplayRange({from:1300,to:1400},old,{first:0,last:432000,count:481,unit:900},false),{from:1300/3,to:1400/3});
+ assert.deepEqual(preserveReplayRange({from:-4,to:-1},old,next,false),{from:0,to:3});
+});

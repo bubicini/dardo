@@ -93,7 +93,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  if(alpha){
   await expect(pool.getByRole("group",{name:"Pool visualization"}).getByRole("button",{name:"Model"})).toHaveAttribute("aria-pressed","true");
   await pool.getByRole("group",{name:"Pool visualization"}).getByRole("button",{name:"Pool",exact:true}).click();
-  await expect(pool.locator(".r14-pool-actual")).toContainText("With no open trades");
+  await expect(pool.locator(".r16-pool-note")).toContainText("No open trades, no reserved capital.");
   await pool.getByRole("textbox",{name:"Liquidity amount"}).fill("1");
   await pool.getByRole("button",{name:"Deposit liquidity",exact:true}).click();
   await expect(pool.locator(".alpha-lp-equity strong")).toHaveText("1 SOL");
@@ -117,8 +117,8 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  const risk=page.locator("#risk");await expect(risk).toBeVisible();
  await expect(risk.locator(".r13-hero-feature")).toBeVisible();
  await expect(risk.locator(".r13-feature-carousel")).toHaveCount(0);
- await expect(risk.locator(".r14-feature")).toHaveCount(9);
- await expect(risk.locator(".r13-duo article")).toHaveCount(6);
+ await expect(risk.locator(".r14-feature")).toHaveCount(alpha?13:9);
+ await expect(risk.locator(".r13-duo article")).toHaveCount(alpha?8:6);
  await expect(risk.locator(".page-hero .matrix-field")).toHaveCount(0);
  expect(await headerStyle(risk)).toEqual(commonHeader);
  const price=risk.locator("#oracle");
@@ -127,7 +127,9 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  await expect(price.locator(".r13-movie svg")).toBeVisible();
  if(alpha){
   await expect(risk.getByText("Under the hood",{exact:true})).toHaveCount(0);
-  await expect(price.locator(".r15-static-detail")).toBeVisible();
+  await expect(price.locator(".r13-card-copy .r15-static-detail")).toBeVisible();
+  await expect(risk.locator("#execution .r13-feature-copy .r15-static-detail")).toBeVisible();
+  await expect(risk.locator("#lp-incentives")).toContainText("50/50");await expect(risk.locator("#makers")).toBeVisible();await expect(risk.locator("#dardo-token")).toContainText("No issuance");
   expect(await price.locator(".r15-static-detail p").first().evaluate(el=>getComputedStyle(el).fontSize)).toBe("13px");
   expect(await risk.locator("#discover").evaluate(el=>getComputedStyle(el).backgroundColor)).toBe("rgb(245, 245, 245)");
   expect(await risk.locator("#leverage").evaluate(el=>!!(el.compareDocumentPosition(document.querySelector("#execution")) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
@@ -174,6 +176,17 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   await page.locator("#trade").getByRole("button",{name:"Log",exact:true}).click();await expect(surface).toHaveAttribute("data-scale-mode","linear");
   await page.locator("#trade").getByRole("button",{name:"Auto",exact:true}).click();await expect(surface).toHaveAttribute("data-auto-scale","false");
   await page.locator("#trade").getByRole("button",{name:"Auto",exact:true}).click();await expect(surface).toHaveAttribute("data-auto-scale","true");
+  // Pan away from the live tail, then verify that ticks preserve absolute replay time.
+  const bounds=await surface.boundingBox();
+  await page.mouse.move(bounds.x+bounds.width*.45,bounds.y+bounds.height*.45);await page.mouse.down();await page.mouse.move(bounds.x+bounds.width*.7,bounds.y+bounds.height*.45,{steps:12});await page.mouse.up();
+  await page.locator("#trade").getByRole("button",{name:"Resume",exact:true}).click();
+  await expect(surface).toHaveAttribute("data-following","false");
+  const timeFrom=Number(await surface.getAttribute("data-time-from"));const timeTo=Number(await surface.getAttribute("data-time-to"));
+  await page.waitForTimeout(2300);
+  expect(Math.abs(Number(await surface.getAttribute("data-time-from"))-timeFrom)).toBeLessThan(300);
+  expect(Math.abs(Number(await surface.getAttribute("data-time-to"))-timeTo)).toBeLessThan(300);
+  await page.locator("#trade").getByRole("button",{name:"Latest",exact:true}).click();await expect(surface).toHaveAttribute("data-following","true");
+  await page.locator("#trade").getByRole("button",{name:"Pause",exact:true}).click();
   await page.getByRole("button",{name:"Account",exact:true}).click();
   await expect(page.locator("#dialog.editorial-account")).toBeVisible();
   await expect(page.getByRole("button",{name:"Got it",exact:true})).toHaveCount(0);

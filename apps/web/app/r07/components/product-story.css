@@ -473,3 +473,35 @@
 .r07 .product-story .r14-feature>.r14-product-cut{margin-top:0}
 .r07 .product-story .r14-feature>.r15-static-detail{margin-top:auto}
 .r07 .product-story .r14-protocol>.r13-feature-section:first-of-type{margin-top:clamp(24px,4vw,48px)}
+
+/* R16 — restore editorial side-by-side storytelling and breathing room. */
+.r07 .product-story .r14-protocol>.r13-hero-feature{margin-top:clamp(24px,4vw,48px)}
+.r07 .product-story .r14-protocol .r13-duo{gap:clamp(16px,2vw,24px)}
+.r07 .product-story .r14-protocol .r14-spaced{margin-top:clamp(20px,3vw,32px)}
+.r07 .product-story .r14-wide .r13-card-copy>.r15-static-detail,.r07 .product-story .r13-feature-copy>.r15-static-detail{margin-top:20px}
+.r07 .product-story .r14-wide .r13-card-copy>.r15-static-detail p,.r07 .product-story .r13-feature-copy>.r15-static-detail p{font-size:13px;line-height:1.55}
+.r07 .product-story .r16-pool-note{margin:auto 0 0;padding:26px 12px 4px;text-align:center;display:grid;gap:6px;color:#414946;font-size:12px;line-height:1.45}
+.r07 .product-story .r16-pool-note b{font-size:13px;color:#151917;font-weight:600}
+.r07 .product-story .r16-roadmap-label{display:block;font-size:11px;font-weight:600;letter-spacing:.13em;color:#a5aca8;margin-bottom:12px}
+.r07 .product-story .r16-roadmap>.r14-wide:last-child{margin-top:clamp(20px,3vw,32px)}
+.r07 .product-story .r16-economics,.r07 .product-story .r16-route,.r07 .product-story .r16-skew,.r07 .product-story .r16-token{border-radius:15px;border:1px solid #303632;background:#0b0e0c;color:#f5f5f5;padding:clamp(20px,3vw,36px);display:grid;gap:18px;min-width:0}
+.r07 .product-story .r16-economics{background:#e8ebe9;color:#151917;border-color:#cbd1cd}
+.r07 .product-story .r16-economics>span,.r07 .product-story .r16-route>span,.r07 .product-story .r16-skew>span{font-size:12px;letter-spacing:.02em;opacity:.8}
+.r07 .product-story .r16-fee-figures{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.r07 .product-story .r16-fee-figures>div{display:grid;gap:4px}
+.r07 .product-story .r16-fee-figures strong{font-size:clamp(36px,6vw,76px);font-weight:550;letter-spacing:-.06em;line-height:1}
+.r07 .product-story .r16-fee-figures strong small{font-size:.48em}
+.r07 .product-story .r16-fee-figures span,.r07 .product-story .r16-economics>small,.r07 .product-story .r16-token>small,.r07 .product-story .r16-skew>small{font-size:12px;opacity:.8}
+.r07 .product-story .r16-fee-bar{display:flex;gap:4px;height:16px}
+.r07 .product-story .r16-fee-bar i{flex:1;background:#121916;border-radius:3px}
+.r07 .product-story .r16-fee-bar i:first-child{background:#00c975}
+.r07 .product-story .r16-route{text-align:center}
+.r07 .product-story .r16-route>div{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap}
+.r07 .product-story .r16-route b{padding:13px;border:1px solid #35433b;border-radius:7px;font-size:13px;font-weight:500}
+.r07 .product-story .r16-route i{font-style:normal;color:#00ff8d}
+.r07 .product-story .r16-skew>div{display:flex;justify-content:space-between;font-size:14px}
+.r07 .product-story .r16-skew>i{display:block;height:13px;border-radius:4px;overflow:hidden;background:#ff676e}
+.r07 .product-story .r16-skew em{display:block;width:65%;height:100%;background:#00ff8d}
+.r07 .product-story .r16-token{justify-items:center;text-align:center;padding:42px 20px}
+.r07 .product-story .r16-token-mark{border:1px solid #364a40;border-radius:50%;width:76px;height:76px;display:grid;place-items:center;color:#00ff8d;font-size:44px;font-weight:600}
+.r07 .product-story .r16-token>strong{font-size:clamp(28px,5vw,52px);letter-spacing:.16em;font-weight:550}
