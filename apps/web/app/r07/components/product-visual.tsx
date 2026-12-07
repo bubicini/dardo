@@ -59,35 +59,28 @@ export function ProductVisual({kind,active=true}:{kind:Visual;active?:boolean}){
  <rect x="181" y="199" width="230" height="44" rx="8" fill="#00ff8d"/>
  <g fontSize="11" textAnchor="middle" fill="#f5f5f5"><text x="65" y="42">Swap receipts</text><text x="221" y="42">Market source</text><text x="371" y="42">Wallet</text><text x="65" y="126">Native indexer</text><text x="221" y="126">Oracle</text><text x="371" y="126">Gateway</text><text x="65" y="225">Charts</text><text x="221" y="300">Master Pool</text><text x="371" y="300">Keeper</text></g><text x="296" y="217" fontSize="14" fontWeight="600" textAnchor="middle" fill="#060607">Risk & settlement</text><text x="296" y="232" fontSize="10" textAnchor="middle" fill="#183d2b">Solana program</text>
  </svg></div>;
- if(kind==="price")return <div className="d11-scene d11-price" role="img" aria-label="Illustrative price integrity: raw observations, fast and slow TWAP and admissible price band">
-  <div className="d11-scene-head"><span>Price integrity</span><small>Illustrative</small></div>
-  <svg viewBox="0 0 520 234" aria-hidden="true"><defs><linearGradient id="d11-band" x1="0" x2="0" y1="0" y2="1"><stop stopColor="#00ff8d" stopOpacity=".12"/><stop offset="1" stopColor="#00ff8d" stopOpacity=".02"/></linearGradient></defs>
-   <g stroke="#2a302d" strokeWidth=".8"><path d="M10 38H468M10 92H468M10 146H468M10 200H468"/><path d="M110 22V200M220 22V200M330 22V200M440 22V200" strokeDasharray="2 6"/></g>
-   <path d="M10 174C95 158 144 152 220 114S376 79 468 45L468 99C376 127 300 152 220 173S95 199 10 215Z" fill="url(#d11-band)"/>
-   <path d="M10 189C95 178 144 162 220 144S376 109 468 72" fill="none" stroke="#85958a" strokeWidth="1.5" strokeDasharray="5 5"/>
-   <path d="M10 182C69 183 105 146 151 156S215 102 263 121S362 61 405 78S445 52 468 55" fill="none" stroke="#f5f5f5" strokeWidth="1.7"/>
-   <path className="d11-signal" d="M10 189L38 174L65 181L90 145L121 157L148 139L177 160L203 111L234 128L265 98L293 118L320 79L349 92L378 64L405 81L435 40L468 48" fill="none" stroke="#00ff8d" strokeWidth="2.6" strokeLinejoin="round"/>
-   <path d="M468 22V200" stroke="#84958b" strokeDasharray="3 5"/><circle cx="468" cy="48" r="5" fill="#00ff8d"/><circle cx="468" cy="48" r="10" stroke="#00ff8d" opacity=".28" fill="none"/>
-   <g fill="#aeb9b2" fontSize="11"><text x="10" y="230">−300s</text><text x="410" y="230">Now</text><text x="479" y="53" fill="#00ff8d">Mark</text></g></svg>
-  <div className="d11-scene-legend"><span><i/>Observation</span><span><i/>30s TWAP</span><span><i/>300s TWAP</span></div>
-  <div className="d11-checks"><span>Freshness</span><span>Depth</span><span>Divergence</span></div>
- </div>;
- if(kind==="pool")return <div className="d11-scene d11-capacity" role="img" aria-label="Illustrative shared pool allocation: reserves across three eligible markets, with remaining unreserved capacity">
-  <div className="d11-scene-head"><span>Adaptive allocation</span><small>Illustrative</small></div>
-  <svg viewBox="0 0 520 250" aria-hidden="true"><g fill="none" stroke="#00ff8d" strokeLinecap="round"><path d="M116 125C218 125 218 48 350 48" strokeWidth="22" opacity=".12"/><path d="M116 125C218 125 218 125 350 125" strokeWidth="36" opacity=".18"/><path d="M116 125C218 125 218 202 350 202" strokeWidth="15" opacity=".1"/><g className="d10-pulse-line" strokeWidth="2" strokeDasharray="3 9"><path d="M116 125C218 125 218 48 350 48"/><path d="M116 125H350"/><path d="M116 125C218 125 218 202 350 202"/></g></g>
-  <rect x="12" y="70" width="104" height="110" rx="9" fill="#00ff8d"/><text x="64" y="119" fontSize="15" fontWeight="600" textAnchor="middle" fill="#060607">Master</text><text x="64" y="140" fontSize="15" fontWeight="600" textAnchor="middle" fill="#060607">Pool</text>
-  {["Market A","Market B","Market C"].map((name,i)=><g key={name}><rect x="350" y={21+i*77} width="157" height="54" rx="8" fill="#101513" stroke="#34483c"/><text x="365" y={42+i*77} fontSize="12" fill="#f5f5f5">{name}</text><rect x="365" y={53+i*77} width="126" height="5" rx="2.5" fill="#2b3730"/><rect x="365" y={53+i*77} width={[42,76,30][i]} height="5" rx="2.5" fill="#00ff8d"/></g>)}</svg>
-  <div className="d11-scene-legend"><span><i/>Position reserves</span><span>Capacity shared across eligible markets</span></div>
- </div>;
- if(kind==="indexer")return <div className="d11-scene d11-indexer" role="img" aria-label="Illustrative receipt ordering and reconstruction of a market chart">
-  <div className="d11-scene-head"><span>Native market history</span><small>Illustrative</small></div>
-  <div className="d11-event-stream">{["Migration","Swap","Swap","Swap","Swap","Swap"].map((event,i)=><div key={i}><span>{String(i+1).padStart(2,"0")}</span><i data-swap={i>0}/><small>{event}</small></div>)}</div>
-  <svg viewBox="0 0 520 184" aria-hidden="true"><g stroke="#2a302d" strokeWidth=".8"><path d="M10 32H510M10 76H510M10 120H510M10 164H510"/></g>{Array.from({length:25},(_,i)=>{const y=118-i*3.6+Math.sin(i*.68)*16,down=i%5===2||i%7===4;const h=10+(i%4)*4;return <g key={i} stroke={down?"#a2a7a3":"#00ff8d"}><path d={`M${18+i*20} ${y-9}v${h+18}`}/><rect x={13+i*20} y={y} width="10" height={h} rx="1" fill={down?"#a2a7a3":"#00ff8d"}/><rect x={13+i*20} y={170-(i%5+2)*2} width="10" height={(i%5+2)*2} opacity=".27" fill={down?"#a2a7a3":"#00ff8d"}/></g>})}</svg>
-  <div className="d11-checks"><span>Verified receipts</span><span>Canonical order</span><span>OHLCV</span></div>
- </div>;
- return <div className="d11-scene d11-settlement" role="img" aria-label="Illustrative settlement: eligible target, simulation and journal, exact transaction, reconciliation and reserve release">
-  <div className="d11-scene-head"><span>Position lifecycle</span><small>Illustrative</small></div>
-  <svg viewBox="0 0 520 210" aria-hidden="true"><path d="M48 88H472" stroke="#34463b" strokeWidth="2"/><path className="d10-pulse-line" d="M48 88H472" stroke="#00ff8d" strokeWidth="2" strokeDasharray="3 12"/>{["Verify","Simulate","Submit","Reconcile"].map((name,i)=><g key={name}><circle cx={48+i*141} cy="88" r="21" fill="#101513" stroke="#00ff8d" strokeWidth="1.2"/><path d={`M${38+i*141} 88l7 7 13-15`} fill="none" stroke="#00ff8d" strokeWidth="2" strokeLinecap="round"/><text x={48+i*141} y="133" fill="#f5f5f5" fontSize="12" textAnchor="middle">{name}</text></g>)}<path d="M472 109V166H260" stroke="#00ff8d" fill="none" strokeDasharray="4 5"/><rect x="130" y="149" width="130" height="34" rx="7" fill="#15271d" stroke="#3d654f"/><text x="195" y="170" textAnchor="middle" fill="#00ff8d" fontSize="12">Reserve released</text></svg>
-  <div className="d11-checks"><span>Durable journal</span><span>Program settlement</span><span>Receipt</span></div>
- </div>;
+ if(kind==="price")return <figure className="d11-scene d12-art d12-price" aria-label="Illustrative authenticated observation and fast and slow time weighted averages">
+   <figcaption><span>Price / time</span><small>Illustrative</small></figcaption>
+   <div className="d12-twap-pair"><div><strong>30<small>s</small></strong><span>Fast TWAP</span></div><div><strong>300<small>s</small></strong><span>Slow TWAP</span></div></div>
+   <svg viewBox="0 0 520 174" aria-hidden="true"><g fill="none" stroke="#353937" strokeWidth=".8"><path d="M0 30H520M0 80H520M0 130H520"/><path d="M0 156H520"/></g><path d="M0 145C120 143 180 121 245 105S420 85 490 65" stroke="#838985" strokeDasharray="5 5" strokeWidth="2" fill="none"/><path d="M0 139C77 143 100 109 157 116S229 82 285 90S384 39 427 57S467 42 490 35" stroke="#f5f5f5" fill="none" strokeWidth="2"/><path className="d12-trace" pathLength="100" d="M0 141L29 128L56 138L85 102L112 111L139 98L166 121L193 85L220 92L247 72L274 92L301 57L328 69L355 43L382 56L409 32L436 48L463 21L490 27" stroke="#00ff8d" fill="none" strokeWidth="2.5" strokeLinejoin="round"/><circle cx="490" cy="27" r="5" fill="#00ff8d"/><g fill="#a1a3a5" fontSize="11"><text x="0" y="171">−300s</text><text x="455" y="171">Now</text></g></svg>
+   <div className="d12-legend"><span><i/>Observation</span><span><i/>Fast</span><span><i/>Slow</span></div>
+ </figure>;
+ if(kind==="pool")return <figure className="d11-scene d12-art d12-allocation" aria-label="Illustrative capital split: 70 unreserved units and 30 reserved units across three eligible markets">
+   <figcaption><span>Shared capital</span><small>Illustrative · 100 units</small></figcaption>
+   <div className="d12-capacity-value"><strong>100<small>%</small></strong><span>Master Pool</span></div>
+   <div className="d12-capacity-track" aria-hidden="true"><i/><i/><i/><i/></div>
+   <div className="d12-capacity-key"><div><i/><b>70%</b><span>Unreserved</span></div><div><i/><b>12%</b><span>Market A</span></div><div><i/><b>10%</b><span>Market B</span></div><div><i/><b>8%</b><span>Market C</span></div></div>
+   <div className="d12-capacity-bottom"><span>Funded reserves</span><strong>30%</strong></div>
+ </figure>;
+ if(kind==="indexer")return <figure className="d11-scene d12-art d12-index" aria-label="Illustrative conversion of ordered swap events into OHLCV candles">
+  <figcaption><span>Receipts → OHLCV</span><small>Illustrative</small></figcaption>
+  <div className="d12-receipt-tape" aria-hidden="true">{["Migration","Swap","Swap","Swap","Swap","Swap"].map((name,i)=><div key={i}><span>{String(i+1).padStart(2,"0")}</span><b>{name}</b><i/></div>)}</div>
+  <svg viewBox="0 0 520 196" aria-hidden="true"><g stroke="#343a36" strokeWidth=".8" fill="none"><path d="M0 26H520M0 74H520M0 122H520M0 170H520"/></g>{[[140,155,125,164],[152,126,115,160],[126,111,104,140],[111,129,102,139],[129,96,90,137],[96,88,76,110],[88,103,81,118],[103,74,62,115],[74,55,47,87],[55,70,43,79],[70,38,31,83],[38,49,26,63],[49,23,15,60]].map(([o,c,h,l],i)=>{const x=20+i*40,color=c<o?"#00ff8d":"#818783";return <g key={i} stroke={color}><path d={`M${x} ${h}V${l}`}/><rect x={x-8} y={Math.min(o,c)} width="16" height={Math.abs(o-c)} fill={color}/><rect x={x-8} y={190-(i%4+1)*4} width="16" height={(i%4+1)*4} opacity=".4" fill={color}/></g>})}</svg>
+  <div className="d12-legend"><span>Verified events</span><span>Canonical order</span><span>Native history</span></div>
+ </figure>;
+ return <figure className="d11-scene d12-art d12-settlement" aria-label="Illustrative position lifecycle, from eligibility verification to reconciled receipt and released reserve">
+  <figcaption><span>Position lifecycle</span><small>Illustrative</small></figcaption>
+  <div className="d12-settle-main"><div className="d12-settle-ring"><svg viewBox="0 0 128 128" aria-hidden="true"><circle cx="64" cy="64" r="53" fill="none" stroke="#303a34" strokeWidth="2"/><circle cx="64" cy="64" r="53" fill="none" stroke="#00ff8d" strokeWidth="2" pathLength="100" strokeDasharray="100" className="d12-trace" transform="rotate(-90 64 64)"/><path d="m44 65 14 14 27-30" stroke="#00ff8d" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" fill="none"/></svg></div><div><strong>Reconciled.</strong><span>Reserve released</span></div></div>
+  <div className="d12-settle-lines">{["Verify eligibility","Simulate & journal","Submit exact packet","Reconcile receipt"].map((label,i)=><div key={label}><span>{label}</span><i style={{animationDelay:i*180+"ms"}}>✓</i></div>)}</div>
+ </figure>;
 }
