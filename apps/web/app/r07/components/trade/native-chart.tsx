@@ -161,7 +161,9 @@ export function NativeChart({ mint, active, overlays, marks, markStatus }: { min
         <div className="row native-denomination"><button type="button" aria-pressed={denomination==="USD"} onClick={()=>setDenomination("USD")}>USD</button><button type="button" aria-pressed={denomination==="SOL"} onClick={()=>setDenomination("SOL")}>SOL</button></div>
       </div>
       {hasData ? <>
-        <output className="native-ohlc" ref={hover}/><div className="native-chart-body">
+        <output className="native-ohlc" ref={hover}/>
+        {(connection!=="connected"||snapshot?.state==="stale"||snapshot?.coverage?.gap)&&<p className="native-ohlc muted" role="status">{connection!=="connected"?"Last snapshot · reconnecting":snapshot?.state==="stale"?"Stale source data":"Partial verified history"}</p>}
+        <div className="native-chart-body">
           <div ref={mount} className="native-chart-surface" data-interval={timeframe} data-usd-matched={historical.length} data-candle-count={snapshot?.candles.length??0} onPointerUp={()=>{const scale=current.current?.trades.priceScale();if(scale)setAutoScale(scale.options().autoScale);}}/>
           <div className="row native-scale-controls native-scale-corner"><button type="button" aria-pressed={logScale} onClick={()=>setLogScale(v=>!v)}>Log</button><button type="button" aria-pressed={autoScale} onClick={toggleAuto}>Auto</button></div>
           {usd&&!historical.length&&<p className="native-usd-empty muted">USD history unavailable. Select SOL.</p>}
