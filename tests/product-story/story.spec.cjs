@@ -178,10 +178,10 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   const pausedTick=await surface.getAttribute("data-replay-tick");
   await page.waitForTimeout(1150);
   await expect(surface).toHaveAttribute("data-replay-tick",pausedTick);
-  await page.getByRole("group",{name:"Replay timeframe"}).getByRole("button",{name:"4h",exact:true}).click();
+  await expect(page.getByRole("combobox",{name:"Replay timeframe"})).toHaveValue("1m");
+  await page.getByRole("combobox",{name:"Replay timeframe"}).selectOption("4h");
   await expect(surface).toHaveAttribute("data-interval","4h");
   expect(Number(await surface.getAttribute("data-candle-count"))).toBeGreaterThanOrEqual(30);
-  await expect(page.getByRole("combobox",{name:"Replay timeframe"})).toHaveValue("1m");
   await page.getByRole("combobox",{name:"Replay timeframe"}).selectOption("5m");
   await expect(surface).toHaveAttribute("data-candle-count",/^(1440|1441)$/);
   await page.locator("#trade").getByRole("button",{name:"Log",exact:true}).click();await expect(surface).toHaveAttribute("data-scale-mode","log");
@@ -214,6 +214,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   await expect(page.locator("#dialog form")).toHaveCount(1);
   await expect(page.getByRole("button",{name:"Update capital"})).toHaveCount(0);
   await page.getByRole("button",{name:"Close account"}).click();
+  await expect(page.locator("#dialog")).not.toBeVisible();
   await page.locator("#margin").fill("1");
   await page.locator("#levSlider").fill("37");
   await expect(page.locator("#qNotional")).toHaveText("37 SOL");
