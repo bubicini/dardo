@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useMemo,useRef,useState} from "react";
 import {CandlestickSeries,HistogramSeries,ColorType,PriceScaleMode,createChart,type IChartApi,type ISeriesApi,type UTCTimestamp,type Time} from "lightweight-charts";
-import {addressPattern,type ReferenceMarket,type ReferenceCandle} from "./reference-data";
+import {addressPattern,savedReferenceMints,type ReferenceMarket,type ReferenceCandle} from "./reference-data";
 import type {Candle} from "../preview/fixtures";
 
 export const referenceUsd=(n:number|null|undefined)=>n==null||!Number.isFinite(n)?"—":new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",notation:"compact",maximumFractionDigits:2}).format(n);
@@ -68,4 +68,26 @@ export function ReferenceChart({market,active,scenario,simulatedMark,mode,onMode
   <output className="native-ohlc" ref={hover}/><div className="native-chart-body"><div ref={mount} className="native-chart-surface" data-candle-count={hasData?rows.length:0}/>{!hasData&&<div className="alpha-chart-overlay muted" role="status">{historical?status||"Historical candles unavailable":"Scenario chart unavailable"}</div>}<div className="row native-scale-controls native-scale-corner"><button type="button" aria-pressed={log} onClick={()=>setLog(v=>!v)}>Log</button><button type="button" aria-pressed={auto} onClick={()=>setAuto(v=>!v)}>Auto</button></div></div>
   <div className="chart-footer alpha-chart-caption"><span className="muted">{historical?"GeckoTerminal · SOL candles / reported volume"+(snapshot?.scope===scope?" · "+new Date(snapshot.received).toLocaleTimeString():""):"Synthetic scenario · SOL / illustrative volume"}</span><span className="green">Sim. mark {simulatedMark}</span></div>
  </section>;
+}
+
+type SelectedReference={market:ReferenceMarket;retrievedAt:string;fetchedAt:number};
+const savedReferenceCache=new Map<string,SelectedReference>();
+export function useSelectedReference(mint:string,enabled:boolean){
+ const [entry,setEntry]=useState<SelectedReference|null>(null);
+ useEffect(()=>{
+  if(!enabled||!savedReferenceMints.some(m=>m===mint))return;
+  const cached=savedReferenceCache.get(mint);
+  if(cached&&Date.now()-cached.fetchedAt<120000){setEntry(cached);return;}
+  const controller=new AbortController();
+  const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(10000)]);
+  fetch("/api/alpha/reference?mint="+encodeURIComponent(mint),{signal,cache:"no-store"}).then(async response=>{
+   if(!response.ok)throw Error("Reference unavailable");
+   const d=await response.json();
+   if(d.source!=="GeckoTerminal"||d.mint!==mint||d.market?.mint!==mint||!addressPattern.test(d.market.pool)||d.executionAuthorized!==false||!Number.isFinite(Date.parse(d.retrievedAt)))throw Error("Invalid reference");
+   const value={market:d.market as ReferenceMarket,retrievedAt:d.retrievedAt as string,fetchedAt:Date.now()};
+   if(!controller.signal.aborted){savedReferenceCache.set(mint,value);setEntry(value);}
+  }).catch(()=>{if(!controller.signal.aborted)setEntry(null);});
+  return()=>controller.abort();
+ },[mint,enabled]);
+ return entry?.market.mint===mint&&Date.now()-entry.fetchedAt<120000?entry:null;
 }
