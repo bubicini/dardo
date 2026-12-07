@@ -95,11 +95,11 @@ export function MarketPicker({
         <span className="market-names">
           <strong id="marketTitle">{market.symbol ? `${market.symbol} / SOL` : "Market unavailable"}</strong>
           <span className="muted tiny" id="marketName">
-            {`${market.name} · ${market.watchOnly ? "Watch only" : "isolated"}`}
+            {market.name}{market.watchOnly?" · Watch only":""} <span className="r18-picker-leverage">{market.max?market.max+"×":""}</span>
           </span>
         </span>
         <span className="chevron" aria-hidden="true">
-          ⌄
+          <svg width="13" height="13" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/></svg>
         </span>
       </button>
       <div

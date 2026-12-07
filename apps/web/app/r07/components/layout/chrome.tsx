@@ -85,7 +85,7 @@ export function Header({
             id="connect"
             ref={trigger}
             type="button"
-            title={demo ? "Virtual demo account" : address ?? (wallet ? "Choose a wallet on Devnet" : "Wallet connection is unavailable in the sample preview")}
+            title={demo ? "Join the Dardo waitlist" : address ?? (wallet ? "Choose a wallet on Devnet" : "Wallet connection is unavailable in the sample preview")}
             aria-label={connected ? `Wallet account · ${wallet?.name ?? "Connected"} · ${wallet?.balance?.exact ?? "Balance unavailable"}` : undefined}
             aria-haspopup={connected ? undefined : wallet ? "dialog" : undefined}
             aria-expanded={connected ? open : undefined}
@@ -96,7 +96,7 @@ export function Header({
             {connected ? <>
               <span className="wallet-account-balance">{wallet?.balance?.compact ?? "—"}</span>
               <svg className="wallet-solana-mark" aria-hidden="true" viewBox="0 0 397.7 311.7" fill="#060607"><path d="M64.6 237.9a13 13 0 0 1 9.2-3.8h317.4a6.5 6.5 0 0 1 4.6 11.1l-62.7 62.7a13 13 0 0 1-9.2 3.8H6.5a6.5 6.5 0 0 1-4.6-11.1zM64.6 3.8A13 13 0 0 1 73.8 0h317.4a6.5 6.5 0 0 1 4.6 11.1l-62.7 62.7a13 13 0 0 1-9.2 3.8H6.5a6.5 6.5 0 0 1-4.6-11.1zM333.1 120.1a13 13 0 0 0-9.2-3.8H6.5a6.5 6.5 0 0 0-4.6 11.1l62.7 62.7a13 13 0 0 0 9.2 3.8h317.4a6.5 6.5 0 0 0 4.6-11.1z"/></svg>
-            </> : demo ? "Account" : "Connect wallet"}
+            </> : demo ? "Sign up" : "Connect wallet"}
           </button>
           {connected && open && address && <div className="wallet-account-menu" id={panelId} role="region" aria-label="Wallet account">
             <div className="wallet-account-info">

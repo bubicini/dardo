@@ -3,7 +3,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 export type DialogContent = {
   title: string;
   extra?: ReactNode;
-  appearance?: "account";
+  appearance?: "account" | "signup";
   market?: string;
   description: string;
   rows?: readonly (readonly [string, string])[];
@@ -40,18 +40,18 @@ export function PreviewDialog({
   return (
     <dialog
       id="dialog"
-      className={content?.appearance==="account" ? "editorial-account" : content?.actions ? "wallet-chooser" : content?.compact ? "compact-review" : undefined}
+      className={content?.appearance==="signup" ? "editorial-account r18-signup-dialog" : content?.appearance==="account" ? "editorial-account" : content?.actions ? "wallet-chooser" : content?.compact ? "compact-review" : undefined}
       ref={ref}
       data-trade-side={direction}
       aria-labelledby="dialogTitle"
-      aria-describedby="dialogText"
+      aria-describedby={content?.appearance==="signup"?undefined:"dialogText"}
       onClose={(event) => { if (!event.currentTarget.open) onClose(); }}
       onCancel={(event) => { if (content?.busy) event.preventDefault(); }}
     >
       {direction && <div className="review-market"><span>{content?.market ?? "TROLL / SOL"}</span><span>Devnet</span></div>}
-      {content?.appearance==="account"&&<button type="button" className="account-close" aria-label="Close account" onClick={onClose}>×</button>}
+      {(content?.appearance==="account"||content?.appearance==="signup")&&<button type="button" className="account-close" aria-label="Close account" onClick={onClose}>×</button>}
       <h2 id="dialogTitle">{content?.title}</h2>
-      <p className="muted" id="dialogText">
+      <p className="muted" id="dialogText" hidden={content?.appearance==="signup"}>
         {content?.description}
       </p>
       <div
@@ -104,7 +104,7 @@ export function PreviewDialog({
             <button type="button" className="primary" disabled={content.confirmDisabled} onClick={content.onConfirm}>{content.confirmLabel}</button>
           </div>
         </form>
-      ) : content?.appearance==="account" ? null : (
+      ) : (content?.appearance==="account"||content?.appearance==="signup") ? null : (
         <form method="dialog">
           <button className="primary">Got it</button>
         </form>

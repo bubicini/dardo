@@ -148,3 +148,24 @@
 @keyframes r17-spark{0%{opacity:0;transform:translate(0,0)}20%{opacity:.8}100%{opacity:0;transform:translate(calc((var(--spark) - 3)*7px),calc(-8px - var(--spark)*4px))}}
 @keyframes r17-shine{0%,70%{transform:translateX(-120%)}90%,100%{transform:translateX(120%)}}
 @media(prefers-reduced-motion:reduce){.alpha-shell .r17-slider-glint i,.alpha-shell .r17-ticket .hybrid-open:after{animation:none!important}}
+
+/* R18 — editorial terminal, not a gamified leverage control. */
+.alpha-shell .market-header{padding:12px 15px;gap:14px;background:#101310;border-bottom:1px solid #303b33}
+.alpha-shell .market-picker .market-title{background:#1b241e;border:1px solid #303b33;border-radius:9px;padding:8px 10px;gap:9px;min-height:48px}
+.alpha-shell .market-title .token{width:32px;height:32px}
+.alpha-shell .r18-picker-leverage{display:inline-block;margin-left:4px;padding:1px 5px;border-radius:4px;background:#244634;color:#9df7ba;font-size:10px;font-weight:600}
+.alpha-shell .market-header .live-market-stats{gap:0;justify-content:space-between}
+.alpha-shell .market-header .live-market-stats .stat{padding:0 10px;border-left:1px solid #2a322c;gap:5px}
+.alpha-shell .market-header .live-market-stats .stat .label{font-size:11px;color:#a5aea8}.alpha-shell .market-header .live-market-stats .stat b{font-size:13px}
+.alpha-shell .r17-ticket{background:#101310;border-color:#35423a;border-radius:13px;padding:16px}
+.alpha-shell .r17-ticket .seg{padding:5px;background:#202a23;border-color:#29382e;border-radius:9px}.alpha-shell .r17-ticket .seg button{min-height:40px;font-weight:600;border-radius:6px}
+.alpha-shell .r17-ticket .seg button[aria-pressed=true]{background:#00e884;color:#07150d}.alpha-shell .r17-ticket .seg button.short[aria-pressed=true]{background:#ff676e;color:#20090a}
+.alpha-shell .r17-ticket .hybrid-amount{background:#1b251e;border-color:#303b33;border-radius:9px;padding:13px 12px;min-height:58px}
+.alpha-shell .r17-ticket .r18-leverage{display:flex;align-items:center;gap:16px;padding:15px 12px;background:#202a23;border-color:#2b3a30;margin:15px 0 18px;border-radius:9px}
+.alpha-shell .r18-leverage b{font-size:23px;font-weight:600;color:var(--r17-accent);min-width:53px;line-height:1.1;font-variant-numeric:tabular-nums}
+.alpha-shell .r18-leverage .slider{flex:1;min-width:0;width:100%;margin:0;appearance:none;background:linear-gradient(to right,var(--r17-accent) 0%,var(--r17-accent) var(--lev),#3b473e var(--lev),#3b473e 100%);height:6px;border:0;border-radius:8px;box-shadow:none}
+.alpha-shell .r18-leverage .slider::-webkit-slider-thumb{appearance:none;width:18px;height:18px;border:0;border-radius:50%;background:#f5f5f5;box-shadow:0 1px 5px #0008}.alpha-shell .r18-leverage .slider::-moz-range-thumb{width:18px;height:18px;border:0;border-radius:50%;background:#f5f5f5}
+.alpha-shell .r18-demo-indicator{font-size:11px;color:#a2aaa4;letter-spacing:.02em}
+.alpha-shell .r17-ticket .hybrid-open{min-height:50px;border-radius:9px}
+@media(max-width:1100px){.alpha-shell .market-header .live-market-stats .stat{padding:0 7px}.alpha-shell .market-header .live-market-stats{row-gap:12px}}
+@media(max-width:760px){.alpha-shell .market-header .live-market-stats .stat{padding:0 8px}}

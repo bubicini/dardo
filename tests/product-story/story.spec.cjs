@@ -20,6 +20,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   if(req.url()===image)return route.fulfill({contentType:"image/png",body:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=","base64")});
   if(u.origin!=="http://127.0.0.1:3198")return route.abort();
   if(!u.pathname.startsWith("/api/"))return route.continue();
+  if(u.pathname==="/api/waitlist"&&req.method()==="POST"){expect(req.postDataJSON().consent).toBe(true);return route.fulfill({json:{ok:true}});}
   if(req.method()!=="GET"){writes.push(u.pathname);return route.fulfill({status:403,json:{error:"offline"}});}
   if(u.pathname==="/api/alpha/catalog")return route.fulfill({json:{source:"GeckoTerminal",markets:[{...fixture,imageUrl:undefined},{...fixture,mint:A,pool:A,symbol:"NO_CAP",marketCapUsd:null,imageUrl:undefined}],pages:1,requestedPages:5,retrievedAt:new Date().toISOString(),executionAuthorized:false}});
   if(u.pathname==="/api/alpha/reference"){selected.push(u.searchParams.get("mint"));return route.fulfill({json:{source:"GeckoTerminal",mint:C,market:fixture,retrievedAt:new Date().toISOString(),executionAuthorized:false}});}
@@ -38,7 +39,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  await expect(landing.locator("h1")).toContainText("Trade the");
  await expect(landing.locator(".d10-huge")).toHaveText("100×");
  await expect(landing.locator(".d10-light-story h2")).toContainText("One signature.");
- if(alpha){await expect(landing.locator(".r17-discover-story")).toBeVisible();const wait=landing.locator(".r17-waitlist");await wait.getByRole("textbox",{name:"Email address"}).fill("alpha@example.test");await wait.getByRole("button",{name:"Save early-access interest"}).click();await expect(wait.getByRole("status")).toContainText("Interest saved on this device");}
+ if(alpha){await expect(landing.locator(".r17-discover-story")).toBeVisible();const wait=landing.locator(".r17-waitlist");await wait.getByRole("textbox",{name:"Email address"}).fill("alpha@example.test");await wait.getByRole("button",{name:"Join waitlist"}).click();await expect(wait.getByRole("status")).toContainText("You're on the list.");}
  if(alpha){await expect(page.locator(".alpha-notice")).toHaveCount(0);await expect(page.locator("header .network-state")).toHaveText("Alpha");await expect(page.locator("header .network-state")).toHaveClass(/devnet-state/);}
  const nav=page.getByRole("navigation",{name:"Main navigation"});
  const noOverflow=async()=>expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
@@ -132,7 +133,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   await expect(risk.getByText("Under the hood",{exact:true})).toHaveCount(0);
   await expect(price.locator(".r13-card-copy .r15-static-detail")).toBeVisible();
   await expect(risk.locator("#execution .r13-feature-copy .r15-static-detail")).toBeVisible();
-  await expect(risk.locator("#lp-incentives")).toContainText("50/50");await expect(risk.locator("#makers")).toBeVisible();await expect(risk.locator("#dardo-token")).toContainText("Not issued");await expect(risk.locator("#community-pools")).toBeVisible();
+  await expect(risk.locator("#lp-incentives")).toContainText("50/50");await expect(risk.locator("#makers")).toBeVisible();await expect(risk.locator("#dardo-token")).toContainText("no token is required to trade");await expect(risk.locator("#community-pools")).toBeVisible();
   expect(await price.locator(".r15-static-detail p").first().evaluate(el=>getComputedStyle(el).fontSize)).toBe("13px");
   expect(await risk.locator("#discover").evaluate(el=>getComputedStyle(el).backgroundColor)).toBe("rgb(245, 245, 245)");
   expect(await risk.locator("#leverage").evaluate(el=>!!(el.compareDocumentPosition(document.querySelector("#execution")) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
@@ -199,24 +200,24 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   await page.locator("#trade").getByRole("button",{name:"Auto",exact:true}).click();
   await page.locator("#trade").getByRole("button",{name:"Latest",exact:true}).click();await expect(surface).toHaveAttribute("data-following","true");
   await page.locator("#trade").getByRole("button",{name:"Pause",exact:true}).click();
-  await page.getByRole("button",{name:"Account",exact:true}).click();
-  await expect(page.locator("#dialog.editorial-account")).toBeVisible();
-  await expect(page.getByRole("button",{name:"Got it",exact:true})).toHaveCount(0);
-  await expect(page.getByRole("textbox",{name:"Starting virtual SOL"})).toHaveValue("2");
-  await page.getByRole("textbox",{name:"Starting virtual SOL"}).fill("250");
-  await page.getByRole("button",{name:"Update capital"}).click();
-  await page.locator("#margin").fill("100");
+  await expect(page.locator("#trade .alpha-available")).toContainText("5 SOL");
+  await page.getByRole("button",{name:"Sign up",exact:true}).click();
+  await expect(page.locator("#dialog.r18-signup-dialog")).toBeVisible();
+  await expect(page.locator("#dialog form")).toHaveCount(1);
+  await expect(page.getByRole("button",{name:"Update capital"})).toHaveCount(0);
+  await page.getByRole("button",{name:"Close account"}).click();
+  await page.locator("#margin").fill("1");
   await page.locator("#levSlider").fill("37");
-  await expect(page.locator("#qNotional")).toHaveText("3700 SOL");
+  await expect(page.locator("#qNotional")).toHaveText("37 SOL");
   await page.locator("#submit").click();
   await page.getByRole("button",{name:"Open position",exact:true}).click();
   await expect(page.locator(".alpha-toasts")).toContainText("Position opened");
   await expect(surface).toHaveAttribute("data-entry-count","1");
   await expect(page.locator(".alpha-toast-progress").first()).toBeVisible();
-  await expect(page.locator("#trade .live-positions")).toContainText("3700 SOL");
+  await expect(page.locator("#trade .live-positions")).toContainText("37 SOL");
   await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem("dardo.alpha.session.v1")).ledger.positions.length)).toBe(1);
   await page.reload();
-  await expect(page.locator("#trade .live-positions")).toContainText("3700 SOL");
+  await expect(page.locator("#trade .live-positions")).toContainText("37 SOL");
   await expect(surface).toHaveAttribute("data-entry-count","1");
   await expect(page.locator("#landing")).not.toBeVisible();
   await page.locator("#trade").getByRole("button",{name:"Pause",exact:true}).click();
@@ -227,9 +228,6 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   await expect(surface).toHaveAttribute("data-entry-count","0");
   await page.locator("#trade [data-pos=history]").click();
   await expect(page.locator("#trade .live-positions")).toContainText("DEMO-1");
-  await page.getByRole("button",{name:"Account",exact:true}).click();
-  await page.getByRole("textbox",{name:"Starting virtual SOL"}).fill("250");
-  await page.getByRole("button",{name:"Update capital"}).click();
   await expect(page.locator("#trade .live-positions")).toContainText("DEMO-1");
   await page.locator("#trade [data-pos=positions]").click();
   await page.locator("#margin").fill("1");
@@ -246,11 +244,11 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   await nav.getByRole("button",{name:"Pool",exact:true}).click();
   await pool.getByRole("group",{name:"Pool visualization"}).getByRole("button",{name:"Pool",exact:true}).click();
   await pool.getByRole("button",{name:"Deposit",exact:true}).click();
-  await pool.getByRole("textbox",{name:"Liquidity amount"}).fill("10");
+  await pool.getByRole("textbox",{name:"Liquidity amount"}).fill("0.1");
   await pool.getByRole("button",{name:"Deposit liquidity",exact:true}).click();
-  await expect(pool.locator(".alpha-lp-equity strong")).toHaveText("10 SOL");
+  await expect(pool.locator(".alpha-lp-equity strong")).toHaveText("0.1 SOL");
   await page.reload();
-  await expect(pool.locator(".alpha-lp-equity strong")).toHaveText("10 SOL");
+  await expect(pool.locator(".alpha-lp-equity strong")).toHaveText("0.1 SOL");
   await nav.getByRole("button",{name:"Trade",exact:true}).click();
   await page.locator("#trade").getByRole("button",{name:"Pause",exact:true}).click();
   await page.locator("#trade [data-pos=history]").click();

@@ -15,7 +15,7 @@ import {Waitlist} from "../components/alpha-editorial";
 import {useStoryReveal} from "../components/story-reveal";
 import { ReferenceChart, useReferenceCatalog, useSelectedReference, referenceUsd, referenceAge } from "./reference-market";
 import { compareReferenceMarketCap, type ReferenceMarket } from "./reference-data";
-import { initialLedger, prepare, open, close, advanceDemo, value, reserved, gross, price, money as exactMoney, parseMargin, maxMargin, liquidity, fundPool, withdrawPool, MAX_DEMO_CAPITAL, SANDBOX_MIN_MARGIN, SOL, type Ledger, type Prepared } from "./engine";
+import { initialLedger, prepare, open, close, advanceDemo, value, reserved, gross, price, money as exactMoney, parseMargin, maxMargin, liquidity, fundPool, withdrawPool, SANDBOX_MIN_MARGIN, SOL, type Ledger, type Prepared } from "./engine";
 import {displayMoney as money} from "./display-money";
 import {seedReplay,REPLAY_BARS} from "./replay-chart";
 import {SESSION_KEY,encodeSession,decodeSession} from "./session";
@@ -35,7 +35,7 @@ const initialMarks=Object.fromEntries(references.map(r=>[r.symbol,r.mark]));
 type ScenarioMarket=PreviewMarket&{scenarioKey:string};
 const marketsAt=(marks:Record<string,bigint>,external:Record<string,ReferenceMarket>={}):ScenarioMarket[]=>[...references.map(r=>({scenarioKey:r.symbol,symbol:r.symbol,name:r.name,mint:r.mint,price:price(marks[r.symbol]),change:"—",max:100,color:"",watch:r.watch})),...Object.entries(external).filter(([key])=>!references.some(r=>r.symbol===key)).map(([key,r])=>({scenarioKey:key,symbol:r.symbol,name:r.name,mint:r.mint,price:price(marks[key]),change:"—",max:100,color:"",watch:false}))];
 const initialCharts=()=>Object.fromEntries(marketsAt(initialMarks).map(m=>[m.symbol,seedReplay(Number(m.price))])) as Record<string,Candle[]>;
-const fresh=(capital=2n*SOL)=>initialLedger(initialMarks,capital);
+const fresh=(capital=5n*SOL)=>initialLedger(initialMarks,capital);
 const message=(e:unknown)=>e instanceof Error?e.message:"Demo action unavailable";
 const signed=(n:bigint)=>(n>0n?"+":"")+money(n);
 const explorer="https://explorer.solana.com/address/GvLxkeuVj4ytT7YQEmRuAJqERcFqKmVWjiGKTk7oXEJM?cluster=devnet";
@@ -98,7 +98,7 @@ export function AlphaShell(){
     const source=[...(catalog?.markets??[])];
     for(const r of Object.values(external)){const i=source.findIndex(m=>m.mint===r.mint);if(i<0)source.push(r);else source[i]={...source[i],imageUrl:source[i].imageUrl??r.imageUrl,marketCapUsd:source[i].marketCapUsd??r.marketCapUsd,marketCapSource:source[i].marketCapUsd!=null?source[i].marketCapSource:r.marketCapSource};}
     if(savedReference){const r=savedReference.market,i=source.findIndex(m=>m.mint===r.mint);if(i<0)source.push(r);else source[i]={...source[i],imageUrl:source[i].imageUrl??r.imageUrl,marketCapUsd:source[i].marketCapUsd??r.marketCapUsd,marketCapSource:source[i].marketCapUsd!=null?source[i].marketCapSource:r.marketCapSource};}
-    for(const r of source.sort(compareReferenceMarketCap))byMint.set(r.mint,{mint:r.mint,symbol:r.symbol,name:r.name,imageUrl:r.imageUrl,price:referenceUsd(r.marketCapUsd),marketCapSource:typeof r.marketCapUsd==="number"&&Number.isFinite(r.marketCapUsd)&&r.marketCapUsd>0?r.marketCapSource??"GeckoTerminal":undefined,unitPrice:price(BigInt(r.mark)),volume24h:referenceUsd(r.volumeUsd),liquidity:referenceUsd(r.liquidityUsd),poolAge:referenceAge(r.poolCreatedAt,r.mint===savedReference?.market.mint&&!catalog?.markets.some(m=>m.mint===r.mint)?savedReference?.retrievedAt:catalog?.retrievedAt),change:r.changePct===null?"—":(r.changePct>=0?"+":"")+r.changePct.toFixed(2)+"%",max:100,watch:false,color:""});
+    for(const r of source.sort(compareReferenceMarketCap))byMint.set(r.mint,{mint:r.mint,symbol:r.symbol,name:r.name,imageUrl:r.imageUrl,price:referenceUsd(r.marketCapUsd),marketCapUsd:r.marketCapUsd,marketCapSource:typeof r.marketCapUsd==="number"&&Number.isFinite(r.marketCapUsd)&&r.marketCapUsd>0?r.marketCapSource??"GeckoTerminal":undefined,unitPrice:price(BigInt(r.mark)),volume24h:referenceUsd(r.volumeUsd),liquidity:referenceUsd(r.liquidityUsd),poolAge:referenceAge(r.poolCreatedAt,r.mint===savedReference?.market.mint&&!catalog?.markets.some(m=>m.mint===r.mint)?savedReference?.retrievedAt:catalog?.retrievedAt),change:r.changePct===null?"—":(r.changePct>=0?"+":"")+r.changePct.toFixed(2)+"%",max:100,watch:false,color:""});
     for(const m of marketsAt(initialMarks))if(m.mint&&!byMint.has(m.mint))byMint.set(m.mint,{...m,price:"—",unitPrice:"—",poolAge:"—",liquidity:"—",volume24h:"—"});
     return [...byMint.values()];
   },[catalog,external,savedReference]);
@@ -188,15 +188,9 @@ export function AlphaShell(){
     },1000);
     return()=>window.clearInterval(timer);
   },[ready,running,dialog,view,symbol,external]);
-  function resetCapital(capital:bigint){
-    if(!ready||storageConflict.current)throw Error("Reload account before changing capital.");
-    if(current.current.positions.length)throw Error("Close all demo positions before changing virtual capital.");
-    const old=current.current,backing=fresh(capital);
-    commit({...old,balance:capital,...(liquidity(old).shares===0n?{vault:backing.vault,poolShares:backing.vault,lpShares:0n}:{}),revision:old.revision+1});notify("Capital updated","Trade history is preserved.","success");setDialog(null);
-  }
   function account(){
     reviewing.current=true;
-    setDialog({title:"Account",appearance:"account",description:"Manage your virtual capital.",rows:[["Available",money(current.current.balance)],["Open positions",String(current.current.positions.length)]],extra:<><DemoCapitalForm initial={exactMoney(current.current.balance).replace(" SOL","")} onConfigure={resetCapital} disabled={current.current.positions.length>0}/><Waitlist compact/></>});
+    setDialog({title:"Get in early.",appearance:"signup",description:"",extra:<Waitlist compact/>});
   }
   const entries=useMemo(()=>ledger.positions.filter(p=>p.market===symbol).map(p=>({id:p.id,side:p.side,price:Number(p.entry)/1e18})),[ledger.positions,symbol]);
   const chart={active:view==="trade",market:{...scenario,price:price(ledger.marks[symbol])},candles:charts[symbol],depthRows:previewDepth,onRisk:()=>navigate("risk")};
@@ -209,9 +203,9 @@ export function AlphaShell(){
     <main>
       <Trade active={view==="trade"} openInterest={money(gross(ledger,symbol))} health="Simulation" usdMarketCap marketStats={marketStats} simulation
         picker={{active:view==="trade",market,markets:pickerRows,onSelect:selectMarket}} chart={chart}
-        nativeChart={<><ReferenceChart key={symbol} entries={entries} active={view==="trade"} scenario={charts[symbol]} simulatedMark={price(ledger.marks[symbol])} clock={chartClock[symbol]??0} running={running} reviewing={!!dialog} onToggle={()=>setRunning(v=>!v)} onRisk={()=>navigate("risk")}/></>}
+        nativeChart={<><ReferenceChart key={symbol} entries={entries} active={view==="trade"} scenario={charts[symbol]} clock={chartClock[symbol]??0} running={running} reviewing={!!dialog} onToggle={()=>setRunning(v=>!v)} onRisk={()=>navigate("risk")}/></>}
         positions={{live:{rows:ledger.positions.map(p=>({id:p.id,market:displayMarket(p.market)+" / SOL",side:p.side.toUpperCase(),size:money(p.notional)+" · "+p.leverage+"×",entry:price(p.entry),pnl:signed(value(ledger,p).payout-p.margin-p.openFee),disabled:false,close:()=>closeReview(p.id),actionLabel:"Close"})),empty:"No open positions",history,latestReceipt:<span className="muted tiny">{ledger.history.length} settled</span>}}}
-        ticket={{compactDemo:true,market,side,margin,available:money(ledger.balance),availableLabel:"Available",leverage,limit:100,quote,onSide:setSide,onMargin:setMargin,onLeverage:setLeverage,onMax:()=>setMargin(exactMoney(maxMargin(current.current,symbol,leverage)).replace(" SOL","")),onReview:review,session:"Virtual SOL",walletActions:<><button type="button" className="alpha-capital-control" onClick={account}><span>Capital</span><span>Adjust ↗</span></button></>}}/>
+        ticket={{compactDemo:true,market,side,margin,available:money(ledger.balance),availableLabel:"Available",leverage,limit:100,quote,onSide:setSide,onMargin:setMargin,onLeverage:setLeverage,onMax:()=>setMargin(exactMoney(maxMargin(current.current,symbol,leverage)).replace(" SOL","")),onReview:review,session:"Demo"}}/>
       <Landing active={navigationReady&&view==="landing"} navigate={navigate} alpha markets={marketRows}/>
       <Markets active={view==="markets"} navigate={navigate} markets={marketRows} liveMarketCap onTrade={id=>{selectMarket(id);navigate("trade");}} tableLabel="Trending markets" referenceMode extra={status?<p className="market-count" role="status">{status}</p>:undefined}/>
       <Vaults active={view==="vaults"} navigate={navigate} example={vault} marketLabel="shared virtual capital" status="Simulation" alpha markets={marketRows} controls={<LiquidityControls balance={ledger.balance} equity={lp.equity} available={lp.available} locked={ledger.positions.length>0||!ready} onFund={amount=>apply(s=>fundPool(s,amount),"Liquidity added")} onWithdraw={amount=>apply(s=>withdrawPool(s,amount),"Liquidity withdrawn")}/>}/>
@@ -221,17 +215,6 @@ export function AlphaShell(){
     <div className="alpha-toasts" aria-live="polite">{notices.map(n=><AlphaToast key={n.id} notice={n} dismiss={()=>dismiss(n.id)}/>)}</div>
     <Footer navigate={navigate}/><PreviewDialog content={dialog} onClose={()=>setDialog(null)}/>
   </div>;
-}
-
-function DemoCapitalForm({initial,onConfigure,disabled}:{initial:string;onConfigure:(capital:bigint)=>void;disabled:boolean}){
- const [input,setInput]=useState(initial),[error,setError]=useState("");
- return <form className="account-capital-form" onSubmit={event=>{event.preventDefault();try{const amount=parseMargin(input);if(amount<SANDBOX_MIN_MARGIN||amount>MAX_DEMO_CAPITAL)throw Error("Enter 0.00001–1,000,000 virtual SOL.");onConfigure(amount);}catch(e){setError(message(e));}}}>
-  <label className="account-amount"><span>Starting capital</span><div><input aria-label="Starting virtual SOL" inputMode="decimal" value={input} disabled={disabled} onChange={event=>{setInput(event.target.value);setError("");}}/><b>SOL</b></div></label>
-  <p className="account-note">Updates available virtual SOL. Trade history is kept.</p>
-  {disabled&&<p className="tiny muted">Close open positions first.</p>}
-  {error&&<p className="tiny red" role="alert">{error}</p>}
-  <button type="submit" className="primary" disabled={disabled}>Update capital</button>
- </form>;
 }
 
 function AlphaToast({notice,dismiss}:{notice:{title:string;detail?:string;tone:string};dismiss:()=>void}){

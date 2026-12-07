@@ -1,7 +1,7 @@
 import {NextResponse,type NextRequest} from "next/server";
 export function middleware(request:NextRequest){
  const pathname=request.nextUrl.pathname;
- if(pathname.startsWith("/api/")&&(!["/api/alpha/catalog","/api/alpha/candles"].includes(pathname)||!["GET","HEAD"].includes(request.method)))return new NextResponse(null,{status:404});
+ if(pathname.startsWith("/api/")&&!((pathname==="/api/waitlist"&&request.method==="POST")||(["/api/alpha/catalog","/api/alpha/candles","/api/alpha/reference"].includes(pathname)&&["GET","HEAD"].includes(request.method))))return new NextResponse(null,{status:404});
  const nonce=crypto.randomUUID().replaceAll("-","");
  const policy=["default-src 'self'",`script-src 'self' 'nonce-${nonce}'${process.env.NODE_ENV==="development"?" 'unsafe-eval'":""}`,"style-src 'self' 'unsafe-inline'","img-src 'self' data:","connect-src 'self'","object-src 'none'","base-uri 'none'","frame-ancestors 'none'","form-action 'self'"].join("; ");
  const headers=new Headers(request.headers);headers.set("Content-Security-Policy",policy);
