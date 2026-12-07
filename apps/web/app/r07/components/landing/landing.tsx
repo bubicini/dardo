@@ -1,33 +1,42 @@
-import { DotMatrix } from "../brand/dot-matrix";
-import type { Navigate } from "../../navigation";
+import {useState} from "react";
+import {DotMatrix} from "../brand/dot-matrix";
+import type {Navigate} from "../../navigation";
 import "../product-story.css";
 
+const features=[
+ {name:"Trade",title:"Beyond spot.",copy:"Long or short graduated memecoins.",tags:["Native SOL","Wallet-first"],nodes:["Market","Margin","Sign"]},
+ {name:"Risk",title:"Leverage with limits.",copy:"Price integrity and funded capacity gate exposure.",tags:["Adaptive leverage","Authenticated prices"],nodes:["Price","Risk","Admission"]},
+ {name:"Pool",title:"Shared backing.",copy:"Reserve the upside before opening.",tags:["Master Pool","Position reserves"],nodes:["LP capital","Reserve","Settle"]},
+ {name:"Data",title:"Our own data layer.",copy:"Verified receipts power native market history.",tags:["Oracle","Keeper","Indexer"],nodes:["On-chain","Verify","Index"]}
+] as const;
 export function Landing({active,navigate,alpha=false,live=false,hybrid=false}:{active:boolean;navigate:Navigate;alpha?:boolean;live?:boolean;hybrid?:boolean}){
- return <section id="landing" className={`view product-story${active?" show":""}`}>
+ const [selected,setSelected]=useState(0),f=features[selected];
+ return <section id="landing" className={`view product-story story-landing${active?" show":""}`}>
   <div className="hero r4hero">
    <DotMatrix active={active} variant="hero"/>
    <div className="hero-copy">
-    <div className="eyebrow"><i className="dot"/> PERPETUALS / BUILT ON SOLANA</div>
+    <div className="eyebrow"><i className="dot"/> BUILT ON SOLANA</div>
     <h1>Trade the<br/>long <span className="green">tail.</span></h1>
-    <p>The next wave of memecoin markets deserves more than spot. Go long or short on graduated assets with native SOL collateral, risk-gated leverage and a protocol built for the trade.</p>
-    <div className="row hero-actions"><button className="primary" data-go="trade" onClick={()=>navigate("trade")}>{alpha?"Try the Alpha":"Launch app"} <span>↗</span></button><button className="text-button" data-go="risk" onClick={()=>navigate("risk")}>Explore the protocol <span>→</span></button></div>
-    <small className="story-mode">{alpha?"Public Alpha · Virtual SOL · No transactions":live?hybrid?"Private Devnet · Test SOL only · Admission required":"Devnet · Test SOL only":"Experimental protocol · Sample preview"}</small>
+    <p>Memecoin perpetuals. Long or short.<br/>One terminal. Native SOL.</p>
+    <div className="row hero-actions"><button className="primary" data-go="trade" onClick={()=>navigate("trade")}>{alpha?"Try Alpha":"Launch app"} ↗</button><button className="story-outline" data-go="risk" onClick={()=>navigate("risk")}>How it works →</button></div>
+    <small className="story-mode">{alpha?"Simulation · Virtual SOL":live?hybrid?"Private Devnet · Test SOL":"Devnet · Test SOL":"Sample preview"}</small>
    </div>
-   <div className="hero-annotation"><span>THE LONG TAIL, UNLOCKED</span><b>One terminal. A native stack.</b><small>From market discovery to on-chain settlement.</small></div>
   </div>
-  <div className="feature-band story-proof">
-   <div><span className="index">DEVNET PILOT</span><b className="green">100×</b><p>Long and short demonstrated on CLAUDIA / SOL. Eligibility is conditional.</p></div>
-   <div><span className="index">WALLET-FIRST</span><b>One trade signature.</b><p>After session authentication, review and sign an exact transaction. No separate margin-funding step in the V4 pilot.</p></div>
-   <div><span className="index">NATIVE INFRASTRUCTURE</span><b>Built end to end.</b><p>Authenticated prices, a risk engine, keeper and own receipt indexer.</p></div>
+  <div className="story-wrap">
+   <div className="story-stats" aria-label="Dardo pilot highlights">
+    <div><span className="story-kicker">DEVNET PILOT</span><strong className="green">100×</strong><small>Long & short demonstrated</small></div>
+    <div><span className="story-kicker">WALLET-FIRST</span><strong>1 signature</strong><small>Per trade, after authentication</small></div>
+    <div><span className="story-kicker">OWN INFRASTRUCTURE</span><strong>Native stack</strong><small>Oracle · Keeper · Indexer</small></div>
+   </div>
+   <div className="story-landing-feature">
+    <div className="story-intro"><span className="story-kicker">THE EDGE</span><h2>Spot is only<br/><span className="green">half the market.</span></h2><p>Built for the tokens traders already watch.</p><button className="story-outline" onClick={()=>navigate("markets")}>Explore markets ↗</button></div>
+    <div className="story-panel story-feature">
+     <div className="story-tabs" role="group" aria-label="Explore Dardo">{features.map((v,i)=><button key={v.name} aria-pressed={selected===i} onClick={()=>setSelected(i)}>{v.name}</button>)}</div>
+     <div className="story-feature-body" key={f.name} aria-live="polite"><div><h3>{f.title}</h3><p>{f.copy}</p><div className="story-chips">{f.tags.map(t=><span key={t}>{t}</span>)}</div></div><div className="story-mini" aria-hidden="true">{f.nodes.map((n,i)=><div className="story-mini-node" key={n}><i/><span>{n}</span>{i<2&&<b className="story-mini-line"/>}</div>)}</div></div>
+     <button className="story-link" onClick={()=>navigate(selected===2?"vaults":"risk")}>{selected===2?"Explore Pool":"Explore architecture"} ↗</button>
+    </div>
+   </div>
+   <div className="story-proof-strip"><span className="story-kicker">BUILT. TESTED. PROVEN ON DEVNET.</span><b>4 finalized pilot transactions</b><button className="story-link" onClick={()=>navigate("risk")}>View evidence ↗</button></div>
   </div>
-  <div className="landing-editorial editorial-grid">
-   <DotMatrix active={active}/>
-   <div><div className="eyebrow">THE OPPORTUNITY</div><h2>Spot is only<br/><span className="green">half the market.</span></h2><p>Memecoin traders can buy and sell a wide range of tokens, but leveraged exposure is often missing. Dardo is designed to bring perpetuals to those assets without treating every pool as equally liquid or resilient.</p><button className="text-button" onClick={()=>navigate("markets")}>Explore markets →</button></div>
-   <div className="editorial-stat"><div className="index">PROOF, NOT PROMISES</div><div className="huge green">4</div><p>Finalized user transactions in our private Devnet pilot: a 100× long and short, each opened and manually closed with 0.05 test SOL margin and 5 SOL notional.</p><a className="text-button" href="https://explorer.solana.com/address/GvLxkeuVj4ytT7YQEmRuAJqERcFqKmVWjiGKTk7oXEJM?cluster=devnet" target="_blank" rel="noopener noreferrer">View Devnet program ↗</a></div>
-  </div>
-  <div className="story-section"><div className="eyebrow">THE DARDO DIFFERENCE</div><h2>Not just a terminal.<br/><span className="green">The infrastructure beneath it.</span></h2><div className="story-grid">
-   {[["01 / DISCOVER","Native market intelligence","Our Beta indexer verifies pool migration and swap receipts, reconstructs market history and serves cached data. Discovery is not execution eligibility."],["02 / EXECUTE","Wallet-first exposure","Choose a market, SOL margin and direction. Review risk limits and sign the approved transaction with your wallet."],["03 / BACK","Shared capital, explicit limits","The V4 Master Pool funds reserved upside under market and aggregate capacity constraints. Trader margin remains position-specific."],["04 / PROTECT","Risk-aware admission","Authenticated observations, 30s / 300s TWAP, freshness and funded capacity gate openings. The keeper is designed for eligible protective settlement."]].map(([n,t,p])=><article key={n} className="story-tile"><span className="index">{n}</span><h3>{t}</h3><p>{p}</p></article>)}
-  </div><div className="story-evidence"><div><span className="index">ENGINEERING EVIDENCE</span><h3>93 / 93</h3><p>91 technical tests and 2 browser checks passed offline on the optimized Beta candidate. Historical Devnet trades are separate evidence.</p></div><button className="text-button" onClick={()=>navigate("risk")}>See how it works →</button></div></div>
-  <div className="closing-cta"><DotMatrix active={active} variant="cta"/><h2>Find your next move.</h2><button className="primary" onClick={()=>navigate("trade")}>{alpha?"Try the Alpha":"Launch app"} ↗</button></div>
  </section>;
 }
