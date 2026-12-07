@@ -119,8 +119,7 @@ export function Footer({ navigate }: { navigate: Navigate }) {
   return (
     <footer className="foot">
       <span>
-        <span className="network-note">● &nbsp; Dardo · Built on Solana</span> ·
-        SOL denomination
+        <span className="network-note">● &nbsp; Dardo · Built on Solana</span>
       </span>
       <span>
         <a
