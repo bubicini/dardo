@@ -1,15 +1,15 @@
-import {Component} from "react";
 import type {ReactNode} from "react";
 import type {Navigate} from "../../navigation";
+import {useStoryReveal} from "../story-reveal";
+import {ProductVisual} from "../product-visual";
 import "../product-story.css";
-const layers=[
- {id:"discover",name:"Discover",tag:"NATIVE INDEXER",hero:"Receipts.",accent:"Not estimates.",copy:"Verified migrations and swaps build market history.",facts:["CPI verification","SQLite / OHLCV"],detail:"Source revisions, exact token transfers and canonical order are checked. Cursors and deduplicated events persist history; gaps stay explicit. Alpha uses display-only references."},
- {id:"oracle",name:"Price",tag:"AUTHENTICATED ORACLE",hero:"30s / 300s",accent:"TWAP",copy:"Ordered, authenticated prices gate exposure.",facts:["Freshness","Depth","Divergence"],detail:"Registered publishers authenticate observations. Warmup, stale data, volatility or divergence can block entries. Independent source redundancy and sustained uptime remain unproven."},
- {id:"adaptive",name:"Admit",tag:"RISK ENGINE",hero:"Risk first.",accent:"Leverage second.",copy:"Market conditions and funded capacity decide admission.",facts:["Notional","Exposure","Leverage"],detail:"Program and gateway enforce market and aggregate capacity, evidence and authorization. 100× was demonstrated on one market. The private pilot is bounded and time-limited."},
- {id:"reserve",name:"Back",tag:"MASTER POOL",hero:"Reserve.",accent:"Then open.",copy:"Shared SOL backing, separate position margin.",facts:["Finite profit reserve","Market limits"],detail:"V4 tracks finite obligations across approved markets. LP capital can be lost. Public V4 LP admission is unavailable."},
- {id:"execution",name:"Execute",tag:"WALLET-FIRST",hero:"1 signature.",accent:"Per trade.",copy:"After authentication, review and sign the exact transaction.",facts:["Fee checks","Automatic funding"],detail:"Gateway validates instructions, simulates and submits the authorized packet. Uncertain submissions are reconciled, not blindly duplicated. Alpha has no wallet or network transaction."},
- {id:"protect",name:"Protect",tag:"KEEPER",hero:"Verify.",accent:"Then act.",copy:"Eligible protective targets are simulated and journaled.",facts:["Durable journal","Reconciliation"],detail:"The keeper verifies eligibility before recording and sending an attempt. Live V4 keeper-triggered settlement and continuous independent protection remain unverified."},
- {id:"settlement",name:"Settle",tag:"SOLANA SETTLEMENT",hero:"Close.",accent:"Reconcile.",copy:"Realized PnL and fees settle under program rules.",facts:["Native SOL","Finalized receipts"],detail:"Settlement releases reserved capital. Four prior finalized Devnet user transactions demonstrate manual long and short cycles. The optimized runtime has not been live-soak tested."}
+
+const chapters=[
+ {id:"discover",tag:"NATIVE INDEXER",title:"On-chain data.",accent:"Not estimates.",copy:"Verified migrations and swaps become market history.",visual:"indexer",detail:"Source revisions, token transfers and canonical order are checked. SQLite persists deduplicated events and resumable cursors. OHLCV gaps remain explicit; Alpha reference data is display-only."},
+ {id:"oracle",tag:"ORACLE / RISK ENGINE",title:"Price integrity.",accent:"Then leverage.",copy:"Authenticated observations, TWAP, depth and capacity gate entry.",visual:"price",detail:"Registered publishers submit ordered observations. The risk engine checks 30s/300s TWAP, freshness, divergence, volatility, market exposure and funded capacity. Warmup or unhealthy data can block entries. Independent redundancy and continuous uptime remain unproven."},
+ {id:"reserve",tag:"MASTER POOL",title:"Back every trade.",accent:"Before it opens.",copy:"Shared SOL capital. Separate position margin. Finite reserves.",visual:"pool",detail:"V4 enforces market and aggregate reserve budgets. Gross profit is bounded by funded capacity, not guaranteed. LPs can lose capital; public V4 LP admission is unavailable."},
+ {id:"execution",tag:"WALLET-FIRST",title:"Review. Sign.",accent:"Trade.",copy:"One trade signature after authentication. No separate deposit.",visual:"wallet",detail:"The gateway validates instruction and fee constraints, simulates and submits the exact authorized packet. Uncertain submissions are reconciled rather than blindly duplicated. Alpha is local simulation without a wallet."},
+ {id:"settlement",tag:"KEEPER / SETTLEMENT",title:"Close the loop.",accent:"On Solana.",copy:"Eligible protection, realized PnL and reconciled receipts.",visual:"settle",detail:"Voluntary closes settle under program rules. The keeper verifies eligibility, simulates, journals and reconciles attempts. Live V4 keeper-triggered settlement and independent continuous protection remain unverified. The optimized runtime has not been live-soak tested."}
 ] as const;
 const receipts=[
  ["Long · 01","5WsrEf6NaQkqVJhghY2Q94v8QWPh59PGAx3dytDNtC4fa8ethHJ9ctQC7dAXXdVnSCiHd7q4T9eknySidfNpykWa"],
@@ -17,17 +17,16 @@ const receipts=[
  ["Short · 01","5YzMRbsSdUn67qipbnjptdhngbKweMESCmrmJjCYW4cHETHVijBcNLjjNFNwwX5WMSTZDuTsrmPqkH2qb4TqgcPE"],
  ["Short · 02","njNX3npSqSwhgdrh96bQh1rTEKkcU58TdVLQwXoYKWSjDY2j4sw76xa1vVtELLL3naCKVhmDnErGhZkTuC1HYBE"]
 ] as const;
-type Props={active:boolean;navigate:Navigate;diagnostics?:ReactNode;alpha?:boolean};
-export class Protocol extends Component<Props,{selected:number}>{
- state={selected:0};
- render(){const {active,navigate,diagnostics,alpha=false}=this.props;const {selected}=this.state;const l=layers[selected];
- return <section id="risk" className={`view wide editorial-page product-story d9-inner${active?" show":""}`}>
-  <div className="d9-head"><span className="d9-eyebrow">THE DARDO STACK / V4</span><h1>From market<br/>to <span>settlement.</span></h1><p>Seven layers. One trade.</p></div>
-  <div className="d9-architecture"><div className="d9-steps" role="group" aria-label="Protocol architecture">{layers.map((v,i)=><button type="button" id={v.id} key={v.id} aria-pressed={selected===i} onClick={()=>this.setState({selected:i})}><span>{String(i+1).padStart(2,"0")}</span><b>{v.name}</b><i>{selected===i?"→":""}</i></button>)}</div>
-   <div className="d9-light d9-layer"><div className="d9-line"><span className="d9-eyebrow">{l.tag}</span><span className="d9-caption">0{selected+1} / 07</span></div><div className="d9-layer-main" key={l.id} aria-live="polite"><h2>{l.hero}<br/><span>{l.accent}</span></h2><p>{l.copy}</p><div className="d9-facts">{l.facts.map(f=><span key={f}>{f}</span>)}</div></div><details className="d9-details" key={"detail-"+l.id}><summary>Technical details</summary><p>{l.detail}</p></details><div className="d9-line"><button className="d9-dark-link" disabled={selected===0} onClick={()=>this.setState({selected:selected-1})}>← Previous</button>{l.id==="reserve"&&<button className="d9-dark-link" onClick={()=>navigate("vaults")}>Open Pool ↗</button>}<button className="d9-dark-link" onClick={()=>this.setState({selected:(selected+1)%layers.length})}>Next →</button></div></div>
-  </div>
-  <div id="payoff" className="d9-evidence"><div><span className="d9-eyebrow">PRIVATE DEVNET PILOT</span><h2>100× long & short.</h2><p>0.05 test SOL → 5 SOL notional · Manual closes</p></div><div className="d9-receipts">{receipts.map(([label,sig])=><a key={sig} href={"https://explorer.solana.com/tx/"+sig+"?cluster=devnet"} target="_blank" rel="noopener noreferrer">{label} ↗</a>)}</div></div>
-  <details id="disclosures" className="d9-details"><summary>Risk, disclosures & evidence</summary><p>{alpha?"Simulation only. Virtual SOL; no transactions.":"Private Devnet. Experimental, unaudited software."} Leverage amplifies losses. Profits are bounded; LP capital is at risk. Unavailable prices may block entry or delay settlement.</p><p>Earlier candidates passed 100 technical and 6 synthetic browser tests. This is not a Mainnet release.</p>{diagnostics}<a href="https://explorer.solana.com/address/GvLxkeuVj4ytT7YQEmRuAJqERcFqKmVWjiGKTk7oXEJM?cluster=devnet" target="_blank" rel="noopener noreferrer">Devnet program ↗</a></details>
+
+export function Protocol({active,navigate,diagnostics,alpha=false}:{active:boolean;navigate:Navigate;diagnostics?:ReactNode;alpha?:boolean}){
+ useStoryReveal("risk",active);
+ return <section id="risk" className={`view wide editorial-page product-story d9-inner d10-protocol${active?" show":""}`}>
+  <div className="d9-head d10-protocol-head"><span className="d9-eyebrow">THE DARDO STACK</span><h1>From market<br/>to <span>settlement.</span></h1><p>Native infrastructure. One seamless trade.</p></div>
+  <div className="d10-chapters">{chapters.map((c,i)=><article id={c.id} key={c.id} className={`d10-story d10-chapter${i%2?" d10-light-story d10-reverse":""}`} data-story-reveal="">
+   <div className="d10-copy"><span className="d9-eyebrow">{c.tag}</span><h2>{c.title}<br/><span>{c.accent}</span></h2><p>{c.copy}</p><details className="d9-details"><summary>Technical details</summary><p>{c.detail}</p></details>{c.id==="reserve"&&<button className="d9-quiet" onClick={()=>navigate("vaults")}>Explore Pool ↗</button>}</div>
+   <ProductVisual kind={c.visual}/>
+  </article>)}</div>
+  <div className="d10-end" data-story-reveal=""><h2>Find your next move.</h2><button className="d9-primary" onClick={()=>navigate("trade")}>{alpha?"Try Alpha":"Launch app"} ↗</button></div>
+  <details id="disclosures" className="d9-details"><summary>Risk &amp; disclosures</summary><p>{alpha?"Simulation only. Virtual SOL; no on-chain transactions.":"Private Devnet only. Experimental, unaudited software."} Leverage amplifies losses. Profits are bounded; LP capital is at risk. Unavailable prices may block entry or delay settlement. 100× availability depends on market eligibility and funded capacity. No Mainnet release.</p><p>{alpha?"Market references are supplied by GeckoTerminal; they do not authorize execution. Scenario prices and volume are illustrative.":"Native index history may be partial. Unverified values are unavailable."}</p>{diagnostics}<details id="payoff"><summary>Devnet evidence</summary><p>Historical private Devnet pilot: 100× long and short cycles with manual closes. Optimized runtime deployment and live keeper settlement remain unverified.</p><div className="d9-receipts">{receipts.map(([label,sig])=><a key={sig} href={"https://explorer.solana.com/tx/"+sig+"?cluster=devnet"} target="_blank" rel="noopener noreferrer">{label} ↗</a>)}</div><a href="https://explorer.solana.com/address/GvLxkeuVj4ytT7YQEmRuAJqERcFqKmVWjiGKTk7oXEJM?cluster=devnet" target="_blank" rel="noopener noreferrer">Devnet program ↗</a></details></details>
  </section>;
- }
 }
