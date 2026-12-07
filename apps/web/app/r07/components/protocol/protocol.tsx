@@ -21,10 +21,10 @@ const receipts=[
 
 export function Protocol({active,navigate,diagnostics,alpha=false}:{active:boolean;navigate:Navigate;diagnostics?:ReactNode;alpha?:boolean}){
  useStoryReveal("risk",active);
- return <section id="risk" className={`view wide editorial-page product-story d9-inner d10-protocol${active?" show":""}`}>
-  <div className="d9-head d10-protocol-head d11-header"><DotMatrix active={active}/><h1>From market<br/>to <span>settlement.</span></h1><p>Native infrastructure. One seamless trade.</p></div>
+ return <section id="risk" className={`view wide editorial-page product-story markets-editorial d10-protocol${active?" show":""}`}>
+  <div className="page-hero"><DotMatrix active={active}/><h1>From market to <span className="green">settlement.</span></h1><p>Native infrastructure. One seamless trade.</p></div>
   <div className="d10-chapters">{chapters.map((c,i)=><article id={c.id} key={c.id} className={`d10-story d10-chapter d11-chapter${i%2?" d10-reverse":""}`} data-story-reveal="">
-   <div className="d10-copy"><span className="d11-chapter-label">{c.tag}</span><h2>{c.title}<br/><span>{c.accent}</span></h2><p>{c.copy}</p><details className="d9-details"><summary>Technical details</summary><p>{c.detail}</p></details>{c.id==="reserve"&&<button className="d9-quiet" onClick={()=>navigate("vaults")}>Explore Pool ↗</button>}</div>
+   <div className="d10-copy"><span className="d11-chapter-label">{c.tag}</span><h2>{c.title}<br/><span>{c.accent}</span></h2><p>{c.copy}</p><details className="d9-details d12-technical"><summary>Technical details</summary><p>{c.detail}</p></details>{c.id==="reserve"&&<button className="d9-quiet" onClick={()=>navigate("vaults")}>Explore Pool ↗</button>}</div>
    <ProductVisual kind={c.visual} active={active}/>
   </article>)}</div>
   <div className="d10-end" data-story-reveal=""><h2>Find your next move.</h2><button className="d9-primary" onClick={()=>navigate("trade")}>{alpha?"Try Alpha":"Launch app"} ↗</button></div>
