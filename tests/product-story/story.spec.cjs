@@ -8,6 +8,7 @@ const native={mint:A,pool:A,symbol:"TROLL",name:"Troll",time:Math.floor(now/1000
 test("product story, Pool flow, evidence and scoped trading metadata",async({page},info)=>{
  const errors=[],writes=[],selected=[];
  page.on("pageerror",e=>errors.push(e.message));
+ page.on("console",m=>{if(m.type()==="error"&&/hydrat|did not match|didn.t match|minified react error #(?:418|423|425)/i.test(m.text()))errors.push(m.text());});
  if(alpha){
   // Exercise actual middleware/route with a rejected mint, not the live provider.
   expect((await page.request.get("/api/alpha/reference?mint=unknown")).status()).toBe(400);
@@ -45,6 +46,9 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
    await expect(part).not.toHaveAttribute("data-story-reveal","pending");
   }
  };
+ await landing.locator(".d10-leverage-story").scrollIntoViewIfNeeded();
+ await expect(landing.locator(".d12-leverage-reveal")).not.toHaveAttribute("data-story-reveal","pending");
+ await expect(landing.locator(".d12-leverage-reveal")).toHaveAttribute("data-story-reveal","visible");
  await landing.getByRole("slider",{name:"Illustrative leverage"}).fill("37");
  await expect(landing.locator(".d11-exposure strong")).toHaveText("37 SOL");
  await expect(landing.locator(".d11-equation b").last()).toHaveText("37×");
@@ -68,6 +72,8 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  const markets=page.locator("#markets");
  await expect(markets.locator("h1")).toContainText("Find your");
  await expect(markets.locator(".page-hero > .eyebrow")).toHaveCount(0);
+ const headerStyle=async(root)=>root.locator(".page-hero").evaluate(el=>{const s=getComputedStyle(el),h=getComputedStyle(el.querySelector("h1")),m=getComputedStyle(el.querySelector(".matrix-field"));return [s.minHeight,s.paddingTop,s.paddingBottom,h.fontSize,m.opacity,m.maskImage,m.width];});
+ const commonHeader=await headerStyle(markets);
  await expect(markets.getByRole("button",{name:"Refresh",exact:true})).toHaveCount(0);
  await expect(markets.locator(".market-data-note")).toHaveCount(0);
  await expect(markets.locator(".section-line .market-count")).toBeVisible();
@@ -77,8 +83,10 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  await expect(page).toHaveURL(/#pool$/);
  const pool=page.locator("#vaults");await expect(pool).toBeVisible();
  await expect(pool.locator("h1")).toContainText("More markets.");
- await expect(pool.locator(".d11-header .matrix-field canvas")).toBeVisible();
- await expect(pool.locator(".d11-header > .d9-eyebrow")).toHaveCount(0);
+ await expect(pool.locator(".page-hero .matrix-field canvas")).toBeVisible();
+ await expect(pool.locator(".page-hero > .d9-eyebrow")).toHaveCount(0);
+ expect(await headerStyle(pool)).toEqual(commonHeader);
+ await expect(pool.locator(".d12-pool-info")).not.toContainText("Virtual capital · No deposits");
  await expect(pool.locator(".d11-engine h3")).toHaveText("Liquidity Hybrid Engine.");
  await pool.getByRole("button",{name:"Reserve",exact:true}).click();
  await expect(pool.locator(".d9-pixels")).toHaveAttribute("aria-label","30 of 100 illustrative units reserved");
@@ -99,10 +107,13 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  await expect(price.locator(".d10-copy h2")).toContainText("Price integrity.");
  await expect(price.locator(".d11-scene svg")).toBeVisible();
  await expect(risk.locator(".d10-chapter.d10-light-story")).toHaveCount(0);
- await expect(risk.locator(".d11-header .matrix-field canvas")).toBeVisible();
+ await expect(risk.locator(".page-hero .matrix-field canvas")).toBeVisible();
+ expect(await headerStyle(risk)).toEqual(commonHeader);
+ await expect(risk.locator(".d12-index svg g rect")).toHaveCount(26);
  await expect(price.locator("details")).not.toHaveAttribute("open","");
  await price.locator("summary").click();
  await expect(price.locator("details")).toHaveAttribute("open","");
+ expect(await price.locator("details > p").evaluate(el=>getComputedStyle(el).fontSize)).toBe("13px");
  await price.locator("summary").click();
  await revealAll(risk);
  await expect(risk.locator("#settlement .d10-copy h2")).toContainText("Close the loop.");
@@ -121,7 +132,9 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   await expect(page.locator("#mainToken img")).toBeVisible();
   await page.getByRole("button",{name:"Account",exact:true}).click();
   await page.getByRole("textbox",{name:"Starting virtual SOL"}).fill("250");
-  await page.getByRole("button",{name:"Reset with this virtual balance"}).click();
+  await expect(page.locator("#dialog.editorial-account")).toBeVisible();
+  await expect(page.getByRole("button",{name:"Got it",exact:true})).toHaveCount(0);
+  await page.getByRole("button",{name:"Update capital"}).click();
   await page.locator("#margin").fill("100");
   await page.locator("#levSlider").fill("37");
   await expect(page.locator("#qNotional")).toHaveText("3700 SOL");
