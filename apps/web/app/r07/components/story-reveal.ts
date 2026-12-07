@@ -15,7 +15,7 @@ export function useStoryReveal(id:string,active:boolean){
   },{threshold:.08,rootMargin:"0px 0px -12px 0px"});
   for(const node of nodes){
    // Don't hide content already in view on hydration or a direct anchor jump.
-   if(node.getBoundingClientRect().top>innerHeight+12){
+   if(node.getBoundingClientRect().top>=innerHeight-12){
     node.setAttribute("data-story-reveal","pending");observer.observe(node);
    }
   }
