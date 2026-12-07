@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { mergeTrending, normalizeTrending, enrichMarketCaps, compareReferenceMarketCap, type ReferenceMarket } from "../../../r07/alpha/reference-data";
+import { mergeTrending, normalizeTrending, enrichMarketCaps, enrichReferenceImages, compareReferenceMarketCap, type ReferenceMarket } from "../../../r07/alpha/reference-data";
 export const runtime="nodejs";
 export const dynamic="force-dynamic";
 const headers={"Cache-Control":"public, s-maxage=180, stale-while-revalidate=60"};
@@ -23,7 +23,7 @@ async function load():Promise<Catalog>{
  }
  if(!pages.length)throw Error("No source response");
  let markets=mergeTrending(pages);
- const missing=markets.filter(m=>m.marketCapUsd===null).map(m=>m.mint);
+ const missing=markets.filter(m=>m.marketCapUsd===null||!m.imageUrl).map(m=>m.mint);
  const batches=Array.from({length:Math.ceil(missing.length/30)},(_,i)=>missing.slice(i*30,i*30+30));
  const enrichments=await Promise.allSettled(batches.map(async batch=>{
    const response=await fetch("https://api.dexscreener.com/tokens/v1/solana/"+batch.join(","),{next:{revalidate:180},signal:AbortSignal.timeout(5000)});
@@ -32,7 +32,7 @@ async function load():Promise<Catalog>{
    if(!Array.isArray(data))throw Error("Invalid cap response");
    return data;
  }));
- for(const result of enrichments)if(result.status==="fulfilled")markets=enrichMarketCaps(markets,result.value);
+ for(const result of enrichments)if(result.status==="fulfilled")markets=enrichReferenceImages(enrichMarketCaps(markets,result.value),result.value);
  return {source:"GeckoTerminal",markets:markets.sort(compareReferenceMarketCap),retrievedAt:new Date().toISOString(),pages:pages.length,requestedPages:pageCount,executionAuthorized:false};
 }
 export async function GET(){
