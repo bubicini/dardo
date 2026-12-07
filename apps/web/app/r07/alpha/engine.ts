@@ -67,7 +67,7 @@ export function move(s:Ledger,market:string,bps:number):Ledger{
 // Alternating regimes and pullbacks are illustrative, not market observations.
 export function demoMoveBps(tick:number):number{
  const n=((tick%72)+72)%72,dir=n<30?1:n<60?-1:1;
- const magnitude=[24,37,18,53,31,12,44,29,65,23,36,48][n%12];
+ const magnitude=[30,46,22,65,39,15,55,36,80,28,45,60][n%12];
  return dir*magnitude*(n%9===6?-1:1);
 }
 export function advanceDemo(s:Ledger,marketTicks:readonly {market:string;tick:number}[]):Ledger{
