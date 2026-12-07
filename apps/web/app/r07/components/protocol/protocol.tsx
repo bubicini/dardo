@@ -3,6 +3,7 @@ import {DotMatrix} from "../brand/dot-matrix";
 import type {Navigate} from "../../navigation";
 import type {ReactNode} from "react";
 import "../product-story.css";
+import {StoryGraphic} from "../story-graphic";
 
 const layers=[
  {id:"discover",name:"Discover",tag:"INDEXER",title:"Find the market.",copy:"Verified pool migrations and swap receipts.",nodes:["Pool","Receipt","Catalog"],facts:["Canonical migration","CPI verification","SQLite / OHLCV"],detail:"Beta checks source revisions, token transfers and canonical order. Deduplicated events and cursors preserve history; gaps remain explicit. Alpha references are display-only."},
@@ -27,7 +28,7 @@ export function Protocol({active,navigate,diagnostics,alpha=false}:{active:boole
   <div className="story-panel story-architecture">
    <div className="story-steps" role="group" aria-label="Protocol architecture">{layers.map((l,i)=><button id={l.id} key={l.id} aria-pressed={selected===i} onClick={()=>setSelected(i)}><span>{String(i+1).padStart(2,"0")}</span>{l.name}</button>)}</div>
    <div className="story-layer" key={layer.id} aria-live="polite"><div className="story-layer-copy"><span className="story-kicker">{layer.tag}</span><h2>{layer.title}</h2><p>{layer.copy}</p><div className="story-chips">{layer.facts.map(f=><span key={f}>{f}</span>)}</div></div>
-    <div className="story-mini story-architecture-visual" aria-hidden="true">{layer.nodes.map((n,i)=><div className="story-mini-node" key={n}><i/><span>{n}</span>{i<2&&<b className="story-mini-line"/>}</div>)}</div>
+    <StoryGraphic kind={layer.id} nodes={layer.nodes}/>
     <details className="story-details"><summary>Technical details</summary><p>{layer.detail}</p></details>
     <div className="story-bottom"><button className="story-link" disabled={selected===0} onClick={()=>setSelected(i=>i-1)}>← Previous</button>{layer.id==="reserve"&&<button className="story-link" onClick={()=>navigate("vaults")}>Open Pool ↗</button>}<button className="story-link" onClick={()=>setSelected(i=>(i+1)%layers.length)}>Next →</button></div>
    </div>
