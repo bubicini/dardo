@@ -31,6 +31,8 @@ export const mintPattern = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 export function useCatalog(mint: string) {
   const [markets, setMarkets] = useState<Token[]>([]);
   const [lookup, setLookup] = useState("");
+  const [selectedMetadata,setSelectedMetadata]=useState<Token|null>(null);
+  const hasSelected=markets.some(row=>row.mint===mint);
   const [readiness, setReadiness] = useState<{ mint: string; open: boolean } | null>(null);
   const [configured, setConfigured] = useState<string[]>([DEFAULT_MINT]);
   // The shared catalog and configured mint list do not depend on the selected mint.
@@ -77,6 +79,29 @@ export function useCatalog(mint: string) {
     const interval=setInterval(()=>{if(!document.hidden)void read();},12000);
     return()=>{controller.abort();clearInterval(interval);};
   },[mint]);
+  // Search the native cache by exact mint when the selected token is outside
+  // the first catalog page. No resolve=1, source ingestion, or execution authority.
+  useEffect(()=>{
+    if(hasSelected||!mintPattern.test(mint))return;
+    const controller=new AbortController();
+    let inFlight=false;
+    async function read(){
+      if(inFlight||controller.signal.aborted)return;
+      inFlight=true;
+      try{
+        const response=await fetch("/api/market-data?q="+encodeURIComponent(mint),{cache:"no-store",signal:AbortSignal.any([controller.signal,AbortSignal.timeout(4000)])});
+        const data=response.ok?await response.json():null;
+        if(!controller.signal.aborted){
+          const row=Array.isArray(data?.markets)?data.markets.find((r:Token)=>r?.mint===mint):undefined;
+          setSelectedMetadata(row??null);
+        }
+      }catch{if(!controller.signal.aborted)setSelectedMetadata(null);}
+      finally{inFlight=false;}
+    }
+    void read();
+    const timer=setInterval(()=>{if(!document.hidden)void read();},12000);
+    return()=>{controller.abort();clearInterval(timer);};
+  },[mint,hasSelected]);
   async function resolve(mint: string) {
     if (!mintPattern.test(mint)) return;
     setLookup("Verifying on-chain pool…");
@@ -91,7 +116,7 @@ export function useCatalog(mint: string) {
       setLookup("");
     } catch { setLookup("On-chain lookup unavailable."); }
   }
-  return { markets, resolve, lookup, configured, openingAllowed: readiness?.mint === mint ? readiness.open : null };
+  return { markets: !hasSelected&&selectedMetadata?.mint===mint?[...markets,selectedMetadata]:markets, resolve, lookup, configured, openingAllowed: readiness?.mint === mint ? readiness.open : null };
 }
 
 export function useNativeSeries(mint: string, timeframe: Interval, active: boolean) {
