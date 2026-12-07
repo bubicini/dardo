@@ -87,8 +87,10 @@ export function ProductVisual({kind,active=true}:{kind:Visual;active?:boolean}){
 
 
 // Product-led illustrations: all numbers and events are explanatory fixtures.
-type MovieKind="indexer"|"oracle"|"risk"|"pool"|"keeper";
+type MovieKind="discovery"|"indexer"|"oracle"|"risk"|"pool"|"keeper"|"gateway";
 const movieFrames={
+ discovery:["Detect migration","Identify SOL pool","Index market","Evaluate eligibility"],
+ gateway:["Prepare transaction","Validate exact message","Simulate signed packet","Reconcile receipt"],
  indexer:["Read receipt","Verify transfers","Order events","Update candles"],
  oracle:["Observe","Authenticate","Compare TWAP","Publish"],
  risk:["Read market","Check exposure","Check reserve","Admit"],
@@ -117,7 +119,12 @@ export function ProtocolMovie({kind,active}:{kind:MovieKind;active:boolean}){
  },[active,visible,paused,reduced,frame]);
  const reserve=frame===0||frame===3?0:frame===1?12:30;
  return <div ref={root} className={`r13-movie r13-movie-${kind}`} data-frame={frame}>
-  {kind==="indexer"?<div className="r13-terminal-cut">
+  {kind==="discovery"?<div className="r14-discovery-cut">
+  <div className="r13-terminal-head"><b>Trending markets</b><span>Solana / SOL</span></div>
+  <div className="r14-discovery-route"><span data-active={frame>=0}>Graduation</span><i>→</i><span data-active={frame>=1}>SOL pool</span><i>→</i><span data-active={frame>=2}>Market</span></div>
+  <div className="r14-discovery-table"><div><span>Market</span><span>Data</span><span>Execution</span></div>{["CLAUDIA","TROLL"].map((name,i)=><div key={name} data-visible={frame>=i+1}><b><i>{name[0]}</i>{name} / SOL</b><span>{frame>=2?"Indexed":"Checking"}</span><span>{frame===3?"Risk check":"Observe"}</span></div>)}</div>
+  <div className="r14-discovery-result"><i/>{frame===3?"Trading subject to eligibility":phases[frame]}</div>
+ </div>:kind==="gateway"?<div className="r14-gateway-cut"><div className="r13-terminal-head"><b>Transaction review</b><span>Wallet-first</span></div><div className="r14-gateway-paper"><span>Instruction envelope</span><strong>{frame===3?"Reconciled":"Exact message"}</strong><div className="r14-packet-lines" aria-hidden="true">{[84,60,92,43,72].map((n,i)=><i key={i} style={{width:n+"%"}}/>)}</div></div>{["Fee & instruction bounds","Signed simulation","Receipt reconciliation"].map((label,i)=><div className="r13-check" key={label}><span>{label}</span><b data-done={frame>=i+1}>{frame>=i+1?"✓":"—"}</b></div>)}</div>:kind==="indexer"?<div className="r13-terminal-cut">
     <div className="r13-terminal-head"><b>Market / SOL</b><span>Native history</span></div>
     <div className="r13-receipt-strip"><i/><span>{["Pool migration","Swap receipt","Ordered event","Candle committed"][frame]}</span><b>{frame===3?"✓":"···"}</b></div>
     <svg viewBox="0 0 320 156" aria-hidden="true"><g stroke="#282c2a" fill="none"><path d="M0 25H320M0 64H320M0 103H320M64 0V135M128 0V135M192 0V135M256 0V135"/></g>{[[98,83,73,111],[83,94,72,104],[94,72,66,106],[72,61,53,80],[61,81,52,91],[81,54,43,90],[54,62,45,73],[62,39,31,71],[39,51,28,60],[51,29,20,58],[29,38,15,49],[38,18,10,46]].map(([o,c,h,l],i)=>{const x=13+i*26,color=c<o?"#00ff8d":"#f0787a";return <g key={i} stroke={color} opacity={i<9+frame?1:.13}><path d={`M${x} ${h}V${l}`}/><rect x={x-5} y={Math.min(o,c)} width="10" height={Math.abs(o-c)} fill={color}/><rect x={x-5} y={150-(i%4+1)*3} width="10" height={(i%4+1)*3} fill={color} opacity=".45"/></g>})}</svg>
