@@ -92,10 +92,10 @@ export function fundPool(s:Ledger,amount:bigint):Ledger{
  return {...s,balance:s.balance-amount,vault:s.vault+amount,poolShares:supply+minted,lpShares:shares+minted,revision:s.revision+1};
 }
 export function withdrawPool(s:Ledger,amount:bigint):Ledger{
- const {supply,shares,available}=liquidity(s);
+ const {supply,shares,equity,available}=liquidity(s);
  requireOk(s.sandbox&&s.positions.length===0,"Close open positions before adjusting liquidity");
  requireOk(amount>0n&&amount<=available,"Amount exceeds withdrawable liquidity");
- const burned=(amount*supply+s.vault-1n)/s.vault;
+ const burned=amount===equity?shares:(amount*supply+s.vault-1n)/s.vault;
  requireOk(burned<=shares&&burned<supply,"Invalid share redemption");
  return {...s,balance:s.balance+amount,vault:s.vault-amount,poolShares:supply-burned,lpShares:shares-burned,revision:s.revision+1};
 }
