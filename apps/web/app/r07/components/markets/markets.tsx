@@ -33,7 +33,6 @@ export function Markets({
     >
       <div className="page-hero">
         <DotMatrix active={active} />
-        <div className="eyebrow">DISCOVER</div>
         <h1>
           Find your <span className="green">next move.</span>
         </h1>
