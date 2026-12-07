@@ -186,3 +186,22 @@
 .alpha-shell .r19-picker-row>.market{flex:1;min-width:0}
 .alpha-shell .r19-watch-star{display:grid;place-items:center;flex:0 0 31px;height:34px;padding:0;border:0;background:transparent;color:#7d8881;border-radius:5px}
 .alpha-shell .r19-watch-star[aria-pressed=true]{color:#00d983}.alpha-shell .r19-watch-star:hover,.alpha-shell .r19-watch-star:focus-visible{background:#1d2b22;color:#9bf4bd;outline:1px solid #506b59}
+
+/* R20: only the results scroll; keep the menu below the header and above the chart. */
+.alpha-shell .market-menu:not([hidden]){top:calc(100% + 16px)!important;overflow:hidden!important;overflow-y:hidden!important;max-height:min(370px,calc(100dvh - 190px))!important;scrollbar-width:none}
+.alpha-shell .market-menu .rail-head,.alpha-shell .market-menu .tabs{flex:none;overflow:hidden!important;position:relative;z-index:1}
+.alpha-shell .market-menu #marketlist{max-height:none!important;overflow-y:auto!important;overflow-x:hidden!important;scrollbar-width:thin}
+.alpha-shell .native-chart-header{flex-wrap:wrap;gap:5px}
+.alpha-shell .alpha-replay-intervals{flex-wrap:wrap;gap:3px}
+.alpha-shell .alpha-toasts{top:68px;right:16px;bottom:auto;width:min(278px,calc(100vw - 32px));gap:5px}
+.alpha-shell .alpha-toast{padding:8px 9px;gap:7px;grid-template-columns:20px minmax(0,1fr) 18px;border-radius:9px}
+.alpha-shell .alpha-toast-icon{width:20px;height:20px;font-size:12px}
+.alpha-shell .alpha-toast b{font-size:12px}.alpha-shell .alpha-toast p{font-size:11px;margin-top:2px}.alpha-shell .alpha-toast button{font-size:17px}
+.alpha-shell #dialog.r20-review{--review-accent:#78f5a0;width:min(390px,calc(100vw - 28px));background:radial-gradient(ellipse at 0% 0%,#243e2c,#111713 65%);border:1px solid #405648;border-radius:15px;padding:24px;box-shadow:0 24px 90px #000b}
+.alpha-shell #dialog.r20-review[data-trade-side=short]{--review-accent:#ff797e;background:radial-gradient(ellipse at 0% 0%,#40262b,#161315 65%);border-color:#58383e}
+.alpha-shell #dialog.r20-review h2{font-size:25px;color:var(--review-accent);letter-spacing:-.035em;margin:0 0 8px}
+.alpha-shell #dialog.r20-review #dialogText{font-size:12px;line-height:1.5}
+.alpha-shell #dialog.r20-review .dialog-summary{border:1px solid #38473d;border-radius:9px;background:#101511;padding:12px;margin:16px 0;display:grid;gap:11px}
+.alpha-shell #dialog.r20-review .dialog-summary .row{gap:12px}.alpha-shell #dialog.r20-review .dialog-summary b{font-variant-numeric:tabular-nums;color:#f5f5f5}
+.alpha-shell #dialog.r20-review form>.row{display:grid;grid-template-columns:1fr 2fr;gap:8px}
+.alpha-shell #dialog.r20-review button{border-radius:8px;min-height:42px}.alpha-shell #dialog.r20-review .primary{background:var(--review-accent);color:#08130b}

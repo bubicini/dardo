@@ -18,7 +18,7 @@ import { compareReferenceMarketCap, type ReferenceMarket } from "./reference-dat
 import { initialLedger, prepare, open, close, move, value, reserved, gross, price, money as exactMoney, parseMargin, maxMargin, liquidity, fundPool, withdrawPool, SANDBOX_MIN_MARGIN, SOL, type Ledger, type Prepared } from "./engine";
 import {displayMoney as money} from "./display-money";
 import {replayStep,replayCandle} from "./realistic-replay";
-import {seedReplay,REPLAY_BARS} from "./replay-chart";
+import {seedReplay,appendReplayTick,REPLAY_TICK_MS,REPLAY_TICKS_PER_BAR} from "./replay-chart";
 import {SESSION_KEY,encodeSession,decodeSession} from "./session";
 import "../r07.css";
 import "./alpha.css";
@@ -54,6 +54,7 @@ export function AlphaShell(){
   const [external,setExternal]=useState<Record<string,ReferenceMarket>>({});
   const [running,setRunning]=useState(true),ticks=useRef<Record<string,number>>({});
   const [chartClock,setChartClock]=useState<Record<string,number>>({});
+  const barTicks=useRef<Record<string,number>>({});
   const reviewing=useRef(false);
   const [symbol,setSymbol]=useState<string>("CLAUDIA"),[side,setSide]=useState<Side>("long");
   const [margin,setMargin]=useState("0.05"),[leverage,setLeverage]=useState(100);
@@ -155,13 +156,13 @@ export function AlphaShell(){
     if(!q)return;
     reviewing.current=true;
     let exact:Prepared;try{exact=prepare(current.current,symbol,side,parseMargin(margin),leverage);}catch(e){reviewing.current=false;setNotice(message(e));return;}
-    setDialog({title:`${exact.side.toUpperCase()} ${exact.leverage}× · ${market.symbol}`,description:"Simulated position using Dardo SDK arithmetic. No wallet signature or blockchain transaction.",rows:[["Position size",money(exact.notional)],["Margin",money(exact.margin)],["Opening fee",money(exact.openFee)],["Reserved gross profit",money(exact.reserve)],["Entry · SOL",price(exact.entry)],["Estimated liquidation",price(exact.liquidation)]],confirmLabel:"Open position",onConfirm:()=>apply(s=>open(s,exact),"Position opened.")});
+    setDialog({appearance:"alpha-review",reviewSide:exact.side,title:`${exact.side.toUpperCase()} ${exact.leverage}× · ${market.symbol}`,description:"Simulated position using Dardo SDK arithmetic. No wallet signature or blockchain transaction.",rows:[["Position size",money(exact.notional)],["Margin",money(exact.margin)],["Opening fee",money(exact.openFee)],["Reserved gross profit",money(exact.reserve)],["Entry · SOL",price(exact.entry)],["Estimated liquidation",price(exact.liquidation)]],confirmLabel:"Open position",onConfirm:()=>apply(s=>open(s,exact),"Position opened.")});
   }
   function closeReview(id:string){
     const s=current.current,p=s.positions.find(p=>p.id===id);if(!p)return;
     reviewing.current=true;
     const v=value(s,p),revision=s.revision;
-    setDialog({title:`Close ${displayMarket(p.market)} · ${p.side.toUpperCase()} ${p.leverage}×`,description:"Simulated settlement at the current scenario price. No on-chain transaction.",rows:[["Position size",money(p.notional)],["Closing fee",money(v.closeFee)],["Net PnL",signed(v.payout-p.margin-p.openFee)],["Payout",money(v.payout)]],confirmLabel:"Close position",onConfirm:()=>apply(state=>{if(state.revision!==revision)throw Error("Price or account changed; review again");return close(state,id);},"Position closed.")});
+    setDialog({appearance:"alpha-review",reviewSide:p.side,title:`Close ${displayMarket(p.market)} · ${p.side.toUpperCase()} ${p.leverage}×`,description:"Simulated settlement at the current scenario price. No on-chain transaction.",rows:[["Position size",money(p.notional)],["Closing fee",money(v.closeFee)],["Net PnL",signed(v.payout-p.margin-p.openFee)],["Payout",money(v.payout)]],confirmLabel:"Close position",onConfirm:()=>apply(state=>{if(state.revision!==revision)throw Error("Price or account changed; review again");return close(state,id);},"Position closed.")});
   }
   // Browser-local price stream. Freeze reviewed quotes and do not catch up hidden tabs.
   useEffect(()=>{reviewing.current=dialog!==null;},[dialog]);
@@ -173,23 +174,25 @@ export function AlphaShell(){
       const markets=[...new Set([symbol,...before.positions.map(p=>p.market)])];
       const moves=markets.map(market=>({market,tick:ticks.current[market]??(market==="CLAUDIA"?0:Array.from(market).reduce((sum,ch)=>sum+ch.charCodeAt(0),0)%72)}));
       try{
-        const after=moves.reduce((state,{market,tick})=>move(state,market,replayStep(market,tick)),before);
+        const after=moves.reduce((state,{market,tick})=>move(state,market,Math.sign(replayStep(market,tick))*Math.max(1,Math.round(Math.abs(replayStep(market,tick))*.45))),before);
         for(const {market,tick} of moves)ticks.current[market]=tick+1;
         commit(after);
-        setChartClock(prev=>{const next={...prev};for(const m of markets)next[m]=(prev[m]??0)+1;return next;});
+        const newBars=new Set(markets.filter(m=>(barTicks.current[m]??0)%REPLAY_TICKS_PER_BAR===0));
+        for(const m of markets)barTicks.current[m]=(barTicks.current[m]??0)+1;
+        setChartClock(prev=>{const next={...prev};for(const m of newBars)next[m]=(prev[m]??0)+1;return next;});
         setCharts(prev=>{
           const next={...prev};
           for(const m of markets){
             const a=Number(before.marks[m])/1e18,b=Number(after.marks[m])/1e18;
             const candle=replayCandle(m,(ticks.current[m]??1)-1,a,b);
-            next[m]=[...(prev[m]??[]).slice(-(REPLAY_BARS-1)),candle];
+            next[m]=appendReplayTick(prev[m]??[],candle,newBars.has(m));
           }
           return next;
         });
         const settled=after.history.filter(h=>!before.history.some(old=>old.position.id===h.position.id));
         for(const h of settled)announceSettlement(h);
       }catch(e){setRunning(false);setNotice(message(e));}
-    },1000);
+    },REPLAY_TICK_MS);
     return()=>window.clearInterval(timer);
   },[ready,running,dialog,view,symbol,external]);
   function account(){

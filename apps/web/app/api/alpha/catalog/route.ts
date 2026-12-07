@@ -42,5 +42,5 @@ export async function GET(){
   if(now<backoffUntil){if(cached&&now-Date.parse(cached.retrievedAt)<600000)return NextResponse.json(cached,{headers});throw Error("Reference cooling down");}
   if(!flight)flight=load().then(d=>{cached=d;until=Date.now()+ttl;return d;}).catch(e=>{backoffUntil=Date.now()+60000;throw e;}).finally(()=>{flight=undefined;});
   return NextResponse.json(await flight,{headers});
- }catch{return NextResponse.json({source:"GeckoTerminal",error:"Market reference temporarily unavailable",markets:[],executionAuthorized:false},{status:503,headers:{"Cache-Control":"no-store"}});}
+ }catch{if(cached&&Date.now()-Date.parse(cached.retrievedAt)<600000)return NextResponse.json(cached,{headers:{"Cache-Control":"public, s-maxage=60"}});return NextResponse.json({source:"GeckoTerminal",error:"Market reference temporarily unavailable",markets:[],executionAuthorized:false},{status:503,headers:{"Cache-Control":"no-store"}});}
 }

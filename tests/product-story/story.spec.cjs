@@ -182,7 +182,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   await expect(surface).toHaveAttribute("data-interval","4h");
   expect(Number(await surface.getAttribute("data-candle-count"))).toBeGreaterThanOrEqual(30);
   await page.getByRole("group",{name:"Replay timeframe"}).getByRole("button",{name:"5m",exact:true}).click();
-  await expect(surface).toHaveAttribute("data-candle-count","1440");
+  await expect(surface).toHaveAttribute("data-candle-count",/^(1440|1441)$/);
   await page.locator("#trade").getByRole("button",{name:"Log",exact:true}).click();await expect(surface).toHaveAttribute("data-scale-mode","log");
   await page.locator("#trade").getByRole("button",{name:"Log",exact:true}).click();await expect(surface).toHaveAttribute("data-scale-mode","linear");
   await page.locator("#trade").getByRole("button",{name:"Auto",exact:true}).click();await expect(surface).toHaveAttribute("data-auto-scale","false");
@@ -239,7 +239,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   await page.locator("#trade [data-pos=positions]").click();
   await page.locator("#margin").fill("1");
   await page.locator("#levSlider").fill("100");
-  await page.locator("#trade").getByRole("button",{name:"Short",exact:true}).click();
+  await page.locator("#trade").getByRole("button",{name:/^SHORT$/i,exact:true}).click();
   await page.locator("#submit").click();
   await page.getByRole("button",{name:"Open position",exact:true}).click();
   await page.locator("#trade").getByRole("button",{name:"Resume",exact:true}).click();

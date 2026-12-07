@@ -15,9 +15,10 @@ const receipts=[
 
 
 type FeatureProps={id:string;tag:string;title:string;copy:string;visual:ReactNode;detail:ReactNode;light?:boolean;wide?:boolean;action?:ReactNode};
+function Accent({title}:{title:string}){const split=title.trim().lastIndexOf(" ");return split<0?<span className="r20-accent">{title}</span>:<>{title.slice(0,split+1)}<span className="r20-accent">{title.slice(split+1)}</span></>;}
 function Feature({id,tag,title,copy,visual,detail,light=false,wide=false,action}:FeatureProps){
  return <article id={id} className={`r13-feature-card r14-feature${light?" r13-light-card":""}${wide?" r14-wide":""}`} data-story-reveal="">
-  <div className="r13-card-copy"><span>{tag}</span><h3>{title}</h3><p>{copy}</p>{action}{wide&&<div className="r13-detail r14-technical r15-static-detail">{detail}</div>}</div><div className="r14-product-cut">{visual}</div>{!wide&&<div className="r13-detail r14-technical r15-static-detail">{detail}</div>}
+  <div className="r13-card-copy"><span>{tag}</span><h3><Accent title={title}/></h3><p>{copy}</p>{action}{wide&&<div className="r13-detail r14-technical r15-static-detail">{detail}</div>}</div><div className="r14-product-cut">{visual}</div>{!wide&&<div className="r13-detail r14-technical r15-static-detail">{detail}</div>}
  </article>;
 }
 function Detail({items}:{items:readonly [string,string][]}){
@@ -31,7 +32,7 @@ export function Protocol({active,navigate,diagnostics,alpha=false,markets=[]}:{a
    visual={alpha?<TokenScene markets={markets} active={active}/>:<ProtocolMovie kind="discovery" active={active}/>} action={<button className="r13-inline-link" onClick={()=>navigate("markets")}>Discover markets ↗</button>}
    detail={<Detail items={[["The problem","Long-tail spot liquidity is fragmented; price quality, collateral and execution make leveraged exposure difficult."],["Discovery","Track graduated tokens and SOL-quoted pools. Native sources include PumpSwap and supported Raydium venues. Alpha references include eligible SOL pools from external display-only providers."],["Admission","Discovery is not authorization. Beta distinguishes observable markets from configured executable markets. Price quality, liquidity and funded capacity gate execution. Alpha discovery applies a $10k reference pool liquidity filter."]]}/>}/>
   <section className="r13-feature-section">
-   <div className="r13-section-head"><h2>Exposure, with<br/>a risk engine behind it.</h2></div>
+   <div className="r13-section-head"><h2>Exposure, with<br/><span className="r20-accent">a risk engine behind it.</span></h2></div>
    <div className="r13-duo">
     <Feature id="leverage" tag="Leverage" title="Up to 100×." copy="Your margin sets exposure. Market eligibility sets the limit." visual={<LeverageVisual/>}
       detail={<Detail items={[["Notional","Margin multiplied by leverage determines position size. Both favorable and adverse moves affect PnL on that exposure."],["Bounds","The 100× private pilot is evidence for one admitted market, not universal availability. Position size, reserve, market and aggregate limits remain in force."],["Fees","Opening and closing fees are accounted for in review and settlement. The displayed liquidation price is an estimate under current terms."]]}/>}/>
@@ -40,11 +41,11 @@ export function Protocol({active,navigate,diagnostics,alpha=false,markets=[]}:{a
    </div>
   </section>
   <article id="execution" className="r13-hero-feature" data-story-reveal="">
-   <div className="r13-feature-copy"><span>Wallet-first execution</span><h2>One signature.<br/>That's the trade.</h2><p>Choose a market, margin and leverage. Long or short. Review and sign once after authentication.</p><button className="d9-dark-button" onClick={()=>navigate("trade")}>Explore trading ↗</button><div className="r14-technical r15-static-detail r15-wallet-detail"><Detail items={[["Native SOL","Margin is isolated per position and funded as part of the opening transaction. No separate margin deposit is required in the wallet-first flow."],["Review","The gateway prepares and verifies the exact transaction and fee constraints. Wallets retain signing authority."],["Settlement","Closing returns the authorized payout. Alpha runs the same SDK arithmetic locally, without signing or real funds."]]}/></div></div>
+   <div className="r13-feature-copy"><span>Wallet-first execution</span><h2>One signature.<br/><span className="r20-accent">That's the trade.</span></h2><p>Choose a market, margin and leverage. Long or short. Review and sign once after authentication.</p><button className="d9-dark-button" onClick={()=>navigate("trade")}>Explore trading ↗</button><div className="r14-technical r15-static-detail r15-wallet-detail"><Detail items={[["Native SOL","Margin is isolated per position and funded as part of the opening transaction. No separate margin deposit is required in the wallet-first flow."],["Review","The gateway prepares and verifies the exact transaction and fee constraints. Wallets retain signing authority."],["Settlement","Closing returns the authorized payout. Alpha runs the same SDK arithmetic locally, without signing or real funds."]]}/></div></div>
    <div className="r13-hero-art"><ProductVisual kind="wallet" active={active} editorial={alpha}/></div>
   </article>
   <section className="r13-feature-section">
-   <div className="r13-section-head"><h2>Data built for<br/>the long tail.</h2></div>
+   <div className="r13-section-head"><h2>Data built for<br/><span className="r20-accent">the long tail.</span></h2></div>
    <Feature id="oracle" tag="Authenticated oracle" title="Price with context." copy="Two time horizons. Ordered observations. A price the program can verify." wide
      visual={<ProtocolMovie kind="oracle" active={active} editorial={alpha}/>}
      detail={<Detail items={[["Publication","Authorized publishers verify market source identity and submit ordered observations. The program verifies the authenticated feed and sequence."],["30s / 300s TWAP","Fast and slow windows compare recent prices with longer-term context. Depth, volatility, divergence and freshness inform admission."],["Recovery","Warmup, stale and restrictive conditions can fence entries. Journaled uncertain submissions are reconciled before replacement. The private pilot has bounded authorization; sustained independent protection and source redundancy remain unverified."]]}/>}/>
@@ -56,13 +57,13 @@ export function Protocol({active,navigate,diagnostics,alpha=false,markets=[]}:{a
    </div>
   </section>
   <section className="r13-feature-section">
-   <div className="r13-section-head"><h2>Liquidity with<br/>a purpose.</h2></div>
+   <div className="r13-section-head"><h2>Liquidity with<br/><span className="r20-accent">a purpose.</span></h2></div>
    <Feature id="reserve" tag="Hybrid Liquidity Engine" title="One pool. Adaptive capacity." copy="Shared native SOL backing across admitted markets, with separate trader margin and position-level reserves." light wide
      visual={<ProtocolMovie kind="pool" active={active} editorial={alpha}/>} action={<button className="r13-inline-link" onClick={()=>navigate("vaults")}>Explore Pool ↗</button>}
      detail={<Detail items={[["Shared clearing","V4 tracks obligations against shared capital with market-specific and aggregate budgets. Profit capacity is reserved before entry."],["Position lifecycle","The reserve remains bound to the position. Voluntary close, liquidation or profit-cap settlement releases it and updates pool capital."],["Pool tab","Deposit virtual SOL to acquire proportional pool shares, view your liquidity and the reserve allocation, or redeem by amount when all positions are closed. Model illustrates how capital is committed and released; Pool displays the actual simulated ledger."],["Liquidity providers","LPs supply backing instead of requiring traders to fund the vault. Trader payouts can reduce share value; realized trader losses can increase it. Public V4 LP admission is not yet available."]]}/>}/>
   </section>
   <section className="r13-feature-section">
-   <div className="r13-section-head"><h2>Close the loop.<br/>On Solana.</h2></div>
+   <div className="r13-section-head"><h2>Close the loop.<br/><span className="r20-accent">On Solana.</span></h2></div>
    <div className="r13-duo">
     <Feature id="protect" tag="Keeper" title="Verify. Simulate. Protect." copy="Eligible protective actions are checked and reconciled before the next attempt." visual={<ProtocolMovie kind="keeper" active={active} editorial={alpha}/>}
       detail={<Detail items={[["Scan","Inspect eligible positions and protection targets; recheck current state and authenticated price before action."],["Execute","Simulate, journal a bounded attempt, submit the authorized transaction and reconcile its receipt."],["Recovery","Unknown outcomes block replacement until reconciled. Continuous independent operation and live V4 keeper-triggered settlement remain unverified."]]}/>}/>
@@ -72,7 +73,7 @@ export function Protocol({active,navigate,diagnostics,alpha=false,markets=[]}:{a
    </div>
   </section>
   {alpha&&<section className="r13-feature-section r16-roadmap" aria-label="Mainnet roadmap">
-   <div className="r13-section-head"><div><span className="r16-roadmap-label">MAINNET ROADMAP · PLANNED</span><h2>Built to scale.<br/>Designed to align.</h2></div></div>
+   <div className="r13-section-head"><div><span className="r16-roadmap-label">MAINNET ROADMAP · PLANNED</span><h2>Built to scale.<br/><span className="r20-accent">Designed to align.</span></h2></div></div>
    <Feature id="lp-incentives" tag="Liquidity providers · Planned" title="Capital with a role." copy="External LPs fund the Master Vault and participate in its variable performance." light wide
     visual={<TokenScene markets={markets} kind="lp" active={active}/>}
     detail={<Detail items={[["Capital","The intended Mainnet model relies on committed external LP and maker capital, not mandatory trader vault deposits or assumed founder funding."],["Incentive","A proposed 50/50 split of realized trading fees between the Master Vault and treasury aligns contributors with activity. Final fees, distribution and share accounting require review; no fixed return or guaranteed yield."],["Withdrawals","Risk-adjusted net asset value, protected capacity and withdrawal queues or cooldowns are planned. LP capital remains exposed to realized losses; unreserved does not mean instantly withdrawable."]]}/>}/>

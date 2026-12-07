@@ -30,10 +30,10 @@ test('saved-account decoder rejects truncated marks, invalid versions and duplic
 });
 test('replay aggregation preserves open/high/low/close, volume and aligned time buckets',()=>{
  const sample=[[1,3,.5,2,4],[2,4,1,3,5],[3,3.5,2,2.5,6],[2.5,5,2,4,7]];
- const result=aggregateReplay(sample,0,'15m');assert.deepEqual(result,[{time:1440000000,open:1,high:4,low:.5,close:2.5,volume:15},{time:1440000900,open:2.5,high:5,low:2,close:4,volume:7}]);
+ const result=aggregateReplay(sample,0,'3m');assert.deepEqual(result,[{time:1440000000,open:1,high:4,low:.5,close:2.5,volume:15},{time:1440000180,open:2.5,high:5,low:2,close:4,volume:7}]);
  const seeded=seedReplay(.0002);assert.equal(seeded.length,REPLAY_BARS);assert.equal(seeded.at(-1)[3],.0002);
  for(const [interval,count] of [['5m',1440],['15m',480],['1h',120],['4h',30]]){const rows=aggregateReplay(seeded,0,interval);assert.equal(rows.length,count);assert.equal(rows.at(-1).close,.0002);assert.ok(rows.every(r=>r.low>0&&r.high>=Math.max(r.open,r.close)));}
- const shifted=aggregateReplay(seeded,48,'4h');assert.equal(shifted[0].time,1440014400);
+ const shifted=aggregateReplay(seeded,240,'4h');assert.equal(shifted[0].time,1440014400);
 });
 test('reference fallback accepts exact SOL pair, rejects unrelated pair and does not use FDV as cap',()=>{
  const mint=savedReferenceMints[0],pool=savedReferenceMints[1],base={chainId:'solana',dexId:'pumpswap',pairAddress:pool,baseToken:{address:mint,symbol:'CLAUDIA',name:'Claudia'},quoteToken:{address:WSOL},priceNative:'0.0002',liquidity:{usd:50000},fdv:900000,info:{imageUrl:'https://cdn.dexscreener.com/test.png'}};

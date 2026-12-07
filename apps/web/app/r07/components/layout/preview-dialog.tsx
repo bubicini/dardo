@@ -3,7 +3,8 @@ import { useEffect, useRef, type ReactNode } from "react";
 export type DialogContent = {
   title: string;
   extra?: ReactNode;
-  appearance?: "account" | "signup";
+  appearance?: "account" | "signup" | "alpha-review";
+  reviewSide?: "long" | "short";
   market?: string;
   description: string;
   rows?: readonly (readonly [string, string])[];
@@ -40,9 +41,9 @@ export function PreviewDialog({
   return (
     <dialog
       id="dialog"
-      className={content?.appearance==="signup" ? "editorial-account r18-signup-dialog" : content?.appearance==="account" ? "editorial-account" : content?.actions ? "wallet-chooser" : content?.compact ? "compact-review" : undefined}
+      className={content?.appearance==="alpha-review" ? "r20-review" : content?.appearance==="signup" ? "editorial-account r18-signup-dialog" : content?.appearance==="account" ? "editorial-account" : content?.actions ? "wallet-chooser" : content?.compact ? "compact-review" : undefined}
       ref={ref}
-      data-trade-side={direction}
+      data-trade-side={content?.reviewSide??direction}
       aria-labelledby="dialogTitle"
       aria-describedby={content?.appearance==="signup"?undefined:"dialogText"}
       onClose={(event) => { if (!event.currentTarget.open) onClose(); }}
