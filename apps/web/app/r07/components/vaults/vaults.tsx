@@ -1,43 +1,30 @@
-import {useState} from "react";
-import {DotMatrix} from "../brand/dot-matrix";
+import {Component} from "react";
+import type {ReactNode} from "react";
 import type {Navigate} from "../../navigation";
 import type {PreviewVault} from "../../preview/fixtures";
-import type {ReactNode} from "react";
 import "../product-story.css";
 
-const stages=[
- {name:"Fund",title:"Capital enters.",copy:"LP capital supplies shared SOL backing.",label:"Available capacity"},
- {name:"Reserve",title:"Exposure is backed.",copy:"Lock a finite profit reserve before entry.",label:"Reserved capacity"},
- {name:"Settle",title:"Release and reconcile.",copy:"Realized PnL changes capital; the reserve is released.",label:"Settled"}
-] as const;
-export function Vaults({active,navigate,example,controls,marketLabel="TROLL / SOL",status="Locked",alpha=false,shared=false}:{active:boolean;navigate:Navigate;example:PreviewVault;controls?:ReactNode;marketLabel?:string;status?:string;alpha?:boolean;shared?:boolean}){
- const [step,setStep]=useState(0),[allocation,setAllocation]=useState(30),s=stages[step],used=step===1?allocation:0,master=alpha||shared;
- return <section id="vaults" className={`view wide editorial-page product-story story-inner${active?" show":""}`}>
-  <div className="page-hero story-page-head"><DotMatrix active={active}/><div className="eyebrow">LIQUIDITY / V4</div><h1>One <span className="green">Master Pool.</span></h1><p>Shared capital. Funded exposure.</p></div>
-  <div className="story-pool-layout">
-   <div className="story-panel story-pool-visual"><div className="story-top"><span className="story-kicker">CAPITAL FLOW</span><span className="story-tag">Interactive model</span></div>
-    <div className="story-tabs" role="group" aria-label="Capital flow stage">{stages.map((v,i)=><button key={v.name} aria-pressed={step===i} onClick={()=>setStep(i)}>{v.name}</button>)}</div>
-    <div className="story-pool-map" data-stage={step}>
-     <div className="story-pool-node"><span className="story-node-icon" aria-hidden="true">↓</span><b>LP capital</b><small>SOL</small></div>
-     <div className="story-wire" data-on={step===0}><i/></div>
-     <div className="story-pool-core">
-      <svg viewBox="0 0 140 140" aria-hidden="true"><circle cx="70" cy="70" r="58" fill="none" stroke="#23312a" strokeWidth="10"/><circle cx="70" cy="70" r="58" fill="none" stroke="#00ff8d" strokeWidth="10" strokeLinecap="round" pathLength="100" strokeDasharray={used+" 100"} transform="rotate(-90 70 70)" className="story-ring"/></svg>
-      <div><small>MASTER POOL</small><strong>{100-used}%</strong><small>available*</small></div>
-     </div>
-     <div className="story-wire" data-on={step!==0}><i/></div>
-     <div className="story-pool-node"><span className="story-node-icon" aria-hidden="true">{step===2?"✓":"↗"}</span><b>{step===2?"Settlement":"Positions"}</b><small>{step===2?"Reconciled":"Bounded upside"}</small></div>
-    </div>
-    <div className="story-flow-description" aria-live="polite"><div><h2>{s.title}</h2><p>{s.copy}</p></div><span className="story-tag">{s.label}</span></div>
-    <label className="story-range"><span>Illustrative allocation</span><input aria-label="Illustrative allocation" type="range" min="5" max="85" step="5" value={allocation} onChange={e=>{setAllocation(e.target.valueAsNumber);setStep(1);}}/><b>{used}% reserved</b></label>
-    <small className="story-note">*Illustration, not a balance or withdrawal quote.</small>
+type Props={active:boolean;navigate:Navigate;example:PreviewVault;controls?:ReactNode;marketLabel?:string;status?:string;alpha?:boolean;shared?:boolean};
+const stages=[{name:"Fund",title:"Capital enters.",copy:"LP capital provides shared SOL backing."},{name:"Reserve",title:"Back the trade.",copy:"Profit capacity is reserved before entry."},{name:"Settle",title:"Release the reserve.",copy:"Realized PnL updates the pool."}];
+export class Vaults extends Component<Props,{step:number;allocation:number}>{
+ state={step:1,allocation:30};
+ render(){const {active,navigate,example,controls,marketLabel="TROLL / SOL",status="Locked",alpha=false,shared=false}=this.props;const {step,allocation}=this.state;const reserved=step===1?allocation:0;const stage=stages[step];
+ return <section id="vaults" className={`view wide editorial-page product-story d9-inner${active?" show":""}`}>
+  <div className="d9-head"><span className="d9-eyebrow">THE MASTER POOL</span><h1>One pool.<br/><span>More markets.</span></h1><p>Shared capital. Position-level reserves.</p></div>
+  <div className="d9-pool-layout">
+   <div className="d9-light d9-pool-art"><div className="d9-line"><span className="d9-eyebrow">CAPITAL MODEL</span><span className="d9-caption">Illustrative · 100 units</span></div>
+    <div className="d9-pool-numbers" aria-live="polite"><div><strong>{100-reserved}<small>%</small></strong><span>Unreserved</span></div><div><strong>{reserved}<small>%</small></strong><span>Reserved</span></div></div>
+    <div className="d9-pixels" role="img" aria-label={`${reserved} of 100 illustrative units reserved`}>{Array.from({length:100},(_,i)=><i key={i} data-reserved={i<reserved} style={{transitionDelay:`${(i%20)*12}ms`}}/>)}</div>
+    <div className="d9-line d9-pool-legend"><span><i/> Unreserved</span><span><i/> Reserved</span></div>
+    <label className="d9-range"><span>Try an allocation</span><input aria-label="Illustrative allocation" type="range" min="5" max="85" step="5" value={allocation} onChange={e=>this.setState({allocation:e.currentTarget.valueAsNumber,step:1})}/><b>{allocation}%</b></label>
+    <div className="d9-tabs" role="group" aria-label="Capital flow stage">{stages.map((s,i)=><button type="button" key={s.name} aria-pressed={step===i} onClick={()=>this.setState({step:i})}>{s.name}</button>)}</div>
+    <div className="d9-stage" aria-live="polite" key={step}><h2>{stage.title}</h2><p>{stage.copy}</p></div>
    </div>
-   <section className="story-panel story-pool-ledger"><div className="story-top"><span className="story-kicker">{alpha?"VIRTUAL LEDGER":shared?"DEVNET PILOT":"LEGACY VAULT"}</span><span className="story-tag">{shared&&!alpha?"Historical":status}</span></div>
-    <h2>{master?"Master Pool":marketLabel}</h2>
-    <div className="story-ledger-total"><span>{shared&&!alpha?"Last reconciled · Dec 6":"Accounted capital"}</span><strong>{shared&&!alpha?"51.0059":example.capital} <small>SOL</small></strong></div>
-    {shared&&!alpha?<><div className="story-chips"><span>Flat exposure at stop</span><span>Test SOL</span></div><small className="story-note">Not a live balance. V4 LP actions unavailable.</small></>:<><div className="allocation"><i style={{width:example.allocationWidth}}/></div><div className="story-ledger-row"><span>Reserved</span><b>{example.reserved}</b></div><div className="story-ledger-row"><span>Unreserved</span><b>{example.unreserved}</b></div><div className="story-ledger-row"><span>Utilization</span><b>{example.utilization}</b></div>{!alpha&&<><div className="story-ledger-row"><span>Withdrawable</span><b>{example.withdrawable}</b></div>{controls}</>}<small className="story-note">{alpha?"Virtual SOL only. No deposits.":"LP entry and exit require flat exposure."}</small></>}
-    <details className="story-details"><summary>Capital & risk</summary><p>Trader margin is separate from LP backing. Reserves cap gross profit; LPs can lose capital. Unreserved capital is not necessarily withdrawable.</p></details>
-   </section>
+   <div className="d9-pool-info"><div><span className="d9-eyebrow">{alpha?"VIRTUAL LEDGER":shared?"HISTORICAL DEVNET PILOT":"LEGACY VAULT"}</span><h2>{alpha||shared?"Master Pool":marketLabel}</h2><strong className="d9-capital">{shared&&!alpha?"51.0059":example.capital}<small> SOL</small></strong><span className="d9-caption">{shared&&!alpha?"Last reconciliation · Dec 6 · Test SOL":status}</span></div>
+    {shared&&!alpha?<p className="d9-caption">Flat at stop. Not a live balance.<br/>V4 LP actions unavailable.</p>:<><div className="d9-ledger"><div><span>Reserved</span><b>{example.reserved}</b></div><div><span>Unreserved</span><b>{example.unreserved}</b></div><div><span>Utilization</span><b>{example.utilization}</b></div>{!alpha&&<div><span>Withdrawable</span><b>{example.withdrawable}</b></div>}</div>{!alpha&&controls}<small className="d9-caption">{alpha?"Virtual capital · No deposits":"LP changes require flat exposure."}</small></>}
+    <details className="d9-details"><summary>Capital & risk</summary><p>LPs can lose capital. Trader margin is separate. Gross profit is capped by reserves; unreserved capital is not necessarily withdrawable.</p></details><button className="d9-quiet" onClick={()=>navigate("risk")}>Explore the risk engine →</button>
+   </div>
   </div>
-  <div className="story-bottom"><div className="story-chips"><span>Shared backing</span><span>Position reserves</span><span>Native SOL settlement</span></div><button className="story-link" onClick={()=>navigate("risk")}>See the risk engine ↗</button></div>
  </section>;
+ }
 }
