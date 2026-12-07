@@ -115,7 +115,7 @@ export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnl
   for (const row of marketRows) if (row.mint && hybridMints.includes(row.mint)) row.watchOnly = false;
   if(hybridOnly) for(const row of marketRows) if(!row.mint || !hybridMints.includes(row.mint)) row.watchOnly=true;
   const market = { ...(marketRows.find(row => row.mint === terminal.mint) ?? selected ?? registered),
-    price: usdMode?usdCapText(capBasis.marketCapUsd):nativePriceText(hybridSummary?.mark ?? catalog.markets.find(t=>t.mint===terminal.mint)?.reference?.price),
+    price: usdMode?usdCapText(capBasis.marketCapUsd):"—",
     max: hybridMode ? hybridSummary?.riskCap??0 : state && !stale && state.active && state.oracle.status === "Active" && reserveExhausted && state.profitPolicy
       ? Math.min(state.cap, state.profitPolicy.maxLeverage)
       : marketCapacity ? Math.max(availableLeverage(marketCapacity, "long", 0n), availableLeverage(marketCapacity, "short", 0n)) : 0,
@@ -352,7 +352,7 @@ export function LiveShell({ hybridMints = [], hybridExecution = false, hybridOnl
           }} />
         <Landing active={view === "landing"} navigate={navigate} live hybrid={hybridMints.length>0} />
         <Markets liveMarketCap active={view === "markets"} navigate={navigate} markets={markets} onTrade={selectMarket} />
-        <Vaults active={view === "vaults"} navigate={navigate} example={vault} marketLabel={marketLabel}
+        <Vaults active={view === "vaults"} navigate={navigate} example={vault} marketLabel={marketLabel} shared={hybridMints.length>0}
           status={stale ? "Reconnecting" : !state ? "Unavailable" : lpLocked ? "Locked" : "Open"}
           controls={<LpControls key={`${terminal.mint}:${owner}`} {...controls} />} />
         <Protocol active={view === "risk"} navigate={navigate} />
