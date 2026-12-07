@@ -123,10 +123,15 @@ export function Footer({ navigate }: { navigate: Navigate }) {
       </span>
       <span>
         <a
-          href="#risk"
+          href="#disclosures"
           onClick={(event) => {
             event.preventDefault();
             navigate("risk");
+            requestAnimationFrame(()=>{
+              const disclosure=document.getElementById("disclosures");
+              if(disclosure instanceof HTMLDetailsElement)disclosure.open=true;
+              disclosure?.scrollIntoView({block:"start"});
+            });
           }}
         >
           Risk &amp; disclosures
