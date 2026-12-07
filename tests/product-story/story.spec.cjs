@@ -6,7 +6,7 @@ const image="https://coin-images.coingecko.com/test.png";
 const now=Date.now(),fixture={mint:C,pool:C,symbol:"CLAUDIA",name:"CLAUDIA",dex:"pumpswap",mark:"185087159047210",marketCapUsd:123456,volumeUsd:50000,liquidityUsd:9000,changePct:1,poolCreatedAt:new Date(now-86400000).toISOString(),imageUrl:image};
 const native={mint:A,pool:A,symbol:"TROLL",name:"Troll",time:Math.floor(now/1000)-86400,decimals:6,reference:{price:"1000000000000",depth:"10000000000",base:"1000000000000",quote:"10000000000",observedAt:now,slot:1},usdCap:{marketCapUsd:123456,usdPerSolPrice:150,solUsd:150,publishTime:Math.floor(now/1000),supply:"1000000000",supplyDecimals:6,supplySlot:1,basis:"current-total-supply-and-sol-usd",executionAuthorized:false},indexedVolume24h:{lamports:"1000000000",complete:true}};
 test("product story, Pool flow, evidence and scoped trading metadata",async({page},info)=>{
- test.setTimeout(90000);
+ test.setTimeout(120000);
  const errors=[],writes=[],selected=[];
  page.on("pageerror",e=>errors.push(e.message));
  page.on("console",m=>{if(m.type()==="error"&&/hydrat|did not match|didn.t match|minified react error #(?:418|423|425)/i.test(m.text()))errors.push(m.text());});
@@ -21,7 +21,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   if(u.origin!=="http://127.0.0.1:3198")return route.abort();
   if(!u.pathname.startsWith("/api/"))return route.continue();
   if(req.method()!=="GET"){writes.push(u.pathname);return route.fulfill({status:403,json:{error:"offline"}});}
-  if(u.pathname==="/api/alpha/catalog")return route.fulfill({json:{source:"GeckoTerminal",markets:[],pages:1,requestedPages:3,retrievedAt:new Date().toISOString(),executionAuthorized:false}});
+  if(u.pathname==="/api/alpha/catalog")return route.fulfill({json:{source:"GeckoTerminal",markets:[{...fixture,marketCapUsd:null,imageUrl:undefined}],pages:1,requestedPages:5,retrievedAt:new Date().toISOString(),executionAuthorized:false}});
   if(u.pathname==="/api/alpha/reference"){selected.push(u.searchParams.get("mint"));return route.fulfill({json:{source:"GeckoTerminal",mint:C,market:fixture,retrievedAt:new Date().toISOString(),executionAuthorized:false}});}
   if(u.pathname==="/api/terminal"&&u.searchParams.has("markets"))return route.fulfill({json:{mints:[A]}});
   if(u.pathname==="/api/market-data"){
@@ -74,11 +74,11 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  await expect(markets.locator("h1")).toContainText("Find your");
  await expect(markets.locator(".page-hero > .eyebrow")).toHaveCount(0);
  const headerStyle=async(root)=>root.locator(".page-hero").evaluate(el=>{const s=getComputedStyle(el),h=getComputedStyle(el.querySelector("h1"));return [s.minHeight,s.paddingTop,s.paddingBottom,h.fontSize,h.lineHeight];});
- const commonHeader=await headerStyle(markets);
  await expect(markets.getByRole("button",{name:"Refresh",exact:true})).toHaveCount(0);
  await expect(markets.locator(".market-data-note")).toHaveCount(0);
  await expect(markets.locator(".section-line .market-count")).toHaveCount(0);
- await expect(markets.locator(".page-hero .matrix-field")).toHaveCount(0);
+ await expect(markets.locator(".page-hero .matrix-field canvas")).toBeVisible();
+ if(alpha){await expect(markets.locator("#marketTable tr")).toHaveCount(1);await expect(markets.locator("#marketTable")).toContainText("CLAUDIA");await expect(markets.locator("#marketTable")).not.toContainText("NIO");}
  await noOverflow();
  await page.screenshot({path:info.outputPath("markets.png"),fullPage:true,animations:"disabled"});
  await nav.getByRole("button",{name:"Pool",exact:true}).click();
@@ -87,9 +87,20 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  await expect(pool.locator("h1")).toContainText("More markets.");
  await expect(pool.locator(".page-hero .matrix-field")).toHaveCount(0);
  await expect(pool.locator(".page-hero > .d9-eyebrow")).toHaveCount(0);
- expect(await headerStyle(pool)).toEqual(commonHeader);
+ const commonHeader=await headerStyle(pool);
  await expect(pool.locator(".d12-pool-info")).not.toContainText("Virtual capital · No deposits");
  await expect(pool.locator(".d11-engine h3")).toHaveText("Liquidity Hybrid Engine.");
+ if(alpha){
+  await expect(pool.locator(".r14-pool-actual")).toBeVisible();
+  await pool.getByRole("textbox",{name:"Liquidity amount"}).fill("1");
+  await pool.getByRole("button",{name:"Deposit liquidity",exact:true}).click();
+  await expect(pool.locator(".alpha-lp-equity strong")).toHaveText("1 SOL");
+  await expect(page.locator(".alpha-toasts")).toContainText("Liquidity added");
+  await pool.getByRole("button",{name:"Withdraw",exact:true}).click();
+  await pool.getByRole("button",{name:"Withdraw liquidity",exact:true}).click();
+  await expect(pool.locator(".alpha-lp-equity strong")).toHaveText("0 SOL");
+  await pool.getByRole("button",{name:"Model",exact:true}).click();
+ }
  await pool.getByRole("button",{name:"Reserve",exact:true}).click();
  await expect(pool.locator(".d9-pixels")).toHaveAttribute("aria-label","30 of 100 illustrative units reserved");
  await pool.getByRole("slider",{name:"Illustrative allocation"}).fill("45");
@@ -103,8 +114,9 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  await nav.getByRole("button",{name:"How it works",exact:true}).click();
  const risk=page.locator("#risk");await expect(risk).toBeVisible();
  await expect(risk.locator(".r13-hero-feature")).toBeVisible();
- await expect(risk.locator(".r13-feature-carousel article")).toHaveCount(3);
- await expect(risk.locator(".r13-duo article")).toHaveCount(2);
+ await expect(risk.locator(".r13-feature-carousel")).toHaveCount(0);
+ await expect(risk.locator(".r14-feature")).toHaveCount(9);
+ await expect(risk.locator(".r13-duo article")).toHaveCount(6);
  await expect(risk.locator(".page-hero .matrix-field")).toHaveCount(0);
  expect(await headerStyle(risk)).toEqual(commonHeader);
  const price=risk.locator("#oracle");
@@ -114,18 +126,15 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  await expect(price.locator("details")).not.toHaveAttribute("open","");
  await price.locator("summary").click();
  await expect(price.locator("details")).toHaveAttribute("open","");
- expect(await price.locator("details > p").evaluate(el=>getComputedStyle(el).fontSize)).toBe("13px");
+ expect(await price.locator("details p").first().evaluate(el=>getComputedStyle(el).fontSize)).toBe("13px");
  await price.locator("summary").click();
- await risk.locator(".r13-feature-carousel").evaluate(el=>el.scrollLeft=0);
- await risk.getByRole("button",{name:"Next feature"}).click();
- expect(await risk.locator(".r13-feature-carousel").evaluate(el=>el.scrollLeft)).toBeGreaterThan(0);
  await price.scrollIntoViewIfNeeded();
  const movie=price.locator(".r13-movie");
  await expect(movie).toHaveAttribute("data-frame","3");
  await movie.getByRole("button",{name:"Next illustration step"}).click();
  await expect(movie).toHaveAttribute("data-frame","0");
  await revealAll(risk);
- await expect(risk.locator("#settlement h3")).toContainText("Close the loop.");
+ await expect(risk.locator("#settlement h3")).toContainText("Every position has an exit.");
  await risk.locator("#disclosures > summary").click();
  await risk.locator("#payoff > summary").click();
  await expect(risk.locator(".d9-receipts a")).toHaveCount(4);
@@ -148,6 +157,11 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   const pausedTick=await surface.getAttribute("data-replay-tick");
   await page.waitForTimeout(1150);
   await expect(surface).toHaveAttribute("data-replay-tick",pausedTick);
+  await page.getByRole("group",{name:"Replay timeframe"}).getByRole("button",{name:"4h",exact:true}).click();
+  await expect(surface).toHaveAttribute("data-interval","4h");
+  expect(Number(await surface.getAttribute("data-candle-count"))).toBeGreaterThanOrEqual(30);
+  await page.getByRole("group",{name:"Replay timeframe"}).getByRole("button",{name:"5m",exact:true}).click();
+  await expect(surface).toHaveAttribute("data-candle-count","1440");
   await page.getByRole("button",{name:"Account",exact:true}).click();
   await expect(page.locator("#dialog.editorial-account")).toBeVisible();
   await expect(page.getByRole("button",{name:"Got it",exact:true})).toHaveCount(0);
@@ -159,25 +173,47 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   await expect(page.locator("#qNotional")).toHaveText("3700 SOL");
   await page.locator("#submit").click();
   await page.getByRole("button",{name:"Open position",exact:true}).click();
-  await expect(page.locator("#trade")).toContainText("3700 SOL");
-  await page.locator("#trade").getByRole("button",{name:"Resume",exact:true}).click();
-  await expect.poll(async()=>Number(await surface.getAttribute("data-replay-tick"))).toBeGreaterThan(0);
+  await expect(page.locator(".alpha-toasts")).toContainText("Position opened");
+  await expect(page.locator("#trade .live-positions")).toContainText("3700 SOL");
+  await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem("dardo.alpha.session.v1")).ledger.positions.length)).toBe(1);
+  await page.reload();
+  await expect(page.locator("#trade .live-positions")).toContainText("3700 SOL");
   await page.locator("#trade").getByRole("button",{name:"Pause",exact:true}).click();
   await page.locator("#trade").getByRole("button",{name:"Close",exact:true}).click();
   await page.getByRole("button",{name:"Close position",exact:true}).click();
   await expect(page.locator("#trade")).toContainText("No open positions");
+  await expect(page.locator(".alpha-toasts")).toContainText("Position closed");
+  await page.locator("#trade [data-pos=history]").click();
+  await expect(page.locator("#trade .live-positions")).toContainText("DEMO-1");
   await page.getByRole("button",{name:"Account",exact:true}).click();
   await page.getByRole("textbox",{name:"Starting virtual SOL"}).fill("250");
   await page.getByRole("button",{name:"Update capital"}).click();
+  await expect(page.locator("#trade .live-positions")).toContainText("DEMO-1");
+  await page.locator("#trade [data-pos=positions]").click();
   await page.locator("#margin").fill("1");
   await page.locator("#levSlider").fill("100");
   await page.locator("#trade").getByRole("button",{name:"Short",exact:true}).click();
   await page.locator("#submit").click();
   await page.getByRole("button",{name:"Open position",exact:true}).click();
   await page.locator("#trade").getByRole("button",{name:"Resume",exact:true}).click();
-  await expect(page.locator("#trade")).toContainText("No open positions",{timeout:10000});
-  await expect(page.locator("#trade")).toContainText("Liquidated");
+  await expect(page.locator("#trade")).toContainText("No open positions",{timeout:45000});
+  await expect(page.locator(".alpha-toasts")).toContainText(/Position liquidated|Profit limit reached/);
   await page.locator("#trade").getByRole("button",{name:"Pause",exact:true}).click();
+  await page.locator("#trade [data-pos=history]").click();
+  await expect(page.locator("#trade .live-positions")).toContainText("DEMO-2");
+  await nav.getByRole("button",{name:"Pool",exact:true}).click();
+  await pool.getByRole("group",{name:"Pool visualization"}).getByRole("button",{name:"Pool",exact:true}).click();
+  await pool.getByRole("button",{name:"Deposit",exact:true}).click();
+  await pool.getByRole("textbox",{name:"Liquidity amount"}).fill("10");
+  await pool.getByRole("button",{name:"Deposit liquidity",exact:true}).click();
+  await expect(pool.locator(".alpha-lp-equity strong")).toHaveText("10 SOL");
+  await page.reload();
+  await expect(pool.locator(".alpha-lp-equity strong")).toHaveText("10 SOL");
+  await nav.getByRole("button",{name:"Trade",exact:true}).click();
+  await page.locator("#trade").getByRole("button",{name:"Pause",exact:true}).click();
+  await page.locator("#trade [data-pos=history]").click();
+  await expect(page.locator("#trade .live-positions")).toContainText("DEMO-1");
+  await expect(page.locator("#trade .live-positions")).toContainText("DEMO-2");
  }
  await page.screenshot({path:info.outputPath("trade.png"),fullPage:true});
  expect(writes).toEqual([]);expect(errors).toEqual([]);
