@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { DEFAULT_MINT } from "./devnet";
-import { createNativeSeriesCache, mergeNativeSnapshot } from "./native-series-cache.mjs";
+import { createNativeSeriesCache, createNativeSeriesReceiver } from "./native-series-cache.mjs";
 
 export type Interval = "1m" | "5m" | "15m" | "1h" | "4h" | "1D";
 export type NativeUsdCap = {marketCapUsd:number;usdPerSolPrice:number;solUsd:number;publishTime:number;supply:string;supplyDecimals:number;supplySlot:number;basis:"current-total-supply-and-sol-usd";executionAuthorized:false};
@@ -101,38 +101,42 @@ export function useNativeSeries(mint: string, timeframe: Interval, active: boole
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
-    let received = false, frame = 0, initialPending=false;
-    // Display cache is not a stream baseline. A new connection must obtain its own full snapshot.
-    let baseline:Snapshot|null=null;
-    const queued: { part: Snapshot; tail: boolean }[] = [];
+    let frame = 0, initialPending=false, pendingTail:Snapshot|null=null;
     setConnection({ key, state: "loading" });
-    function resetBaseline(){
-      baseline=null;queued.length=0;cancelAnimationFrame(frame);frame=0;
+    function clearTail(){
+      pendingTail=null;cancelAnimationFrame(frame);frame=0;
     }
-    function accept(part: Snapshot, tail = false) {
-      if (controller.signal.aborted || part?.mint !== mint || part?.timeframe !== timeframe || !Array.isArray(part.candles)) return false;
-      if (queued.length >= 16) {resetBaseline();return false;}
-      if(tail&&!baseline&&!queued.some(update=>!update.tail))return false;
-      queued.push({ part, tail });
-      if (!frame) frame = requestAnimationFrame(() => {
-        frame = 0;
-        if(controller.signal.aborted)return;
-        for(const update of queued.splice(0))baseline=mergeNativeSnapshot(baseline,update.part,update.tail);
-        if(baseline){nativeDisplayCache.put(baseline);setSeries(baseline);}
+    function commit(snapshot:Snapshot){
+      if(controller.signal.aborted)return;
+      nativeDisplayCache.put(snapshot);setSeries(snapshot);
+    }
+    const receiver=createNativeSeriesReceiver<Snapshot>(mint,timeframe,(snapshot,tail)=>{
+      if(!tail){clearTail();commit(snapshot);return;}
+      // Merge each authenticated-scope stream update in the receiver, but
+      // paint at most once per animation frame; keep only the latest merge.
+      pendingTail=snapshot;
+      if(!frame)frame=requestAnimationFrame(()=>{
+        frame=0;
+        const next=pendingTail;pendingTail=null;
+        if(next)commit(next);
       });
-      return true;
+    });
+    function resetStream(){
+      receiver.resetStream();clearTail();
+      setConnection({key,state:"disconnected"});
     }
     function initial() {
-      if(initialPending||controller.signal.aborted)return;
+      if(initialPending||controller.signal.aborted||receiver.connected())return;
       initialPending=true;
+      const revision=receiver.revision();
       const params = new URLSearchParams({ mint, interval: timeframe });
       void fetch("/api/market-data?" + params, { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]) })
         .then(async response => {
           if (!response.ok) throw new Error();
           const data = await response.json();
-          if (!received && !controller.signal.aborted && !accept(data))throw Error("Invalid chart snapshot");
+          if (!controller.signal.aborted && !receiver.receiveHttp(data,revision))throw Error("Invalid chart snapshot");
         }).catch(() => {
-          if (!received && !controller.signal.aborted) setConnection({ key, state: "disconnected" });
+          if (!receiver.connected() && !controller.signal.aborted) setConnection({ key, state: "disconnected" });
         }).finally(()=>{initialPending=false;});
     }
     const source = new EventSource("/api/market-data?" + new URLSearchParams({ mint, interval: timeframe, stream: "1" }));
@@ -140,25 +144,22 @@ export function useNativeSeries(mint: string, timeframe: Interval, active: boole
       source.addEventListener(type, (event: MessageEvent<string>) => {
         if(controller.signal.aborted)return;
         try {
-          if (!accept(JSON.parse(event.data), type === "tail")) {
-            received = false;resetBaseline();setConnection({key,state:"disconnected"});initial();
-            return;
+          const wasConnected=receiver.connected();
+          if(!receiver.receiveStream(JSON.parse(event.data),type==="tail")){
+            resetStream();initial();return;
           }
-          if (!received) {
-            received = true;
-            setConnection({ key, state: "connected" });
-          }
+          if(!wasConnected)setConnection({key,state:"connected"});
         } catch {
-          received = false;resetBaseline();setConnection({key,state:"disconnected"});initial();
+          resetStream();initial();
         }
       });
     }
-    source.onerror = () => {if(!controller.signal.aborted){received=false;resetBaseline();setConnection({key,state:"disconnected"});}};
+    source.onerror=()=>{if(!controller.signal.aborted)resetStream();};
     initial();
     // A 404 before the first indexed swap can permanently close EventSource.
     // Poll snapshots until actual receipts arrive; no synthetic candles.
-    const recovery=setInterval(()=>{if(!received&&!document.hidden)initial();},12000);
-    return () => { clearInterval(recovery);controller.abort(); source.close(); resetBaseline(); };
+    const recovery=setInterval(()=>{if(!receiver.connected()&&!document.hidden)initial();},12000);
+    return () => { clearInterval(recovery);controller.abort(); source.close(); clearTail(); receiver.resetStream(); };
   }, [mint, timeframe, active, key]);
   return { snapshot: series?.mint === mint && series.timeframe === timeframe ? series : nativeDisplayCache.get(mint,timeframe),
     connection: connection?.key === key ? connection.state : "loading" };
