@@ -18,6 +18,44 @@ Our optimized Beta source passed 91 offline technical tests, desktop and mobile 
 
 **Public interactive demo:** https://dardo-alpha.vercel.app
 
+
+## S1 — Submission fields (proposed, English; adapt to actual form)
+
+**Project name:** Dardo
+
+**Tagline:** Trade the long tail.
+
+**Short description:** Solana-native perpetuals for graduated memecoins, combining a wallet-first trading terminal, authenticated prices, native SOL settlement and risk-gated leverage up to 100x in our Devnet pilot.
+
+**Project description (copy-ready):**
+
+Memecoin traders can access thousands of spot markets, but the same long-tail assets often lack usable perpetual markets. Dardo is built for those traders: one terminal to go long or short, with a wallet-first flow and no separate exchange account.
+
+Our Solana-native protocol combines native SOL collateral and settlement, authenticated prices, funded risk limits, a keeper and a native blockchain receipt indexer. The execution path evaluates price integrity and capacity before accepting new exposure rather than offering the same leverage indiscriminately across markets.
+
+During the hackathon, we built and tested a public interactive Alpha and a private Devnet Beta. The Alpha lets anyone explore simulated positions without a wallet. In the private pilot, we opened and manually closed a long and a short at 100x on CLAUDIA/SOL, each with 0.05 test SOL margin and 5 SOL notional. Four user transactions finalized successfully according to our stopped-runtime reconciliation. Our optimized Beta source subsequently passed 91 offline technical tests, two browser tests, TypeScript validation and a production build.
+
+Dardo uses Solana for program-enforced collateral accounting, admission and settlement. Helius provides blockchain RPC access, and Solflare was used for the demonstrated Devnet trades. We build on open-source components including Anchor, Solana SDKs, React, Next.js and Lightweight Charts; the Dardo protocol, application and integration work described here was developed for this hackathon.
+
+Try the public Alpha: https://dardo-alpha.vercel.app. The Alpha is a simulation; the Beta trades are separate Devnet evidence. The pilot is bounded and not an audited Mainnet release.
+
+**Main track:** Perps and Prediction Markets — perpetuals. No pm-AMM bounty claim.
+
+**Demo link:** https://dardo-alpha.vercel.app
+
+**Video link:** Pending owner recording/upload.
+
+**Repository link:** Pending owner decision; existing repo is private. Official main track requires at least one of demo/video/GitHub, not all three. Do not include an inaccessible repository as the only link.
+
+**Supporting public evidence:** The four Solana Explorer receipt links below and program link. Use cycle labels, not inferred instruction labels for the short receipts. Do not publish private source, logs, authorizations or private endpoints.
+
+## S1 — Release/access verification (Dec 6)
+
+- Official event page rechecked: submission closes Tue Dec 8 at 16:00 ET (15:00 Mexico City); judging through Dec 15; main track $50,000; one submission per team; at least one GitHub/live demo/video link; edits allowed until deadline. Disclose open-source components. Source: https://hackathons.solana.com/hackathons/perps-and-prediction-markets
+- Vercel production deployment metadata for dardo-alpha.vercel.app: READY, branch release/hackathon-alpha, SHA 2115df3fb12ad5702b99bb4dfc3b17c5eb34fb1d, production alias assigned. Project password protection disabled; SSO protection configured for previews. Anonymous page rendering/interactive test could not be verified from assistant web access; owner incognito smoke still required before submission. No redeploy or access setting change.
+- Beta offline source freeze: 90404013f56cf1fe2edea7fb9df1c25fd4fc54c2, 93/93 tests, separate historical Devnet evidence. README updated on private Beta branch, not Alpha/main.
+- Remaining delivery decisions: select authentic historic Beta assets, record/edit English demo, verify anonymous playback, review exact submission form and submit once under owner control. No new live trade required. No publication of private repository authorized.
+
 ## What was built
 
 | Layer | Implemented | Current boundary |
