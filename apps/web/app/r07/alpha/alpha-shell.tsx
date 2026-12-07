@@ -41,6 +41,7 @@ export function AlphaShell(){
   const {view,navigate}=useNavigation();
   const [ledger,setLedger]=useState(()=>fresh()),current=useRef(ledger);
   const [charts,setCharts]=useState(initialCharts);
+  const autoSelected=useRef(false);
   const [external,setExternal]=useState<Record<string,ReferenceMarket>>({});
   const [running,setRunning]=useState(true),ticks=useRef<Record<string,number>>({});
   const [chartClock,setChartClock]=useState<Record<string,number>>({});
@@ -49,7 +50,7 @@ export function AlphaShell(){
   const [margin,setMargin]=useState("0.05"),[leverage,setLeverage]=useState(100);
   const [dialog,setDialog]=useState<DialogContent|null>(null);
   const [ready,setReady]=useState(false),[storageWarning,setStorageWarning]=useState("");
-  const savedRaw=useRef<string|null>(null),storageBlocked=useRef(false);
+  const savedRaw=useRef<string|null>(null),storageBlocked=useRef(false),storageConflict=useRef(false);
   const [notices,setNotices]=useState<{id:number;title:string;detail?:string;tone:"success"|"error"|"neutral"}[]>([]),noticeId=useRef(0);
   function notify(title:string,detail?:string,tone:"success"|"error"|"neutral"="neutral"){const id=++noticeId.current;setNotices(prev=>[...prev.slice(-4),{id,title,detail,tone}]);}
   function dismiss(id:number){setNotices(prev=>prev.filter(n=>n.id!==id));}
@@ -58,20 +59,21 @@ export function AlphaShell(){
     try{
       const raw=localStorage.getItem(SESSION_KEY);savedRaw.current=raw;
       if(raw){
+        autoSelected.current=true;
         const restored=decodeSession(raw);
         current.current=restored.ledger;setLedger(restored.ledger);setExternal(restored.external);
         ticks.current=restored.ticks;setSymbol(restored.symbol);
-        setCharts(Object.fromEntries(marketsAt(restored.ledger.marks,restored.external).map(m=>[m.scenarioKey,previewCandles(m)])));
+        setCharts(Object.fromEntries(marketsAt(restored.ledger.marks,restored.external).map(m=>[m.scenarioKey,seedReplay(Number(m.price))])));
       }
     }catch{storageBlocked.current=true;setStorageWarning("Saved account could not be read. Local saving is disabled; existing data was not overwritten.");}
     setReady(true);
-    function changed(event:StorageEvent){if(event.key===SESSION_KEY&&event.newValue!==savedRaw.current){storageBlocked.current=true;setRunning(false);setStorageWarning("Account changed in another tab. Reload this tab before continuing.");}}
+    function changed(event:StorageEvent){if(event.key===SESSION_KEY&&event.newValue!==savedRaw.current){storageBlocked.current=true;storageConflict.current=true;setRunning(false);setStorageWarning("Account changed in another tab. Reload this tab before continuing.");}}
     window.addEventListener("storage",changed);return()=>window.removeEventListener("storage",changed);
   },[]);
   useEffect(()=>{
     if(!ready||storageBlocked.current)return;
     try{
-      if(localStorage.getItem(SESSION_KEY)!==savedRaw.current){storageBlocked.current=true;setRunning(false);setStorageWarning("Account changed in another tab. Reload before continuing.");return;}
+      if(localStorage.getItem(SESSION_KEY)!==savedRaw.current){storageBlocked.current=true;storageConflict.current=true;setRunning(false);setStorageWarning("Account changed in another tab. Reload before continuing.");return;}
       const raw=encodeSession({ledger,external,ticks:ticks.current,symbol});localStorage.setItem(SESSION_KEY,raw);savedRaw.current=raw;
     }catch{storageBlocked.current=true;setStorageWarning("Browser storage unavailable. Changes in this session will not be saved.");}
   },[ready,ledger,external,symbol]);
@@ -94,11 +96,12 @@ export function AlphaShell(){
     return [...byMint.values()];
   },[catalog,external,savedReference]);
   const marketRows=rows.filter(m=>catalog?.markets.some(r=>r.mint===m.mint));
+  const pickerRows=rows.filter(m=>m.mint===scenario.mint||m.unitPrice!=="—");
   const market={...scenario,...(rows.find(m=>m.mint===scenario.mint)??{}),scenarioKey:scenario.scenarioKey};
   const displayMarket=(key:string)=>scenarios.find(m=>m.scenarioKey===key)?.symbol??key;
   const marketStats={price:price(ledger.marks[symbol]),age:market.poolAge??"—",volume:market.volume24h??"—",volumePartial:false,liquidity:market.liquidity??"—"};
   let prepared:Prepared|null=null,problem="";
-  try{if(ready)prepared=prepare(ledger,symbol,side,parseMargin(margin),leverage);}catch(e){problem=message(e);}
+  try{if(ready&&!storageConflict.current)prepared=prepare(ledger,symbol,side,parseMargin(margin),leverage);}catch(e){problem=message(e);}
   const q=prepared;
   const quote:PreviewQuote=q?{disabled:false,action:`Open ${side==="long"?"Long":"Short"}`,notional:money(q.notional),liquidation:price(q.liquidation),capPrice:q.capPrice>0n?price(q.capPrice):"Not reachable",loss:money(q.margin+q.openFee),profit:money(q.reserve),fee:money(q.openFee).replace(" SOL","")+" / "+money(q.closeFee),totalFee:money(q.openFee+q.closeFee)}:{disabled:true,action:problem||"Enter valid margin",notional:"—",liquidation:"—",capPrice:"—",loss:"—",profit:"—",fee:"—",totalFee:"—"};
   function commit(s:Ledger){current.current=s;setLedger(s);}
@@ -106,7 +109,7 @@ export function AlphaShell(){
     notify(h.reason==="KO"?"Position liquidated":h.reason==="CAP"?"Profit limit reached":"Position closed",displayMarket(h.position.market)+" · "+h.position.side.toUpperCase()+" "+h.position.leverage+"× · "+signed(h.net),h.net>=0n?"success":"error");
   }
   function apply(run:(s:Ledger)=>Ledger,success:string){
-    if(!ready)return;
+    if(!ready||storageConflict.current){notify("Reload account","Another tab owns the latest saved session.","error");return;}
     try{const before=current.current,after=run(before);commit(after);setDialog(null);
       const opened=after.positions.filter(p=>!before.positions.some(old=>old.id===p.id));
       const settled=after.history.filter(h=>!before.history.some(old=>old.position.id===h.position.id));
@@ -115,7 +118,7 @@ export function AlphaShell(){
       if(!opened.length&&!settled.length)notify(success,undefined,"success");
     }catch(e){notify("Review required",message(e),"error");setDialog({title:"Review required",description:message(e)});}
   }
-  function selectMarket(id:string){const r=catalog?.markets.find(m=>m.mint===id);if(r){simulateReference(r);return;}const m=scenarios.find(m=>m.mint===id||m.symbol===id);if(m){setSymbol(m.scenarioKey);setDialog(null);}}
+  function selectMarket(id:string){autoSelected.current=true;const r=catalog?.markets.find(m=>m.mint===id);if(r){simulateReference(r);return;}const m=scenarios.find(m=>m.mint===id||m.symbol===id);if(m){setSymbol(m.scenarioKey);setDialog(null);}}
   function simulateReference(r:ReferenceMarket){
     try{
       const before=current.current,existing=scenarios.find(m=>m.mint===r.mint),key=existing?.scenarioKey??"mint:"+r.mint,mark=BigInt(r.mark);
@@ -131,6 +134,12 @@ export function AlphaShell(){
       setCharts(prev=>({...prev,[key]:seedReplay(Number(seeded.price))}));ticks.current[key]=0;setChartClock(prev=>({...prev,[key]:0}));setSymbol(key);setDialog(null);navigate("trade");
     }catch(e){setDialog({title:"Reference unavailable",description:message(e)});}
   }
+  // New accounts start with a real catalog market when available; never change a restored or user-selected market.
+  useEffect(()=>{
+    if(!ready||view!=="trade"||autoSelected.current||!catalog?.markets.length||current.current.positions.length||current.current.history.length)return;
+    autoSelected.current=true;
+    if(!catalogReference)simulateReference(catalog.markets[0]);
+  },[ready,view,catalog,catalogReference]);
   function review(){
     if(!q)return;
     reviewing.current=true;
@@ -146,9 +155,9 @@ export function AlphaShell(){
   // Browser-local price stream. Freeze reviewed quotes and do not catch up hidden tabs.
   useEffect(()=>{reviewing.current=dialog!==null;},[dialog]);
   useEffect(()=>{
-    if(!ready||!running||dialog||view!=="trade")return;
+    if(!ready||storageConflict.current||!running||dialog||view!=="trade")return;
     const timer=window.setInterval(()=>{
-      if(document.hidden||reviewing.current)return;
+      if(document.hidden||reviewing.current||storageConflict.current)return;
       const before=current.current;
       const markets=[...new Set([symbol,...before.positions.map(p=>p.market)])];
       const moves=markets.map(market=>({market,tick:ticks.current[market]??(market==="CLAUDIA"?0:Array.from(market).reduce((sum,ch)=>sum+ch.charCodeAt(0),0)%72)}));
@@ -173,6 +182,7 @@ export function AlphaShell(){
     return()=>window.clearInterval(timer);
   },[ready,running,dialog,view,symbol,external]);
   function resetCapital(capital:bigint){
+    if(!ready||storageConflict.current)throw Error("Reload account before changing capital.");
     if(current.current.positions.length)throw Error("Close all demo positions before changing virtual capital.");
     const old=current.current,backing=fresh(capital);
     commit({...old,balance:capital,...(liquidity(old).shares===0n?{vault:backing.vault,poolShares:backing.vault,lpShares:0n}:{}),revision:old.revision+1});notify("Capital updated","Trade history is preserved.","success");setDialog(null);
@@ -190,12 +200,12 @@ export function AlphaShell(){
     <Header view={view} navigate={navigate} onWallet={account} demo/>
     <main>
       <Trade active={view==="trade"} openInterest={money(gross(ledger,symbol))} health="Simulation" usdMarketCap marketStats={marketStats} simulation
-        picker={{active:view==="trade",market,markets:rows,onSelect:selectMarket}} chart={chart}
+        picker={{active:view==="trade",market,markets:pickerRows,onSelect:selectMarket}} chart={chart}
         nativeChart={<><ReferenceChart key={symbol} active={view==="trade"} scenario={charts[symbol]} simulatedMark={price(ledger.marks[symbol])} clock={chartClock[symbol]??0} running={running} reviewing={!!dialog} onToggle={()=>setRunning(v=>!v)} onRisk={()=>navigate("risk")}/></>}
         positions={{live:{rows:ledger.positions.map(p=>({id:p.id,market:displayMarket(p.market)+" / SOL",side:p.side.toUpperCase(),size:money(p.notional)+" · "+p.leverage+"×",entry:price(p.entry),pnl:signed(value(ledger,p).payout-p.margin-p.openFee),disabled:false,close:()=>closeReview(p.id),actionLabel:"Close"})),empty:"No open positions",history,latestReceipt:<span className="muted tiny">{ledger.history.length} settled</span>}}}
         ticket={{compactDemo:true,side,margin,available:money(ledger.balance),availableLabel:"Available",leverage,limit:100,quote,onSide:setSide,onMargin:setMargin,onLeverage:setLeverage,onMax:()=>setMargin(money(maxMargin(current.current,symbol,leverage)).replace(" SOL","")),onReview:review,session:"Virtual SOL",walletActions:<><button type="button" className="alpha-capital-control" onClick={account}><span>Capital</span><span>Adjust ↗</span></button></>}}/>
       <Landing active={view==="landing"} navigate={navigate} alpha/>
-      <Markets active={view==="markets"} navigate={navigate} markets={marketRows} liveMarketCap onTrade={id=>{selectMarket(id);navigate("trade");}} tableLabel="Trending markets" referenceMode extra={status&&!catalog?<p className="market-count" role="status">{status.startsWith("Loading")?"Loading markets…":"Reference data unavailable"}</p>:undefined}/>
+      <Markets active={view==="markets"} navigate={navigate} markets={marketRows} liveMarketCap onTrade={id=>{selectMarket(id);navigate("trade");}} tableLabel="Trending markets" referenceMode extra={status?<p className="market-count" role="status">{status}</p>:undefined}/>
       <Vaults active={view==="vaults"} navigate={navigate} example={vault} marketLabel="shared virtual capital" status="Simulation" alpha controls={<LiquidityControls balance={ledger.balance} equity={lp.equity} available={lp.available} locked={ledger.positions.length>0||!ready} onFund={amount=>apply(s=>fundPool(s,amount),"Liquidity added")} onWithdraw={amount=>apply(s=>withdrawPool(s,amount),"Liquidity withdrawn")}/>}/>
       <Protocol active={view==="risk"} navigate={navigate} alpha diagnostics={<><p>Alpha execution is browser simulation using the Dardo SDK. Market references are from GeckoTerminal with DEX Screener market-cap enrichment. Price movement is synthetic, not an authenticated execution oracle. No current V4 live trading, wallet connection or real funds.</p><p>Compiled V4 execution was tested in LiteSVM at 100× with synthetic prices. The private V4 pilot completed 100× long and short cycles; four user transactions finalized. Experimental and unaudited.</p><a href={explorer} target="_blank" rel="noopener noreferrer">View Devnet program ↗</a></>}/>
     </main>
