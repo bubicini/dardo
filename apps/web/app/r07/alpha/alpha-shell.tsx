@@ -52,15 +52,15 @@ export function AlphaShell(){
   const scenarios=useMemo(()=>marketsAt(ledger.marks,external),[ledger.marks,external]),scenario=scenarios.find(m=>m.scenarioKey===symbol)!;
   const catalogReference=catalog?.markets.find(m=>m.mint===scenario.mint);
   const savedReference=useSelectedReference(scenario.mint??"",view==="trade"&&!catalogReference);
-  const reference=catalogReference??savedReference?.market??external[symbol];
   const rows=useMemo(()=>{
     const byMint=new Map<string,PreviewMarket>();
     const source=[...(catalog?.markets??[])];
+    for(const r of Object.values(external))if(!source.some(m=>m.mint===r.mint))source.push(r);
     if(savedReference&&!source.some(r=>r.mint===savedReference.market.mint))source.push(savedReference.market);
-    for(const r of source.sort(compareReferenceMarketCap))byMint.set(r.mint,{mint:r.mint,symbol:r.symbol,name:r.name,imageUrl:r.imageUrl,price:referenceUsd(r.marketCapUsd),unitPrice:price(BigInt(r.mark)),volume24h:referenceUsd(r.volumeUsd),liquidity:referenceUsd(r.liquidityUsd),poolAge:referenceAge(r.poolCreatedAt,r.mint===savedReference?.market.mint&&!catalog?.markets.some(m=>m.mint===r.mint)?savedReference?.retrievedAt:catalog?.retrievedAt),change:r.changePct===null?"—":(r.changePct>=0?"+":"")+r.changePct.toFixed(2)+"%",max:100,watch:false,color:""});
-    for(const m of scenarios)if(m.mint&&!byMint.has(m.mint))byMint.set(m.mint,{...m,price:"—",unitPrice:"—",poolAge:"—",liquidity:"—",volume24h:"—"});
+    for(const r of source.sort(compareReferenceMarketCap))byMint.set(r.mint,{mint:r.mint,symbol:r.symbol,name:r.name,imageUrl:r.imageUrl,price:referenceUsd(r.marketCapUsd),marketCapSource:r.marketCapUsd===null?undefined:r.marketCapSource??"GeckoTerminal",unitPrice:price(BigInt(r.mark)),volume24h:referenceUsd(r.volumeUsd),liquidity:referenceUsd(r.liquidityUsd),poolAge:referenceAge(r.poolCreatedAt,r.mint===savedReference?.market.mint&&!catalog?.markets.some(m=>m.mint===r.mint)?savedReference?.retrievedAt:catalog?.retrievedAt),change:r.changePct===null?"—":(r.changePct>=0?"+":"")+r.changePct.toFixed(2)+"%",max:100,watch:false,color:""});
+    for(const m of marketsAt(initialMarks))if(m.mint&&!byMint.has(m.mint))byMint.set(m.mint,{...m,price:"—",unitPrice:"—",poolAge:"—",liquidity:"—",volume24h:"—"});
     return [...byMint.values()];
-  },[catalog,scenarios,savedReference]);
+  },[catalog,external,savedReference]);
   const market={...scenario,...(rows.find(m=>m.mint===scenario.mint)??{}),scenarioKey:scenario.scenarioKey};
   const displayMarket=(key:string)=>scenarios.find(m=>m.scenarioKey===key)?.symbol??key;
   const marketStats={price:price(ledger.marks[symbol]),age:market.poolAge??"—",volume:market.volume24h??"—",volumePartial:false,liquidity:market.liquidity??"—"};
@@ -109,7 +109,7 @@ export function AlphaShell(){
       if(document.hidden||reviewing.current)return;
       const before=current.current;
       const markets=[...new Set([symbol,...before.positions.map(p=>p.market)])];
-      const moves=markets.map(market=>({market,tick:ticks.current[market]??0}));
+      const moves=markets.map(market=>({market,tick:ticks.current[market]??(market==="CLAUDIA"?0:Array.from(market).reduce((sum,ch)=>sum+ch.charCodeAt(0),0)%72)}));
       try{
         const after=advanceDemo(before,moves);
         commit(after);
