@@ -1,4 +1,3 @@
-import { DotMatrix } from "../brand/dot-matrix";
 import type { Navigate } from "../../navigation";
 import { useState } from "react";
 import {
@@ -31,16 +30,16 @@ export function Markets({
       id="markets"
       className={`view wide editorial-page markets-editorial${active ? " show" : ""}`}
     >
-      <div className="page-hero">
-        <DotMatrix active={active} />
+      <div className="page-hero r13-clean-header">
+
         <h1>
-          Find your <span className="green">next move.</span>
+          Find your<br/><span className="green">next move.</span>
         </h1>
         <p>Explore the long tail.</p>
       </div>
       <div className="section-line row between">
         <div>
-          <h2>Markets</h2><span className="market-count" title="Listed markets; observation does not authorize execution">{markets.length} markets</span>
+          <h2>Markets</h2>
         </div>
         <div className="search market-search">
           <span className="muted">⌕</span>
@@ -76,7 +75,7 @@ export function Markets({
                     {market.watchOnly && market.mint && <small className="muted" title={market.mint}>{market.mint.slice(0, 4)}…{market.mint.slice(-4)}</small>}
                   </button>
                 </td>
-                <td className="mono">{market.price}</td>
+                <td className="mono" title={market.marketCapSource}>{market.price}</td>
                 {liveMarketCap && <><td className="mono">{market.unitPrice??"—"}</td><td className="mono">{market.volume24h??"—"}</td><td className="mono">{market.liquidity??"—"}</td><td>{market.poolAge??"—"}</td></>}
                 <td className={changeClass(market)}>{market.change}</td>
                 <td>{market.max ? `${market.max}×` : "—"}</td>
