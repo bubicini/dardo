@@ -112,7 +112,7 @@ export function useNativeSeries(mint: string, timeframe: Interval, active: boole
     }
     const receiver=createNativeSeriesReceiver<Snapshot>(mint,timeframe,(snapshot,tail)=>{
       if(!tail){clearTail();commit(snapshot);return;}
-      // Merge each authenticated-scope stream update in the receiver, but
+      // Merge each matching-scope stream update in the receiver, but
       // paint at most once per animation frame; keep only the latest merge.
       pendingTail=snapshot;
       if(!frame)frame=requestAnimationFrame(()=>{
