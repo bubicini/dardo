@@ -118,7 +118,6 @@ export function AlphaShell(){
   const history=<div className="scroll"><table className="table"><thead><tr><th>Demo ID</th><th>Market</th><th>Side</th><th>Net PnL</th><th>Payout</th><th>Settlement</th></tr></thead><tbody>{ledger.history.map(h=><tr key={h.position.id}><td>{h.position.id}</td><td>{displayMarket(h.position.market)}</td><td data-side={h.position.side.toUpperCase()}>{h.position.side.toUpperCase()} {h.position.leverage}×</td><td className={h.net>=0n?"green":"red"}>{signed(h.net)}</td><td>{money(h.payout)}</td><td>{h.reason==="KO"?"Liquidated":h.reason==="CAP"?"Profit cap":"Closed"}</td></tr>)}</tbody></table>{!ledger.history.length&&<div className="empty"><b>No demo settlements yet</b></div>}</div>;
   return <div className="r07 r07-live alpha-shell">
     <Header view={view} navigate={navigate} onWallet={account} demo/>
-    <div className="alpha-notice" role="note"><span className="alpha-badge"><i className="dot"/> ALPHA / SIMULATION</span><span>Virtual SOL · Market references & synthetic scenarios · No transactions</span></div>
     <main>
       <Trade active={view==="trade"} openInterest={money(gross(ledger,symbol))} health="Simulation" usdMarketCap marketStats={marketStats} simulation
         picker={{active:view==="trade",market,markets:rows,onSelect:selectMarket}} chart={chart}
