@@ -2,7 +2,7 @@
 import {useEffect,useId,useRef,useState,type CSSProperties,type FormEvent} from "react";
 import {TokenIcon} from "./brand/token-icon";
 import type {PreviewMarket} from "../preview/fixtures";
-import {selectSceneMarkets} from "../alpha/scene-selection";
+import {selectSceneMarkets,editorialTokenAllowed} from "../alpha/scene-selection";
 import {communityScale} from "../alpha/community-scale";
 import {useSelectedReference} from "../alpha/reference-market";
 import {COMMUNITY_KEY,LEGACY_MINT,readCommunityRecords,initializeCommunityRecords,saveCommunityRecords,mergeCommunityIdentity,captureCommunityThumbnail,type CommunityRecords} from "../alpha/community-records";
@@ -72,12 +72,12 @@ export function CommunityPools({markets,active}:{markets:readonly PreviewMarket[
  useEffect(()=>{const sync=(initialize=false)=>{try{const current=initialize?initializeCommunityRecords(localStorage):readCommunityRecords(localStorage);setRecords(current);setLoaded(true);}catch{setError("Could not load saved community pools.");}};sync(true);const change=(e:StorageEvent)=>{if(e.key===COMMUNITY_KEY)sync();};window.addEventListener("storage",change);return()=>window.removeEventListener("storage",change);},[]);
  useEffect(()=>{if(!loaded)return;try{const current=readCommunityRecords(localStorage);let changed=false;for(const m of [...markets,...(legacyReference?[legacyReference.market]:[])]){if(!m.mint||!current[m.mint])continue;const next=mergeCommunityIdentity(current[m.mint],m);if(JSON.stringify(next)!==JSON.stringify(current[m.mint])){current[m.mint]=next;changed=true;}}if(changed){saveCommunityRecords(localStorage,current);setRecords(current);}}catch{}},[markets,legacyReference,loaded,records]);
  useEffect(()=>{if(!active||!loaded||imageBusy.current)return;const candidate=Object.entries(records).find(([mint,row])=>row.imageUrl&&!row.thumbnail&&!attemptedImages.current.has(mint+":"+row.imageUrl));if(!candidate)return;const [key,row]=candidate,url=row.imageUrl!;attemptedImages.current.add(key+":"+url);imageBusy.current=true;void captureCommunityThumbnail(url).then(thumb=>{if(!thumb)return;try{const current=readCommunityRecords(localStorage);if(!current[key]||current[key].imageUrl!==url||current[key].thumbnail)return;current[key]={...current[key],thumbnail:thumb};saveCommunityRecords(localStorage,current);setRecords(current);}catch{}}).finally(()=>{imageBusy.current=false;setImageRevision(v=>v+1);});},[active,loaded,records,imageRevision]);
- const virtualTotals=Object.fromEntries(Object.entries(records).map(([key,row])=>[key,row.units]));
+ const virtualTotals=Object.fromEntries(Object.entries(records).filter(([key,row])=>editorialTokenAllowed({mint:key,symbol:row.symbol,name:row.name})).map(([key,row])=>[key,row.units]));
  // A saved contribution remains a selectable simulation even when its market
  // falls out of the refreshed catalog; do not substitute a different token.
- const eligible:PreviewMarket[]=markets.filter(m=>m.mint&&m.unitPrice&&m.unitPrice!=="—");
+ const eligible:PreviewMarket[]=markets.filter(m=>editorialTokenAllowed(m)&&m.mint&&m.unitPrice&&m.unitPrice!=="—");
  for(const [key,row] of Object.entries(records)){
-  if(eligible.some(m=>m.mint===key))continue;
+  if(!editorialTokenAllowed({mint:key,symbol:row.symbol,name:row.name})||eligible.some(m=>m.mint===key))continue;
   const live=markets.find(m=>m.mint===key);
   eligible.push({mint:key,symbol:row.symbol??live?.symbol??key.slice(0,6)+"…",name:row.name??live?.name??"Saved token",imageUrl:row.imageUrl??live?.imageUrl,price:"—",change:"—",max:0,color:"",watch:false});
  }

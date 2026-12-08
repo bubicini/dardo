@@ -20,6 +20,8 @@ import {displayMoney as money} from "./display-money";
 import {pnlDisplay} from "./pnl-display";
 import {replayStep,replayCandle} from "./realistic-replay";
 import {seedReplayTape,advanceReplayTape,REPLAY_TICK_MS,type ReplayTape} from "./replay-chart";
+import {referenceCapFactor,estimatedCap,mergeReference} from "./market-valuation";
+import {editorialTokenAllowed} from "./scene-selection";
 import {SESSION_KEY,encodeSession,decodeSession} from "./session";
 import "../r07.css";
 import "./alpha.css";
@@ -93,13 +95,13 @@ export function AlphaShell(){
   useEffect(()=>{
     const ref=catalogReference??savedReference?.market;
     if(!ready||!ref||ref.mint!==scenario.mint)return;
-    setExternal(old=>{const prev=old[symbol];const capRef=ref.marketCapUsd!==null?ref:savedReference?.market.marketCapUsd!=null?savedReference.market:prev;const next={...ref,imageUrl:ref.imageUrl??savedReference?.market.imageUrl??prev?.imageUrl,marketCapUsd:capRef?.marketCapUsd??null,marketCapSource:capRef?.marketCapSource};return JSON.stringify(prev)===JSON.stringify(next)?old:{...old,[symbol]:next};});
+    setExternal(old=>{const prev=old[symbol];const next=mergeReference(mergeReference(ref,savedReference?.market),prev);return JSON.stringify(prev)===JSON.stringify(next)?old:{...old,[symbol]:next};});
   },[ready,symbol,catalogReference,savedReference,scenario.mint]);
   const rows=useMemo(()=>{
     const byMint=new Map<string,PreviewMarket>();
     const source=[...(catalog?.markets??[])];
-    for(const r of Object.values(external)){const i=source.findIndex(m=>m.mint===r.mint);if(i<0)source.push(r);else source[i]={...source[i],imageUrl:source[i].imageUrl??r.imageUrl,marketCapUsd:source[i].marketCapUsd??r.marketCapUsd,marketCapSource:source[i].marketCapUsd!=null?source[i].marketCapSource:r.marketCapSource};}
-    if(savedReference){const r=savedReference.market,i=source.findIndex(m=>m.mint===r.mint);if(i<0)source.push(r);else source[i]={...source[i],imageUrl:source[i].imageUrl??r.imageUrl,marketCapUsd:source[i].marketCapUsd??r.marketCapUsd,marketCapSource:source[i].marketCapUsd!=null?source[i].marketCapSource:r.marketCapSource};}
+    for(const r of Object.values(external)){const i=source.findIndex(m=>m.mint===r.mint);if(i<0)source.push(r);else source[i]=mergeReference(source[i],r);}
+    if(savedReference){const r=savedReference.market,i=source.findIndex(m=>m.mint===r.mint);if(i<0)source.push(r);else source[i]=mergeReference(source[i],r);}
     for(const r of source.sort(compareReferenceMarketCap))byMint.set(r.mint,{mint:r.mint,symbol:r.symbol,name:r.name,imageUrl:r.imageUrl,price:referenceUsd(r.marketCapUsd),marketCapUsd:r.marketCapUsd,liquidityUsd:r.liquidityUsd,marketCapSource:typeof r.marketCapUsd==="number"&&Number.isFinite(r.marketCapUsd)&&r.marketCapUsd>0?r.marketCapSource??"GeckoTerminal":undefined,unitPrice:price(BigInt(r.mark)),volume24h:referenceUsd(r.volumeUsd),liquidity:referenceUsd(r.liquidityUsd),poolAge:referenceAge(r.poolCreatedAt,r.mint===savedReference?.market.mint&&!catalog?.markets.some(m=>m.mint===r.mint)?savedReference?.retrievedAt:catalog?.retrievedAt),change:r.changePct===null?"—":(r.changePct>=0?"+":"")+r.changePct.toFixed(2)+"%",max:100,watch:false,color:""});
     for(const m of marketsAt(initialMarks))if(m.mint&&!byMint.has(m.mint))byMint.set(m.mint,{...m,price:"—",unitPrice:"—",poolAge:"—",liquidity:"—",volume24h:"—"});
     return [...byMint.values()];
@@ -107,6 +109,10 @@ export function AlphaShell(){
   const marketRows=rows.filter(m=>m.marketCapSource&&m.price!=="—"&&catalog?.markets.some(r=>r.mint===m.mint));
   const pickerRows=rows.filter(m=>m.mint===scenario.mint||m.unitPrice!=="—").map(m=>({...m,watch:!!m.mint&&watchlist.includes(m.mint)}));
   const market={...scenario,...(rows.find(m=>m.mint===scenario.mint)??{}),scenarioKey:scenario.scenarioKey};
+  const reference= catalogReference?mergeReference(mergeReference(catalogReference,savedReference?.market),external[symbol]):savedReference?.market?mergeReference(savedReference.market,external[symbol]):external[symbol];
+  const capFactor=reference?.mint===scenario.mint?referenceCapFactor(reference):null;
+  const simulatedCap=estimatedCap(Number(ledger.marks[symbol])/1e18,capFactor);
+  const editorialRows=marketRows.filter(editorialTokenAllowed);
   const displayMarket=(key:string)=>scenarios.find(m=>m.scenarioKey===key)?.symbol??key;
   const marketStats={price:price(ledger.marks[symbol]),age:market.poolAge??"—",volume:market.volume24h??"—",volumePartial:false,liquidity:market.liquidity??"—"};
   let prepared:Prepared|null=null,problem="";
@@ -202,15 +208,15 @@ export function AlphaShell(){
   return <div className="r07 r07-live alpha-shell" data-navigation-ready={navigationReady}>
     <Header view={view} navigate={navigate} onWallet={account} demo/>
     <main>
-      <Trade active={view==="trade"} openInterest={money(gross(ledger,symbol))} health="Simulation" usdMarketCap marketStats={marketStats} simulation
+      <Trade active={view==="trade"} openInterest={money(gross(ledger,symbol))} health="Simulation" usdMarketCap marketStats={marketStats} simulation simulatedCap={referenceUsd(simulatedCap)}
         picker={{active:view==="trade",market,markets:pickerRows,onSelect:selectMarket,onToggleWatch:toggleWatch}} chart={chart}
-        nativeChart={<><ReferenceChart key={symbol} entries={entries} referenceCap={market.marketCapUsd} referencePrice={Number(market.unitPrice)} active={view==="trade"} tape={charts[symbol]} onRisk={()=>navigate("risk")}/></>}
+        nativeChart={<><ReferenceChart key={symbol} entries={entries} capFactor={capFactor} active={view==="trade"} tape={charts[symbol]} onRisk={()=>navigate("risk")}/></>}
         positions={{live:{rows:ledger.positions.map(p=>({id:p.id,market:displayMarket(p.market)+" / SOL",side:p.side.toUpperCase(),size:money(p.notional)+" · "+p.leverage+"×",entry:price(p.entry),pnl:signed(value(ledger,p).payout-p.margin-p.openFee),pnlDisplay:pnlDisplay(value(ledger,p).payout-p.margin-p.openFee,p.margin),disabled:false,close:()=>closeReview(p.id),actionLabel:"Close"})),empty:"No open positions",history,latestReceipt:<span className="muted tiny">{ledger.history.length} settled</span>}}}
         ticket={{compactDemo:true,market,side,margin,available:money(ledger.balance),availableLabel:"Available",leverage,limit:100,quote,onSide:setSide,onMargin:setMargin,onLeverage:setLeverage,onMax:()=>setMargin(exactMoney(maxMargin(current.current,symbol,leverage)).replace(" SOL","")),onReview:review,session:"Demo"}}/>
-      <Landing active={navigationReady&&view==="landing"} navigate={navigate} alpha markets={marketRows}/>
+      <Landing active={navigationReady&&view==="landing"} navigate={navigate} alpha markets={editorialRows}/>
       <Markets active={view==="markets"} navigate={navigate} markets={marketRows} liveMarketCap onTrade={id=>{selectMarket(id);navigate("trade");}} tableLabel="Trending markets" referenceMode extra={status?<p className="market-count" role="status">{status}</p>:undefined}/>
-      <Vaults active={view==="vaults"} navigate={navigate} example={vault} marketLabel="shared virtual capital" status="Simulation" alpha markets={marketRows} controls={<LiquidityControls balance={ledger.balance} equity={lp.equity} available={lp.available} locked={ledger.positions.length>0||!ready} onFund={amount=>apply(s=>fundPool(s,amount),"Liquidity added")} onWithdraw={amount=>apply(s=>withdrawPool(s,amount),"Liquidity withdrawn")}/>}/>
-      <Protocol active={view==="risk"} navigate={navigate} alpha markets={marketRows}/>
+      <Vaults active={view==="vaults"} navigate={navigate} example={vault} marketLabel="shared virtual capital" status="Simulation" alpha markets={editorialRows} controls={<LiquidityControls balance={ledger.balance} equity={lp.equity} available={lp.available} locked={ledger.positions.length>0||!ready} onFund={amount=>apply(s=>fundPool(s,amount),"Liquidity added")} onWithdraw={amount=>apply(s=>withdrawPool(s,amount),"Liquidity withdrawn")}/>}/>
+      <Protocol active={view==="risk"} navigate={navigate} alpha markets={editorialRows}/>
     </main>
     {storageWarning&&<div className="alpha-storage-warning" role="status">{storageWarning}</div>}
     <div className="alpha-toasts" aria-live="polite">{notices.map(n=><AlphaToast key={n.id} notice={n} dismiss={()=>dismiss(n.id)}/>)}</div>

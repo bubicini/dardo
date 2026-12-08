@@ -9,6 +9,7 @@ export function Trade({
   active,
   usdMarketCap=false,
   simulation=false,
+  simulatedCap,
   marketStats,
   picker,
   chart,
@@ -24,6 +25,7 @@ export function Trade({
   active: boolean;
   usdMarketCap?:boolean;
   simulation?:boolean;
+  simulatedCap?:string;
   marketStats?:{price:string;age:string;volume:string;volumePartial:boolean;liquidity:string};
   picker: ComponentProps<typeof MarketPicker>;
   chart: ComponentProps<typeof Chart>;
@@ -45,10 +47,10 @@ export function Trade({
             <div className="market-header">
               <MarketPicker {...picker} />
               <div className={"stats"+(marketStats?" live-market-stats":"")}>
-                <div className="stat mark" title={simulation?"Provider-reported reference market cap":undefined}>
-                  <div className="label">{marketStats?("Market cap"):usdMarketCap?"Market cap · USD":"Mark price · SOL"}</div>
+                <div className="stat mark" title={simulation?"Estimated simulated capitalization at the current scenario mark; Markets shows provider spot reference":undefined}>
+                  <div className="label">{marketStats?(simulation?"Est. MCap":"Market cap"):usdMarketCap?"Market cap · USD":"Mark price · SOL"}</div>
                   <b className="mono" id="markPrice">
-                    {marketStats&&!usdMarketCap?"—":market.price}
+                    {simulation&&simulatedCap!==undefined?simulatedCap:marketStats&&!usdMarketCap?"—":market.price}
                   </b>
                 </div>
                 {marketStats&&<>

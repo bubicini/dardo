@@ -39,7 +39,7 @@ export function seedEmptyCommunityRecords(records:CommunityRecords):CommunityRec
  return {
   "2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM":{symbol:"CLAUDIA",name:"CLAUDIA",units:"1200000000"},
   "6GmAFSYs4gk3FDao5FzzySQpPZaWsa4rUJHacpMpUNgx":{symbol:"STONK",name:"STONK",units:"840000000"},
-  "7SL2VnfYsChvog5oQY9Nmtqu1wceaMiQzWoqoLQpump":{symbol:"NIO",name:"NIO",units:"360000000"},
+  [LEGACY_MINT]:{symbol:"USELESS",name:"USELESS COIN",units:"360000000"},
   "5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2":{symbol:"TROLL",name:"TROLL",units:"650000000"}
  };
 }
@@ -47,7 +47,12 @@ export function initializeCommunityRecords(store:LocalStore):CommunityRecords{
  const raw=store.getItem(COMMUNITY_KEY),current=readCommunityRecords(store);
  // Only initialize a genuinely empty account or migrate legacy data. Never
  // overwrite a populated or unreadable existing v2 record with example balances.
- if(raw!==null&&raw.trim()!=="{}")return current;
+ if(raw!==null&&raw.trim()!=="{}"){
+  // Preserve the old NIO record in storage; substitute only its editorial slot.
+  const nio=current["7SL2VnfYsChvog5oQY9Nmtqu1wceaMiQzWoqoLQpump"];
+  if(nio&&!current[LEGACY_MINT]){const next={...current,[LEGACY_MINT]:{symbol:"USELESS",name:"USELESS COIN",units:"360000000"}};saveCommunityRecords(store,next);return next;}
+  return current;
+ }
  const next=seedEmptyCommunityRecords(current);
  saveCommunityRecords(store,next);
  return next;

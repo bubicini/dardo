@@ -724,3 +724,7 @@ One-second browser replay tape with 1s/15s/30s, bounded 3,600-second history and
 
 ## Alpha R27 — Dec 7
 Four persisted virtual starter community balances for genuinely empty accounts, preserving existing records and migration; exact known mints, approved catalog imagery where available and symbol fallback. Capital icon uses stacked currency coins; review dialog shares signup editorial surface, dimensions and typography while retaining side colors and safeguards. Development evidence count derives from the four verified trading receipts to date; oracle/admin activity excluded, no new chain queries. Updated browser assertions including removal of stale 50/50 copy expectation. Integrated typecheck/build/browser and visual acceptance pending. No contract, Beta, release or database changes.
+
+
+## Alpha R28 candidate — Dec 8
+R27 visually approved by founder. Editorial NIO exclusion by mint/symbol/name, persisted balances preserved (USELESS example replaces NIO in new accounts). Current Alpha valuation uses the same paired reference price/cap factor and simulated mark in Trade header/chart; Markets retains reported spot values, no FDV substitution. R28 informational Mainnet evolution adds four liquidity layers and illustrative gross/net exposure without modifying program or risk. Integrated checks pending; no production promotion. Evidence and submission materials tracked separately.

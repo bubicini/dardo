@@ -73,15 +73,15 @@ export function normalizeSelectedReference(payload:unknown,mint:string):Referenc
 // token, chain or non-SOL pool is never used as a substitute.
 export function enrichMarketCaps(markets:ReferenceMarket[],payload:unknown):ReferenceMarket[]{
  const wanted=new Set(markets.filter(m=>m.marketCapUsd===null).map(m=>m.mint));
- const best=new Map<string,{cap:number;liquidity:number}>();
+ const best=new Map<string,{cap:number;liquidity:number;mark:string;pool:string}>();
  for(const item of rows(payload).slice(0,2000)){
   const p=object(item),mint=string(object(p.baseToken).address),quote=string(object(p.quoteToken).address);
   if(p.chainId!=="solana"||!wanted.has(mint)||quote!==WSOL||!addressPattern.test(string(p.pairAddress))||! /^(pumpswap|pump_swap|raydium|meteora)(?:$|[_-])/i.test(string(p.dexId)))continue;
-  const cap=nonnegative(p.marketCap),liquidity=nonnegative(object(p.liquidity).usd);
-  if(cap===null||cap<=0||liquidity===null||liquidity<10000)continue;
-  const prev=best.get(mint);if(!prev||liquidity>prev.liquidity)best.set(mint,{cap,liquidity});
+  const cap=nonnegative(p.marketCap),liquidity=nonnegative(object(p.liquidity).usd),mark=referenceMark(p.priceNative);
+  if(cap===null||cap<=0||liquidity===null||liquidity<10000||mark===null||markets.find(m=>m.mint===mint)?.pool!==p.pairAddress)continue;
+  const prev=best.get(mint);if(!prev||liquidity>prev.liquidity)best.set(mint,{cap,liquidity,mark:String(mark),pool:string(p.pairAddress)});
  }
- return markets.map(m=>{const x=best.get(m.mint);return m.marketCapUsd===null&&x?{...m,marketCapUsd:x.cap,marketCapSource:"DEX Screener" as const}:m;});
+ return markets.map(m=>{const x=best.get(m.mint);return m.marketCapUsd===null&&x?{...m,marketCapUsd:x.cap,mark:x.mark,marketCapSource:"DEX Screener" as const}:m;});
 }
 
 export function normalizeDexReferences(payload:unknown,mints:readonly string[],minimumLiquidity=10000):ReferenceMarket[]{
