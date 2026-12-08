@@ -32,8 +32,9 @@ export function classify(tx,signature,cutoff){
  return {signature,slot:tx.slot,blockTime:tx.blockTime,category,label:LABELS.get(signature)??category,secondary:[...tags].filter(t=>t!==category),instructions:[...decoded],result:"FINALIZED_OK",explorer:"https://explorer.solana.com/tx/"+signature+"?cluster=devnet"};
 }
 async function main(){
- const endpoint=process.env.DARDO_EVIDENCE_RPC||"https://api.devnet.solana.com";
- const url=new URL(endpoint);if(url.protocol!=="https:"||url.username||url.password)throw Error("HTTPS RPC required");
+ const raw=(process.env.DARDO_EVIDENCE_RPC||"https://api.devnet.solana.com").trim().replace(/^["\']|["\']$/g,"").trim();
+ const endpoint=/^https:\/\//i.test(raw)?raw:/^[a-z0-9.-]+\.[a-z]{2,}(?:\/|\?|$)/i.test(raw)?"https://"+raw:raw;
+ let url;try{url=new URL(endpoint);}catch{throw Error("Invalid RPC input: paste the complete HTTPS Devnet endpoint, not only the API key.");}if(url.protocol!=="https:"||url.username||url.password||!url.hostname)throw Error("HTTPS RPC required");
  const out=resolve(process.argv[2]||"./dardo-evidence-output");await mkdir(out,{recursive:true});
  const maxCalls=6500,maxPages=12,concurrency=4,limit=1000;let calls=0,last=0;const failures=[];
  async function rpc(method,params){

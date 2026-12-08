@@ -179,12 +179,13 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   await expect(page.locator("#trade").getByRole("button",{name:"Resume",exact:true})).toHaveCount(0);
   const initialTick=Number(await surface.getAttribute("data-replay-tick"));
   await expect.poll(async()=>Number(await surface.getAttribute("data-replay-tick"))).toBeGreaterThan(initialTick);
-  await expect(page.getByRole("combobox",{name:"Replay timeframe"})).toHaveValue("1m");
-  for(const interval of ["1s","15s","30s"]){await page.getByRole("combobox",{name:"Replay timeframe"}).selectOption(interval);await expect(surface).toHaveAttribute("data-interval",interval);expect(Number(await surface.getAttribute("data-candle-count"))).toBeGreaterThanOrEqual(interval==="1s"?3600:interval==="15s"?240:120);}
-  await page.getByRole("combobox",{name:"Replay timeframe"}).selectOption("4h");
+  await expect(page.getByRole("button",{name:"Replay timeframe"})).toHaveText("1m");
+  const chooseInterval=async interval=>{await page.getByRole("button",{name:"Replay timeframe"}).click();await page.getByRole("group",{name:"Timeframes"}).getByRole("button",{name:interval,exact:true}).click();};
+  for(const interval of ["1s","15s","30s"]){await chooseInterval(interval);await expect(surface).toHaveAttribute("data-interval",interval);expect(Number(await surface.getAttribute("data-candle-count"))).toBeGreaterThanOrEqual(interval==="1s"?3600:interval==="15s"?240:120);}
+  await chooseInterval("4h");
   await expect(surface).toHaveAttribute("data-interval","4h");
   expect(Number(await surface.getAttribute("data-candle-count"))).toBeGreaterThanOrEqual(30);
-  await page.getByRole("combobox",{name:"Replay timeframe"}).selectOption("5m");
+  await chooseInterval("5m");
   await expect.poll(async()=>Number(await surface.getAttribute("data-candle-count"))).toBeGreaterThanOrEqual(1440);
   await page.locator("#trade").getByRole("button",{name:"Log",exact:true}).click();await expect(surface).toHaveAttribute("data-scale-mode","log");
   await page.locator("#trade").getByRole("button",{name:"Log",exact:true}).click();await expect(surface).toHaveAttribute("data-scale-mode","linear");
