@@ -6,7 +6,7 @@
   ],
   "snapshotUtc": "2026-12-08T08:23:25.350Z",
   "cutoffSlot": 530761201,
-  "coverage": "Minimum verified successful finalized transactions for the known program ID since 2026-12-02T00:00:00.000Z. Program-address history bounded/incomplete. Loader buffers without an explicit program-account reference, unavailable receipts and unknown historical deployments are excluded. Keeper category requires a settlement instruction and the documented keeper signer; other permissionless settlement is classified separately, not proof of liquidation outcome. Counts are from the owner's RPC collector output; the five receipt links below are the historical subset, all recovered by the scan. The complete generated receipt manifest remains on the owner's Mac.",
+  "coverage": "Minimum verified successful finalized transactions for the known program ID since 2026-12-02T00:00:00.000Z. Program-address history bounded/incomplete. Loader buffers without an explicit program-account reference, unavailable receipts and unknown historical deployments are excluded. Keeper category requires a settlement instruction and the documented keeper signer; other permissionless settlement is classified separately, not proof of liquidation outcome. The owner's complete RPC receipt manifest was checked offline: 6,484 unique signatures, matching category totals, successful result labels and valid cutoff bounds. The five linked receipts are the historical subset. The full report is retained separately to avoid loading thousands of records in the browser.",
   "mode": "rpc-snapshot",
   "categories": {
     "trading": 4,
@@ -76,5 +76,6 @@
     ],
     "allHistoricalSeedsRecovered": true
   },
-  "receiptCoverage": "5 historical receipts retained; aggregate summary supplied by owner, complete per-signature report pending import."
+  "receiptCoverage": "Complete owner report checked offline; five historical receipt links included in browser manifest.",
+  "reportSha256": "5daf4a6e633cc0e68b42ca1b7a6b4619ef55439b8ea0e43aa98b5b97ca89417c"
 }

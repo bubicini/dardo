@@ -724,7 +724,7 @@
 @keyframes r29-route-dash{to{stroke-dashoffset:-20}}
 .r07 .r29-proof{display:grid;grid-template-columns:minmax(0,1.8fr) repeat(3,minmax(0,1fr));gap:18px;align-items:center;padding:clamp(22px,3.5vw,42px);margin:24px 0 48px;background:#111713;border-radius:18px}
 .r07 .r29-proof h3{font-size:clamp(24px,3vw,38px);line-height:1.05;letter-spacing:-.045em;margin:8px 0;color:#f5f5f5}
-.r07 .r29-proof span,.r07 .r29-proof small{font-size:11px;color:#a5ada8}
+.r07 .r29-proof>div>span,.r07 .r29-proof small{font-size:11px;color:#a5ada8}
 .r07 .r29-proof p{font-size:13px;color:#b5bdb7;line-height:1.55;margin:0}
 .r07 .r29-proof strong{display:block;color:#78f5a0;font-size:clamp(28px,4vw,46px);letter-spacing:-.05em;font-weight:550}
 .r07 .r29-proof small{display:block;line-height:1.35}
@@ -753,12 +753,29 @@
 .r07 .product-story .r30-proof-facts strong{color:#f5f5f5}.r07 .product-story .r29-proof+section.r13-feature-section{margin-top:clamp(24px,3vw,36px)}
 
 /* R31: compact single-column editorial proof, smoother bespoke liquidity scenes. */
-.r07 .product-story .r29-proof{display:block;padding:clamp(22px,3vw,40px);margin:20px 0 20px}
+.r07 .product-story .r29-proof{display:block;padding:clamp(22px,2.8vw,36px);margin:20px 0}
 .r07 .product-story .r29-proof>div{max-width:none}
-.r07 .product-story .r29-proof p{max-width:940px;font-size:clamp(13px,1.25vw,16px);line-height:1.6}
+.r07 .product-story .r29-proof p{width:100%;max-width:none;font-size:clamp(13px,1.25vw,16px);line-height:1.6}
 .r07 .product-story .r29-proof h3{margin:8px 0 10px}
-.r07 .product-story .r29-proof .r31-proof-accent{color:#00ff8d}
+.r07 .product-story .r29-proof h3 .r31-proof-accent{font:inherit;letter-spacing:inherit;line-height:inherit;vertical-align:baseline;color:#00ff8d}
 .r07 #risk .r29-proof button{display:inline-block;margin-top:14px}
 .r07 .r31-fade{transition:opacity .8s cubic-bezier(.22,1,.36,1),fill .8s cubic-bezier(.22,1,.36,1),stroke .8s cubic-bezier(.22,1,.36,1)}
 .r07 .r31-ring{transition:stroke-dasharray 1s cubic-bezier(.22,1,.36,1)}
 @media(prefers-reduced-motion:reduce){.r07 .r31-fade,.r07 .r31-ring{transition:none}}
+
+/* R32 — original pixel/field motifs and editorial motion, scoped to two cards. */
+.r07 .product-story .r13-movie-master,.r07 .product-story .r13-movie-router{background:radial-gradient(ellipse at 50% 46%,#14291d 0%,#0d1811 48%,#080b09 86%)}
+.r07 .r32-scene{min-width:0;position:relative;isolation:isolate}
+.r07 .r32-scene svg{display:block;width:100%;height:auto;overflow:hidden}
+.r07 .r32-capital-tile{transition:transform 1.05s cubic-bezier(.2,.75,.25,1)}
+.r07 .r32-capital-tile[data-held=true]{transform:translateY(-5px)}
+.r07 .r32-capital-tile path,.r07 .r32-route-shade{transition:fill .85s ease,stroke .85s ease,opacity .85s ease}
+.r07 .r32-capital-caption{display:flex;justify-content:space-between;align-items:baseline;padding:5px 4px 0;color:#a2b2a7;font-size:11px}
+.r07 .r32-capital-caption strong{font-size:22px;font-weight:550;letter-spacing:-.04em;color:#f5f5f5}
+.r07 .r32-capital-caption small{font-size:11px;color:#a2b2a7;font-weight:400;letter-spacing:0}
+.r07 .r32-stream{stroke-dasharray:7 93;stroke-dashoffset:0;animation:r32-stream 3.2s linear infinite;animation-play-state:paused;transition:opacity .8s ease}
+.r07 .r32-origin-pulse{transform-box:fill-box;transform-origin:center;animation:r32-pulse 2.8s ease-out infinite;animation-play-state:paused}
+.r07 .r13-movie[data-playing=true] .r32-stream,.r07 .r13-movie[data-playing=true] .r32-origin-pulse{animation-play-state:running}
+@keyframes r32-stream{to{stroke-dashoffset:-100}}
+@keyframes r32-pulse{0%{transform:scale(.85);opacity:.65}85%,100%{transform:scale(1.8);opacity:0}}
+@media(prefers-reduced-motion:reduce){.r07 .r32-stream,.r07 .r32-origin-pulse{animation:none}.r07 .r32-capital-tile,.r07 .r32-capital-tile path,.r07 .r32-route-shade{transition:none}}

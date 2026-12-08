@@ -161,26 +161,88 @@ function LiquidityMovie({kind,frame}:{kind:"architecture"|"netting"|"master"|"co
  <text x="15" y="174" fill={muted} fontSize="11">Residual LONG</text><text x="385" y="174" fill={green} textAnchor="end" fontSize="17" fontWeight="600">$30,000</text>
  <rect x="15" y="185" width="370" height="24" rx="5" fill="#24352b"/><rect className="r30-residual" x="15" y="185" width={phase>=2?170.77:0} height="24" rx="5" fill={green}/>
  <text x="15" y="231" fill={muted} fontSize="10">Directional exposure, not required collateral</text>
- </svg>:kind==="master"?<svg viewBox="0 0 400 252" role="img" aria-label="Shared SOL capital reserves capacity for eligible markets and releases it upon settlement">
- <ellipse cx="200" cy="118" rx="165" ry="87" fill="none" stroke="#263e30" strokeDasharray="2 5"/><ellipse cx="200" cy="118" rx="105" ry="60" fill="none" stroke="#2a4233"/>
- {Array.from({length:32},(_,i)=><circle key={i} cx={35+i%16*22} cy={12+Math.floor(i/16)*224} r="1" fill="#3e644d"/>)}
- {[[60,57],[340,57],[200,204]].map(([x,y],i)=><g key={i}>{line(`M200 118 Q${x} 118 ${x} ${y}`,phase===1?i===0:phase===2)}</g>)}
- <g className="r31-fade" opacity={phase===3?.8:1}><circle cx="200" cy="118" r="61" fill="#0d2015" stroke="#4f775d"/><circle cx="200" cy="118" r="50" fill="#193a27" stroke="#78f5a0" strokeDasharray={phase===1?"90 224":phase===2?"160 154":"30 284"} strokeWidth="7" className="r31-ring" transform="rotate(-90 200 118)"/><text x="200" y="113" textAnchor="middle" fill={white} fontWeight="600" fontSize="17">MASTER</text><text x="200" y="132" textAnchor="middle" fill={green} fontSize="14">POOL</text></g>
- {[[60,57,"A"],[340,57,"B"],[200,204,"C"]].map(([x,y,label],i)=>{const X=Number(x),Y=Number(y),selected=phase===1?i===0:phase===2;return <g key={String(label)}><circle cx={X} cy={Y} r="26" fill="#101a14" stroke={selected?green:"#385143"} className="r31-fade"/><g fill={selected?green:"#788a7e"}>{Array.from({length:9},(_,j)=><rect key={j} x={X-10+j%3*7} y={Y-10+Math.floor(j/3)*7} width="5" height="5" rx="1"/>)}</g><text x={X} y={Y+38} textAnchor="middle" fontSize="10" fill={muted}>Market {label}</text></g>})}
- <text x="12" y="244" fill={muted} fontSize="10">{phase===3?"Capacity released":phase===2?"Funded reserves":phase===1?"Allocate capacity":"Shared SOL backing"}</text>
- </svg>:kind==="counterparties"?<svg viewBox="0 0 400 245" role="img" aria-label="Future quote selection compares collateral and terms of independent counterparties">
+ </svg>:kind==="master"?<CapitalField phase={phase}/>:kind==="counterparties"?<svg viewBox="0 0 400 245" role="img" aria-label="Future quote selection compares collateral and terms of independent counterparties">
  <text x="18" y="20" fill={muted} fontSize="11">EXPOSURE REQUEST</text><path d="M18 33H382" stroke="#33443b"/>
  {["Maker A","Maker B","Capital provider"].map((label,i)=>{const y=44+i*48,chosen=i===1&&phase>=3,visible=phase>=1;return <g key={label} className="r31-fade" opacity={phase===0?.6:1}><rect x="18" y={y} width="364" height="39" rx="9" fill={chosen?"#1c3928":"#121c16"} stroke={chosen?green:"#33443b"}/><circle cx="36" cy={y+19.5} r="8" fill={chosen?green:"#31483a"}/><text x="52" y={y+23} fontSize="12" fill={white}>{label}</text><g opacity={visible?1:.2} className="r31-fade">{Array.from({length:5},(_,j)=><rect key={j} x={191+j*12} y={y+13} width="9" height="13" rx="2" fill={j<([3,5,4][i])?(chosen?green:"#739781"):"#26382e"}/>)}<text x="272" y={y+23} fill={chosen?green:muted} fontSize="10">{phase>=2?(chosen?"Selected":"Compared"):"Collateral"}</text></g>{chosen&&<path d={`M352 ${y+19}l5 5 10 -11`} stroke={green} strokeWidth="2" fill="none"/>}</g>})}
  <g className="r31-fade" opacity={phase>=2?1:.35}><path d="M200 185V198" stroke="#6b9c7b"/><rect x="76" y="199" width="248" height="36" rx="18" fill={phase===3?"#254b34":"#14251b"} stroke={phase===3?green:"#375243"}/><text x="200" y="214" fill={white} fontSize="12" textAnchor="middle">{phase===3?"Eligible quote":"Risk & funded terms"}</text><text x="200" y="227" fill={muted} fontSize="9" textAnchor="middle">Collateral and settlement checks</text></g>
- </svg>:<svg viewBox="0 0 400 245" role="img" aria-label="Future routing compares spot venues and selects a qualified route for residual exposure">
- <ellipse cx="200" cy="115" rx="168" ry="82" fill="none" stroke="#263c30" strokeDasharray="2 6"/>
- <ellipse cx="200" cy="115" rx="116" ry="56" fill="none" stroke="#263c30"/>
- {Array.from({length:24},(_,i)=><circle key={i} cx={200+166*Math.cos(i*Math.PI/12)} cy={115+82*Math.sin(i*Math.PI/12)} r={i%4===0?2:1} fill="#42674f"/>)}
- {line("M200 38 C200 62 145 70 200 113",phase>=1)}{line("M200 113 C125 113 140 166 64 175",phase>=2)}{line("M200 113 C275 113 260 166 336 175",phase===2)}
- <g><circle cx="200" cy="31" r="17" fill="#203c2b" stroke="#78f5a0"/><path d="M193 31h14m-5-5 5 5-5 5" stroke={green} strokeWidth="1.5" fill="none"/><text x="200" y="10" fontSize="10" textAnchor="middle" fill={muted}>RESIDUAL EXPOSURE</text></g>
- <circle cx="200" cy="113" r="44" fill="#152d1f" stroke={phase>=1?green:"#3c5846"}/><circle cx="200" cy="113" r="34" fill="none" stroke="#52785f" strokeDasharray="3 6"/><path d="M187 119L212 105 207 118 193 124Z" fill={green}/><text x="200" y="96" fill={white} textAnchor="middle" fontSize="11">DARDO</text><text x="200" y="137" fill={muted} textAnchor="middle" fontSize="9">ROUTER</text>
- {[[64,"PumpSwap"],[336,"Raydium"]].map(([x,label],i)=>{const X=Number(x),selected=phase===3&&i===0;return <g key={String(label)}><circle cx={X} cy="175" r="29" fill={selected?"#254b34":"#121c16"} stroke={selected?green:"#476353"} className="r31-fade"/><path d={`M${X-11} 174h22m-5-5 5 5-5 5M${X+11} 182h-22m5-5-5 5 5 5`} stroke={selected?green:muted} fill="none" strokeWidth="1.5"/><text x={X} y="216" textAnchor="middle" fill={selected?green:white} fontSize="11">{label}</text></g>})}
- <text x="200" y="240" textAnchor="middle" fontSize="10" fill={muted}>{phase===3?"Qualified hedge route":phase===2?"Compare depth · slippage · cost":"Evaluate executable liquidity"}</text>
- </svg>}
+ </svg>:<RouteField phase={phase}/>}
+ </div>;
+}
+
+/* R32 — custom editorial motion studies. The same capacity units stay in
+ * the pool; raised/highlighted tiles represent reserved obligations, not
+ * transfers of SOL to the referenced markets. */
+function CapitalField({phase}:{phase:number}){
+ const groups=[{name:"Market A",size:12},{name:"Market B",size:9},{name:"Market C",size:6}];
+ const reserved=phase===1?12:phase===2?27:0;
+ const tiles=Array.from({length:60},(_,i)=>{
+  const row=Math.floor(i/10),col=i%10;
+  const x=200+(col-4.5)*24-(row-2.5)*24;
+  const y=106+(col-4.5)*10+(row-2.5)*10;
+  const rank=row*10+col,held=rank<reserved;
+  const group=rank<12?0:rank<21?1:2;
+  return {x,y,rank,held,group};
+ }).sort((a,b)=>a.y-b.y||a.x-b.x);
+ const tile="M0 -8 19 0 0 8 -19 0Z";
+ return <div className="r32-scene r32-capital" data-phase={phase}>
+  <svg viewBox="0 0 400 240" role="img" aria-label="A single 60-unit capital model: 12 units reserved for market A, 9 for B and 6 for C, then all released on settlement. No capital is transferred to spot markets.">
+   <g aria-hidden="true">
+    {Array.from({length:240},(_,i)=><circle key={i} cx={13+(i%20)*19.6} cy={12+Math.floor(i/20)*18} r=".65" fill="#4a7558" opacity={.13+((i*17)%7)*.035}/>)}
+    <ellipse cx="200" cy="109" rx="171" ry="84" fill="none" stroke="#253b2d" strokeWidth=".7"/>
+    <ellipse cx="200" cy="109" rx="151" ry="70" fill="none" stroke="#30483a" strokeWidth=".7" strokeDasharray="1 5"/>
+    <path d="M200 27 386 104 200 184 14 104Z" fill="#102018" stroke="#304d3a" strokeWidth=".8"/>
+    <path d="M14 104v9l186 80 186-80v-9L200 184Z" fill="#0b170f" stroke="#2b4033" strokeWidth=".7"/>
+    {tiles.map(t=><g key={t.rank} transform={`translate(${t.x} ${t.y})`}><g className="r32-capital-tile" data-held={t.held} style={{transitionDelay:(t.rank%10)*24+"ms"}}>
+      <path d="M-19 0 0 8 19 0v4L0 12l-19-8Z" fill={t.held?"#1c7043":"#172b20"}/>
+      <path d={tile} fill={t.held?["#78f5a0","#46c67d","#b2f5c8"][t.group]:"#263c30"} stroke={t.held?"#a3e8b9":"#375342"} strokeWidth=".65"/>
+      </g></g>)}
+    <path d="M16 198H384" stroke="#2a4032" strokeWidth=".8"/>
+    {groups.map((g,i)=><g key={g.name} transform={`translate(${16+i*124} 211)`}>
+      <rect x="0" y="0" width="5" height="5" rx="1" fill={phase===2||phase===1&&i===0?["#78f5a0","#46c67d","#b2f5c8"][i]:"#354a3e"}/>
+      <text x="10" y="6" fontSize="10" fill="#b6c8bc">{g.name}</text>
+      <text x="10" y="21" fontSize="11" fontWeight="550" fill="#f5f5f5">{phase===2||phase===1&&i===0?g.size:0} reserved</text>
+    </g>)}
+   </g>
+  </svg>
+  <div className="r32-capital-caption"><span>Shared capacity</span><strong>{60-reserved}<small> / 60 free</small></strong></div>
+ </div>;
+}
+
+/* A route landscape rather than a node diagram. Parallel curved strands
+ * represent candidate paths; only the qualified example route remains lit. */
+function RouteField({phase}:{phase:number}){
+ const routes=[
+  {name:"PumpSwap",y:65,curve:"M31 111 C108 111 123 57 205 57 S304 65 353 65",chosen:true},
+  {name:"Raydium",y:151,curve:"M31 111 C110 111 123 159 205 159 S304 151 353 151",chosen:false}
+ ];
+ return <div className="r32-scene r32-router" data-phase={phase}>
+  <svg viewBox="0 0 400 240" role="img" aria-label="Future routing concept: residual exposure is evaluated against executable liquidity, slippage, costs and risk; one candidate route is selected for authorized hedging.">
+   <g aria-hidden="true">
+    {Array.from({length:221},(_,i)=><circle key={i} cx={12+i%17*23.5} cy={12+Math.floor(i/17)*17.6} r=".7" fill="#557c60" opacity={.12+((i*11)%5)*.035}/>)}
+    {Array.from({length:7},(_,i)=><path key={i} d={`M22 ${72+i*12} C105 ${72+i*12} 143 ${8+i*29} 223 ${8+i*29} S320 ${30+i*25} 378 ${30+i*25}`} fill="none" stroke="#244031" strokeWidth=".65" opacity=".65"/>)}
+    <text x="16" y="16" fontSize="10" letterSpacing="1" fill="#a2b2a7">RESIDUAL EXPOSURE</text>
+    <g transform="translate(31 111)">
+     <circle r="13" fill="#183424" stroke="#446f52"/><circle r="4" fill="#78f5a0"/>
+     <circle className="r32-origin-pulse" r="13" fill="none" stroke="#78f5a0" strokeWidth="1"/>
+    </g>
+    {routes.map((r,i)=>{const selected=phase===3&&r.chosen,active=phase>=1&&(phase<3||r.chosen);
+      return <g key={r.name}>
+       <path d={r.curve} fill="none" stroke="#274434" strokeWidth="14" strokeLinecap="round" opacity={selected?.8:.35} className="r32-route-shade"/>
+       {[-4,0,4].map((off,j)=><path key={j} d={r.curve} transform={`translate(0 ${off})`} fill="none" stroke={selected?"#78f5a0":"#4d745b"} strokeWidth={j===1?1.6:.65} opacity={active?j===1?1:.55:.18} className="r32-route-shade"/>)}
+       <path d={r.curve} pathLength="100" fill="none" stroke="#d1ffdf" strokeWidth="2.3" strokeLinecap="round" opacity={active?1:0} className="r32-stream" style={{animationDelay:i*-.7+"s"}}/>
+       <rect x="283" y={r.y-16} width="101" height="32" rx="16" fill={selected?"#234b32":"#111c16"} stroke={selected?"#78f5a0":"#364e40"} className="r32-route-shade"/>
+       <text x="333.5" y={r.y+4} fill={selected?"#a4ffbd":"#e1eae4"} fontSize="11" textAnchor="middle">{r.name}</text>
+       {selected&&<circle cx="374" cy={r.y-13} r="3" fill="#78f5a0"/>}
+      </g>;
+    })}
+    <g transform="translate(140 104)">
+     <rect x="0" y="0" width="96" height="19" rx="9.5" fill="#102219" stroke="#2b4937"/>
+     <text x="48" y="12.5" textAnchor="middle" fill="#b5d4c0" fontSize="9">DARDO ROUTER</text>
+    </g>
+    <path d="M16 193H384" stroke="#304539" strokeWidth=".8"/>
+    {["Executable depth","Slippage","Hedge cost"].map((s,i)=><g key={s} transform={`translate(${16+i*124} 210)`}><circle cx="4" cy="0" r="3" fill={phase>=2?"#78f5a0":"#435449"} className="r32-route-shade"/><text x="12" y="3.5" fontSize="10" fill="#b7c8bd">{s}</text></g>)}
+    <text x="16" y="233" fill="#e0eae3" fontSize="10">{phase===3?"Qualified route in this example":phase===2?"Risk and execution checks":phase===1?"Compare candidate paths":"Identify directional exposure"}</text>
+   </g>
+  </svg>
  </div>;
 }
