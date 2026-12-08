@@ -161,7 +161,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  await page.screenshot({path:info.outputPath("protocol.png"),fullPage:true,animations:"disabled"});
  await nav.getByRole("button",{name:"Trade",exact:true}).click();
  await expect(page.locator("#trade")).toBeVisible();
- if(alpha){await expect.poll(async()=>page.locator("#markPrice").textContent()).not.toBe("—");await expect.poll(async()=>page.locator("#markPrice").textContent()).toBe(await page.locator("#trade .native-chart-surface").getAttribute("data-estimated-cap"));}else await expect(page.locator("#markPrice")).toHaveText("$123.46K");
+ if(alpha){await expect.poll(async()=>page.locator("#markPrice").textContent()).not.toBe("—");await expect.poll(async()=>page.evaluate(()=>document.querySelector("#markPrice")?.textContent===document.querySelector("#trade .native-chart-surface")?.getAttribute("data-estimated-cap"))).toBe(true);}else await expect(page.locator("#markPrice")).toHaveText("$123.46K");
  expect(selected).toContain(alpha?C:A);
  if(alpha){
   await expect(page.locator("#mainToken img")).toBeVisible();

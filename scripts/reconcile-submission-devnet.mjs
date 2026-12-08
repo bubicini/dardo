@@ -5,7 +5,7 @@ import {mkdir,writeFile} from "node:fs/promises";
 import {resolve} from "node:path";
 import {pathToFileURL} from "node:url";
 const PROGRAM="GvLxkeuVj4ytT7YQEmRuAJqERcFqKmVWjiGKTk7oXEJM";
-const GENESIS="EtWTRABZaYq6iMfeYKouRu166VU2xqa1";
+const GENESIS="EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG";
 const KEEPER="C5WZ4RBfiAxQPBfFZmv7yXPPAV19FqXUjHErVwg4PSXZ";
 const LOADER="BPFLoaderUpgradeab1e11111111111111111111111";
 const START=Date.parse("2026-12-02T00:00:00Z")/1000;
@@ -41,7 +41,7 @@ async function main(){
   calls++;const now=Date.now(),at=Math.max(now,last+160);last=at;if(at>now)await new Promise(r=>setTimeout(r,at-now));
   let res;try{res=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:calls,method,params}),signal:AbortSignal.timeout(15000)});}catch{throw Error("RPC transport failure");}
   if(!res.ok)throw Error("RPC HTTP "+res.status);
-  const data=await res.json();if(data.error)throw Error("RPC "+method+" code "+data.error.code);return data.result;
+  const data=await res.json().catch(()=>{throw Error("invalid RPC JSON");});if(data.error)throw Error("RPC "+method+" code "+data.error.code);return data.result;
  }
  if(await rpc("getGenesisHash",[])!==GENESIS)throw Error("not Solana Devnet");
  const cutoff=await rpc("getSlot",[{commitment:"finalized"}]),snapshotUtc=new Date().toISOString();
