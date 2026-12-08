@@ -60,3 +60,24 @@ test('replay preserves historical time and follows live tail without resetting z
  assert.deepEqual(preserveReplayRange({from:1300,to:1400},old,{first:0,last:432000,count:481,unit:900},false),{from:1300/3,to:1400/3});
  assert.deepEqual(preserveReplayRange({from:-4,to:-1},old,next,false),{from:0,to:3});
 });
+
+test('post-PnL LP deposits conserve lamports with bounded share quantization and truncated display',()=>{
+ for(const bps of [-40,40]){
+  const a=fresh(),seed=fundPool(a,SOL),empty=withdrawPool(seed,liquidity(seed).available);
+  const opened=enter(empty,'long',10),settled=close(move(opened,'CLAUDIA',bps),opened.positions[0].id);
+  const before=liquidity(settled),deposit=100000000n;
+  assert.equal(before.shares,0n);assert.notEqual(settled.vault,empty.vault);
+  const funded=fundPool(settled,deposit),after=liquidity(funded);
+  assert.equal(funded.balance,settled.balance-deposit);assert.equal(funded.vault,settled.vault+deposit);
+  assert.equal(after.shares,deposit*before.supply/settled.vault);
+  assert.equal(after.supply,before.supply+after.shares);
+  assert.ok(after.equity<=deposit);
+  assert.ok(deposit-after.equity<=(settled.vault+before.supply-1n)/before.supply+1n);
+  assert.equal(displayMoney(after.equity),after.equity===deposit?'0.1 SOL':'0.099 SOL');
+  assert.equal(total(funded),total(settled));
+  const restored=decodeSession(encodeSession({ledger:funded,external:{},ticks:{},symbol:'CLAUDIA'})).ledger;
+  assert.deepEqual(liquidity(restored),after);
+  const redeemed=withdrawPool(restored,after.available);
+  assert.equal(liquidity(redeemed).shares,0n);assert.equal(total(redeemed),total(a));
+ }
+});
