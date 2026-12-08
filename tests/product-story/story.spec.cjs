@@ -257,11 +257,28 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   await nav.getByRole("button",{name:"Pool",exact:true}).click();
   await pool.getByRole("group",{name:"Pool visualization"}).getByRole("button",{name:"Pool",exact:true}).click();
   await pool.getByRole("button",{name:"Deposit",exact:true}).click();
+  // After realized trader PnL, share price is not necessarily one lamport.
+  // Verify exact ledger deltas and floor-rounded proportional equity, then the
+  // deliberately truncated three-decimal presentation and restored session.
+  const readLp=()=>page.evaluate(()=>{const l=JSON.parse(localStorage.getItem("dardo.alpha.session.v1")).ledger;return {balance:l.balance.$sol,vault:l.vault.$sol,fees:l.fees.$sol,supply:(l.poolShares??l.vault).$sol,shares:l.lpShares?.$sol??"0",positions:l.positions.length};});
+  const beforeLp=await readLp(),deposit=100000000n;
+  expect(beforeLp.positions).toBe(0);expect(BigInt(beforeLp.shares)).toBe(0n);
+  const minted=deposit*BigInt(beforeLp.supply)/BigInt(beforeLp.vault);
+  expect(minted).toBeGreaterThan(0n);
+  const expectedLp={balance:String(BigInt(beforeLp.balance)-deposit),vault:String(BigInt(beforeLp.vault)+deposit),fees:beforeLp.fees,supply:String(BigInt(beforeLp.supply)+minted),shares:String(minted),positions:0};
+  const equity=minted*BigInt(expectedLp.vault)/BigInt(expectedLp.supply);
+  // Quantization error is bounded by one old share's value plus one lamport.
+  expect(equity).toBeLessThanOrEqual(deposit);
+  expect(deposit-equity).toBeLessThanOrEqual((BigInt(beforeLp.vault)+BigInt(beforeLp.supply)-1n)/BigInt(beforeLp.supply)+1n);
+  const decimal=(equity%1000000000n/1000000n).toString().padStart(3,"0").replace(/0+$/,"");
+  const equityText=String(equity/1000000000n)+(decimal?"."+decimal:"")+" SOL";
   await pool.getByRole("textbox",{name:"Liquidity amount"}).fill("0.1");
   await pool.getByRole("button",{name:"Deposit liquidity",exact:true}).click();
-  await expect(pool.locator(".alpha-lp-equity strong")).toHaveText("0.1 SOL");
+  await expect.poll(readLp).toEqual(expectedLp);
+  await expect(pool.locator(".alpha-lp-equity strong")).toHaveText(equityText);
   await page.reload();
-  await expect(pool.locator(".alpha-lp-equity strong")).toHaveText("0.1 SOL");
+  await expect(pool.locator(".alpha-lp-equity strong")).toHaveText(equityText);
+  await expect.poll(readLp).toEqual(expectedLp);
   await nav.getByRole("button",{name:"Trade",exact:true}).click();
   await page.locator("#trade [data-pos=history]").click();
   await expect(page.locator("#trade .live-positions")).toContainText("DEMO-1");
