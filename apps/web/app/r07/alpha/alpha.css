@@ -296,3 +296,5 @@
 .alpha-shell #dialog.r20-review .dialog-summary{background:transparent;border:0;border-top:1px solid #323434;border-bottom:1px solid #323434;border-radius:0;padding:17px 0;margin:0 0 24px;gap:13px}
 .alpha-shell #dialog.r20-review .dialog-summary .row span{color:#a1a3a5}
 .alpha-shell #dialog.r20-review button{min-height:44px;border-radius:9px;font-size:14px}
+
+.alpha-shell .r30-position-actions{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}.alpha-shell .r30-reduce-options{display:flex;gap:8px;margin:0 0 18px}.alpha-shell .r30-reduce-options button{flex:1;background:#181d19;color:#e2e8e4;border:1px solid #323b34}.alpha-shell .r30-reduce-options button[aria-pressed=true]{border-color:#78f5a0;color:#78f5a0;background:#1a3023}

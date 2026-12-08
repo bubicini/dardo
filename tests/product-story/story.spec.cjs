@@ -273,7 +273,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
    const rows=page.locator("#trade .live-positions tbody tr");await expect(rows).toHaveCount(1);
    await expect(rows.first()).toContainText("0.5 SOL");await expect(rows.first()).toContainText("Margin 0.1 SOL");await expect(rows.first()).toContainText("2 entries");
    await expect(page.locator("#trade .native-chart-surface")).toHaveAttribute("data-entry-count","1");
-   await page.reload();await expect(rows).toHaveCount(1);await expect(rows.first()).toContainText("2 entries");
+   await page.reload();await expect(rows).toHaveCount(1);await expect(rows.first()).toContainText("2 entries");await rows.first().getByRole("button",{name:"Reduce",exact:true}).click();await page.getByRole("button",{name:"50%",exact:true}).click();await page.getByRole("button",{name:"Reduce position",exact:true}).click();await expect(rows).toHaveCount(1);await expect(rows.first()).toContainText("0.25 SOL");
    await rows.first().getByRole("button",{name:"Close",exact:true}).click();await page.getByRole("button",{name:"Close position",exact:true}).click();
    await expect(page.locator("#trade")).toContainText("No open positions");
   }
