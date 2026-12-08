@@ -286,10 +286,16 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  }
  if(alpha){
   await page.locator("#trade [data-pos=positions]").click();
-  await page.locator("#margin").fill("0.05");await page.locator("#levSlider").fill("5");
   for(const side of ["LONG","SHORT"]){
+   // Reload restores positions, not the unsubmitted ticket. Set terms afresh for each direction.
    await page.locator("#trade").getByRole("button",{name:side,exact:true}).click();
+   await page.locator("#margin").fill("0.05");await page.locator("#levSlider").fill("5");
+   await expect(page.locator("#margin")).toHaveValue("0.05");
+   await expect(page.locator("#levSlider")).toHaveValue("5");
+   await expect(page.locator("#qNotional")).toHaveText("0.25 SOL");
    await page.locator("#submit").click();await page.getByRole("button",{name:"Open position",exact:true}).click();
+   await expect(page.locator("#levSlider")).toHaveValue("5");
+   await expect(page.locator("#qNotional")).toHaveText("0.25 SOL");
    await page.locator("#submit").click();await expect(page.getByRole("button",{name:"Increase position",exact:true})).toBeVisible();
    await page.getByRole("button",{name:"Increase position",exact:true}).click();
    const rows=page.locator("#trade .live-positions tbody tr");await expect(rows).toHaveCount(1);
