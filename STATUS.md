@@ -720,3 +720,7 @@ Final owner copy and visual refinements: hero restored, perps discovery copy, de
 
 ## Alpha R26 — Dec 7
 One-second browser replay tape with 1s/15s/30s, bounded 3,600-second history and common price/volume with existing minute aggregation. Real-time one-second simulation cadence, reduced per-step amplitude; no financial engine changes, no external quotes or requests. Community people glyph only without a central token; capital stack glyph and horizontal elliptical orbit. Explicit development tool/infrastructure attribution, including Helius. Integrated typecheck/build/browser and production acceptance pending. No deployment, contract, Beta or database changes.
+
+
+## Alpha R27 — Dec 7
+Four persisted virtual starter community balances for genuinely empty accounts, preserving existing records and migration; exact known mints, approved catalog imagery where available and symbol fallback. Capital icon uses stacked currency coins; review dialog shares signup editorial surface, dimensions and typography while retaining side colors and safeguards. Development evidence count derives from the four verified trading receipts to date; oracle/admin activity excluded, no new chain queries. Updated browser assertions including removal of stale 50/50 copy expectation. Integrated typecheck/build/browser and visual acceptance pending. No contract, Beta, release or database changes.

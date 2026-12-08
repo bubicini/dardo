@@ -287,3 +287,12 @@
 .alpha-shell .alpha-lp-tabs.r25-lp-switch button,.alpha-shell .alpha-lp-tabs.r25-lp-switch button[aria-pressed=true]{position:relative;z-index:1;background:transparent!important;transition:color .18s}
 .alpha-shell .r25-lp-switch button:focus-visible{outline:1px solid currentColor;outline-offset:-3px}
 @media(prefers-reduced-motion:reduce){.alpha-shell .r25-lp-thumb,.alpha-shell .r25-lp-switch button{transition:none}}
+
+/* R27 — same editorial surface and type system as signup, retain directional review actions. */
+.alpha-shell #dialog.r20-review,.alpha-shell #dialog.r20-review[data-trade-side=short]{width:min(420px,calc(100vw - 28px));padding:clamp(20px,4vw,28px);border-radius:18px;background:#111213;border:1px solid #323434;color:#f5f5f5;box-shadow:none}
+.alpha-shell #dialog.r20-review::backdrop{background:#0009;backdrop-filter:blur(4px)}
+.alpha-shell #dialog.r20-review h2{font-size:clamp(25px,5vw,32px);line-height:1.1;font-weight:550;letter-spacing:-.045em;margin:0 0 8px}
+.alpha-shell #dialog.r20-review #dialogText{font-size:13px;line-height:1.4;color:#a1a3a5;margin:0 0 20px}
+.alpha-shell #dialog.r20-review .dialog-summary{background:transparent;border:0;border-top:1px solid #323434;border-bottom:1px solid #323434;border-radius:0;padding:17px 0;margin:0 0 24px;gap:13px}
+.alpha-shell #dialog.r20-review .dialog-summary .row span{color:#a1a3a5}
+.alpha-shell #dialog.r20-review button{min-height:44px;border-radius:9px;font-size:14px}

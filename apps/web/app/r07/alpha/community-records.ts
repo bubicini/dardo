@@ -32,3 +32,23 @@ export function captureCommunityThumbnail(url:string):Promise<string|undefined>{
  const safe=referenceImageUrl(url);if(!safe)return Promise.resolve(undefined);
  return new Promise(resolve=>{const image=new Image();let done=false;const finish=(value?:string)=>{if(done)return;done=true;window.clearTimeout(timer);image.onload=null;image.onerror=null;resolve(value);};const timer=window.setTimeout(()=>finish(),3500);image.crossOrigin="anonymous";image.referrerPolicy="no-referrer";image.onload=()=>{try{const canvas=document.createElement("canvas");canvas.width=64;canvas.height=64;const context=canvas.getContext("2d");if(!context||!image.naturalWidth||!image.naturalHeight){finish();return;}const size=Math.min(image.naturalWidth,image.naturalHeight);context.drawImage(image,(image.naturalWidth-size)/2,(image.naturalHeight-size)/2,size,size,0,0,64,64);finish(thumbnail(canvas.toDataURL("image/png")));}catch{finish();}};image.onerror=()=>finish();image.src=safe;});
 }
+
+/** Starter balances are virtual Alpha examples only, separate from real custody. */
+export function seedEmptyCommunityRecords(records:CommunityRecords):CommunityRecords{
+ if(Object.keys(records).length)return records;
+ return {
+  "2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM":{symbol:"CLAUDIA",name:"CLAUDIA",units:"1200000000"},
+  "6GmAFSYs4gk3FDao5FzzySQpPZaWsa4rUJHacpMpUNgx":{symbol:"STONK",name:"STONK",units:"840000000"},
+  "7SL2VnfYsChvog5oQY9Nmtqu1wceaMiQzWoqoLQpump":{symbol:"NIO",name:"NIO",units:"360000000"},
+  "5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2":{symbol:"TROLL",name:"TROLL",units:"650000000"}
+ };
+}
+export function initializeCommunityRecords(store:LocalStore):CommunityRecords{
+ const raw=store.getItem(COMMUNITY_KEY),current=readCommunityRecords(store);
+ // Only initialize a genuinely empty account or migrate legacy data. Never
+ // overwrite a populated or unreadable existing v2 record with example balances.
+ if(raw!==null&&raw.trim()!=="{}")return current;
+ const next=seedEmptyCommunityRecords(current);
+ saveCommunityRecords(store,next);
+ return next;
+}
