@@ -4,10 +4,24 @@ set -euo pipefail
 set +x
 cd "$(git rev-parse --show-toplevel)"
 export SUPABASE_URL="https://viaxbcnxzqdkycjdiqud.supabase.co"
+keychain_service="com.dardo.alpha.supabase.viaxbcnxzqdkycjdiqud"
+keychain_account="dardo-alpha"
+remember=0
+if [[ "$(uname -s)" == Darwin && -x /usr/bin/security ]]; then keychain=1; else keychain=0; fi
+case "${1:-}" in
+  --forget-key) if [[ "$keychain" == 1 ]]; then /usr/bin/security delete-generic-password -a "$keychain_account" -s "$keychain_service" >/dev/null 2>&1 || true; fi; unset SUPABASE_SECRET_KEY;;
+  --visual-only) unset SUPABASE_SECRET_KEY; exec corepack pnpm --filter @adaptive-perps/web dev --hostname 127.0.0.1 --port 3100;;
+  "") ;;
+  *) printf "Usage: bash scripts/alpha-waitlist-dev.sh [--forget-key|--visual-only]\n" >&2; exit 2;;
+esac
+if [[ -z "${SUPABASE_SECRET_KEY:-}" && "$keychain" == 1 ]]; then
+  SUPABASE_SECRET_KEY=$(/usr/bin/security find-generic-password -a "$keychain_account" -s "$keychain_service" -w 2>/dev/null) || SUPABASE_SECRET_KEY=""
+fi
 if [[ -z "${SUPABASE_SECRET_KEY:-}" ]]; then
   printf 'Supabase Secret key (sb_secret_..., hidden; Enter to skip waitlist): ' >&2
   IFS= read -r -s SUPABASE_SECRET_KEY || true
   printf '\n' >&2
+  if [[ "$keychain" == 1 && -n "${SUPABASE_SECRET_KEY:-}" ]]; then remember=1; fi
 fi
 if [[ -n "${SUPABASE_SECRET_KEY:-}" ]]; then
   export SUPABASE_SECRET_KEY
@@ -34,6 +48,14 @@ if [[ -n "${SUPABASE_SECRET_KEY:-}" ]]; then
       process.exit(1);
     }
   '
+  if [[ "$remember" == 1 ]]; then
+    # Feed only validated opaque tokens through stdin; never use secret argv or logs.
+    if printf 'add-generic-password -U -a %s -s %s -w %s\n' "$keychain_account" "$keychain_service" "$SUPABASE_SECRET_KEY" | /usr/bin/security -i >/dev/null 2>&1; then
+      saved=$(/usr/bin/security find-generic-password -a "$keychain_account" -s "$keychain_service" -w 2>/dev/null) || saved=""
+      if [[ "$saved" == "$SUPABASE_SECRET_KEY" ]]; then printf 'Supabase key saved in macOS Keychain.\n'; else printf 'Keychain could not retain key; current session only.\n' >&2; fi
+      unset saved
+    else printf 'Keychain unavailable; current session only.\n' >&2; fi
+  fi
 else
   unset SUPABASE_SECRET_KEY
   printf 'Visual preview only; real waitlist requires the server key.\n'

@@ -62,7 +62,7 @@ export function AlphaShell(){
   const [ready,setReady]=useState(false),[storageWarning,setStorageWarning]=useState("");
   const savedRaw=useRef<string|null>(null),storageBlocked=useRef(false),storageConflict=useRef(false);
   const [notices,setNotices]=useState<{id:number;title:string;detail?:string;tone:"success"|"error"|"neutral"}[]>([]),noticeId=useRef(0);
-  function notify(title:string,detail?:string,tone:"success"|"error"|"neutral"="neutral"){const id=++noticeId.current;setNotices(prev=>[...prev.slice(-4),{id,title,detail,tone}]);}
+  function notify(title:string,detail?:string,tone:"success"|"error"|"neutral"="neutral"){const id=++noticeId.current;setNotices(prev=>[...prev.slice(-1),{id,title,detail,tone}]);}
   function dismiss(id:number){setNotices(prev=>prev.filter(n=>n.id!==id));}
   function setNotice(title:string){notify(title);}
   useEffect(()=>{

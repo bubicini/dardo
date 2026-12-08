@@ -9,3 +9,6 @@ Run `bash scripts/alpha-waitlist-dev.sh` after selecting Node 22. Enter the mode
 
 ## Modern API authentication
 The backend sends the opaque key only through the `apikey` header over HTTPS; it does not treat it as a JWT or send it as Bearer. The modern key maps to the existing PostgreSQL `service_role` role; no change to database grants or RLS is needed. No legacy API key fallback. See https://supabase.com/docs/guides/getting-started/api-keys. The owner still needs to configure the modern secret in Vercel; the code is not deployed by this patch.
+
+## R23: local macOS Keychain
+After the first successful private key prompt, the script stores the validated modern key in the macOS login Keychain under com.dardo.alpha.supabase.viaxbcnxzqdkycjdiqud (account dardo-alpha). Subsequent launches read it automatically; macOS may request Keychain permission. No .env file, secret argv, or Git storage. Existing environment variable takes precedence. Run `bash scripts/alpha-waitlist-dev.sh --forget-key` to remove the saved entry and enter a rotated key; `--visual-only` skips the database. Non-macOS remains prompt-only. Keychain integration needs real Mac verification.

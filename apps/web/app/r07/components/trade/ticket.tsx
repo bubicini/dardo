@@ -48,7 +48,7 @@ export function Ticket({
 }) {
   if(compactDemo)return <aside className="panel ticket hybrid-ticket r17-ticket" data-side={side} data-story-reveal="" aria-label="Alpha trade ticket">
     <div className="ticket-head"><h2>Trade</h2></div>
-    <div className="seg"><button id="long" type="button" aria-pressed={side==="long"} onClick={()=>onSide("long")}>LONG</button><button id="short" type="button" className="short" aria-pressed={side==="short"} onClick={()=>onSide("short")}>SHORT</button></div>
+    <div className="seg r23-side-switch" data-selected={side} role="group" aria-label="Trade direction"><span className="r23-side-thumb" aria-hidden="true"/><button id="long" type="button" aria-pressed={side==="long"} onClick={()=>onSide("long")}>LONG</button><button id="short" type="button" className="short" aria-pressed={side==="short"} onClick={()=>onSide("short")}>SHORT</button></div>
     <label className="field hybrid-amount"><span>Margin · SOL</span><input id="margin" aria-label="Margin in SOL" inputMode="decimal" placeholder="0.00" autoComplete="off" spellCheck={false} value={margin} onChange={e=>onMargin(e.target.value)}/></label>
     <div className="row between tiny muted alpha-available"><span>{availableLabel} · {available}</span><button id="max" disabled={!maxEnabled} onClick={onMax}>Max</button></div>
     <div className="hybrid-detent-slider r17-leverage r18-leverage" style={{"--lev":((leverage-1)/Math.max(1,limit-1)*100)+"%"} as CSSProperties}><b id="leverageText">{leverage}×</b><input className="slider" id="levSlider" type="range" min={1} max={Math.max(1,limit)} step={1} value={leverage} aria-label="Leverage" aria-valuetext={leverage+" times"} onChange={e=>onLeverage(e.target.valueAsNumber)}/></div>

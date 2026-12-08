@@ -704,3 +704,7 @@ Discovery before leverage, 1m default timeframe selector, minimal black review a
 
 ## Alpha R22 — Dec 7
 Exclude exact normalized nihao/mihao from all scene selection; catalog crossfade 340ms, no extra provider requests; remove leverage duplicate CTA. Waitlist removes email field and consent copy after verified success (landing/modal); check animation 160ms, no false early success. Remove trade footer, bounded scrollable history and larger position pane, solid review color accents and side-specific focus. Chart default estimated USD market cap via fixed reported cap/reference SOL-price ratio, SOL toggle, no changes to raw chart series or risk math. Legacy USELESS exact mint recovery via cached reference endpoint, metadata identity persists after refresh; no fabricated logo. Vercel sensitive secret exists production only; preview not configured; last review deployments canceled. No deploy or integrated checks.
+
+
+## Alpha R23 — Dec 7
+Atomic v2 per-mint community amount/identity records with legacy migration, cached approved image URL, optional CORS-readable raster thumbnail and symbol fallback. Individual token motion keyed by mint instead of whole-scene crossfade. Segmented LONG/SHORT moving thumb. Two newest notices maximum, oldest expires first. LP fee-split glyph, full-width disclosure grid and compact receipt links. Validated modern secret remembered in macOS Keychain, no plaintext repo or argv, forget/visual-only options. Integrated checks and Mac verification pending. No risk or deployment changes.

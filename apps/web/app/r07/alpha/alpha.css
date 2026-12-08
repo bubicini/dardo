@@ -254,3 +254,15 @@
 .alpha-shell #dialog.r20-review .primary,.alpha-shell #dialog.r20-review .primary:hover,.alpha-shell #dialog.r20-review .primary:focus-visible,.alpha-shell #dialog.r20-review .primary:active{border:1px solid var(--review-accent)!important;box-shadow:none!important;outline:none!important}
 .alpha-shell #dialog.r20-review .primary:focus-visible{outline:2px solid var(--review-accent)!important;outline-offset:3px}
 .alpha-shell .r22-chart-unit[aria-pressed=true]{color:#78f5a0;border-color:#405648}
+
+/* R23 — one segmented track; the active thumb slides, neither button repaints. */
+.alpha-shell .r17-ticket .seg.r23-side-switch{position:relative;isolation:isolate;display:grid;grid-template-columns:1fr 1fr;gap:0;padding:4px;background:#171d19;border:1px solid #303b33;border-radius:8px}
+.alpha-shell .r23-side-switch .r23-side-thumb{position:absolute;z-index:0;top:4px;bottom:4px;left:4px;width:calc((100% - 8px)/2);border-radius:5px;background:#78f5a0;transform:translateX(0);transition:transform .24s cubic-bezier(.22,.8,.2,1),background .2s}
+.alpha-shell .r23-side-switch[data-selected=short] .r23-side-thumb{transform:translateX(100%);background:#ff676e}
+.alpha-shell .r17-ticket .seg.r23-side-switch button,.alpha-shell .r17-ticket .seg.r23-side-switch button[aria-pressed=true],.alpha-shell .r17-ticket .seg.r23-side-switch button.short[aria-pressed=true]{position:relative;z-index:1;background:transparent!important;border:0!important;box-shadow:none!important;border-radius:5px;min-height:40px;color:#aab1ad;transition:color .18s}
+.alpha-shell .r17-ticket .seg.r23-side-switch button[aria-pressed=true]{color:#07150d}
+.alpha-shell .r17-ticket .seg.r23-side-switch button.short[aria-pressed=true]{color:#20090a}
+.alpha-shell .r23-side-switch button:focus-visible{outline:1px solid currentColor;outline-offset:-3px}
+.alpha-shell .alpha-toasts{max-height:150px;gap:5px}
+.alpha-shell .alpha-toast p{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+@media(prefers-reduced-motion:reduce){.alpha-shell .r23-side-switch .r23-side-thumb,.alpha-shell .r23-side-switch button{transition:none}}

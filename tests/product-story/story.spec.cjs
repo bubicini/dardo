@@ -95,7 +95,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  if(alpha)expect(marketsHeader).toEqual(commonHeader);
  await expect(pool.locator(".d12-pool-info")).not.toContainText("Virtual capital · No deposits");
  await expect(pool.locator(".d11-engine h3")).toHaveText("Hybrid Liquidity Engine.");
- if(alpha){const community=pool.locator("#r17-community-pools");await expect(community).toBeVisible();await community.getByRole("textbox",{name:"Community token amount"}).fill("100");await community.getByRole("button",{name:/Preview contribution/}).click();await expect(community.getByRole("status")).toContainText("No tokens transferred");await expect(community.locator(".r17-community-value").last()).toContainText("100");await expect(community.locator(".r21-pool-meter small").first()).toContainText("1 block = 100");}
+ if(alpha){const community=pool.locator("#r17-community-pools");await expect(community).toBeVisible();await community.getByRole("textbox",{name:"Community token amount"}).fill("100");await community.getByRole("button",{name:/Preview contribution/}).click();await expect(community.getByRole("status")).toContainText("No tokens transferred");await expect(community.locator(".r17-community-value").last()).toContainText("100");await expect(community.locator(".r21-pool-meter small").first()).toContainText("1 block = 100");const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem("dardo.alpha.community.records.v2")||"{}"));expect(Object.values(saved).some(r=>r.units==="100000000"&&r.symbol&&r.name)).toBeTruthy();}
  if(alpha){
   await expect(pool.getByRole("group",{name:"Pool visualization"}).getByRole("button",{name:"Model"})).toHaveAttribute("aria-pressed","true");
   await pool.getByRole("group",{name:"Pool visualization"}).getByRole("button",{name:"Pool",exact:true}).click();
@@ -220,7 +220,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   await expect(page.locator("#qNotional")).toHaveText("37 SOL");
   await page.locator("#submit").click();
   await page.getByRole("button",{name:"Open position",exact:true}).click();
-  await expect(page.locator(".alpha-toasts")).toContainText("Position opened");
+  await expect(page.locator(".alpha-toasts")).toContainText("Position opened");expect(await page.locator(".alpha-toast").count()).toBeLessThanOrEqual(2);
   await expect(surface).toHaveAttribute("data-entry-count","1");
   await expect(page.locator(".alpha-toast-progress").first()).toBeVisible();
   await expect(page.locator("#trade .live-positions")).toContainText("37 SOL");
