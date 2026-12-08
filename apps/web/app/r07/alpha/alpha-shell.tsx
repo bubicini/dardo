@@ -18,6 +18,7 @@ import { compareReferenceMarketCap, type ReferenceMarket } from "./reference-dat
 import { initialLedger, prepare, open, close, move, value, reserved, gross, price, money as exactMoney, parseMargin, maxMargin, liquidity, fundPool, withdrawPool, SANDBOX_MIN_MARGIN, SOL, type Ledger, type Prepared } from "./engine";
 import {displayMoney as money} from "./display-money";
 import {pnlDisplay} from "./pnl-display";
+import {groupKey,groupPositions,closeGroup} from "./position-groups";
 import {replayStep,replayCandle} from "./realistic-replay";
 import {seedReplayTape,advanceReplayTape,REPLAY_TICK_MS,type ReplayTape} from "./replay-chart";
 import {referenceCapFactor,estimatedCap,mergeReference} from "./market-valuation";
@@ -117,8 +118,10 @@ export function AlphaShell(){
   const marketStats={price:price(ledger.marks[symbol]),age:market.poolAge??"—",volume:market.volume24h??"—",volumePartial:false,liquidity:market.liquidity??"—"};
   let prepared:Prepared|null=null,problem="";
   try{if(ready&&!storageConflict.current)prepared=prepare(ledger,symbol,side,parseMargin(margin),leverage);}catch(e){problem=message(e);}
+  const groups=useMemo(()=>groupPositions(ledger),[ledger]);
+  const existingGroup=groups.find(p=>p.id===groupKey(symbol,side));
   const q=prepared;
-  const quote:PreviewQuote=q?{disabled:false,action:`Open ${side==="long"?"Long":"Short"}`,notional:money(q.notional),liquidation:price(q.liquidation),capPrice:q.capPrice>0n?price(q.capPrice):"Not reachable",loss:money(q.margin+q.openFee),profit:money(q.reserve),fee:money(q.openFee).replace(" SOL","")+" / "+money(q.closeFee),totalFee:money(q.openFee+q.closeFee)}:{disabled:true,action:problem||"Enter valid margin",notional:"—",liquidation:"—",capPrice:"—",loss:"—",profit:"—",fee:"—",totalFee:"—"};
+  const quote:PreviewQuote=q?{disabled:false,action:`${existingGroup?"Add to":"Open"} ${side==="long"?"Long":"Short"}`,notional:money(q.notional),liquidation:price(q.liquidation),capPrice:q.capPrice>0n?price(q.capPrice):"Not reachable",loss:money(q.margin+q.openFee),profit:money(q.reserve),fee:money(q.openFee).replace(" SOL","")+" / "+money(q.closeFee),totalFee:money(q.openFee+q.closeFee)}:{disabled:true,action:problem||"Enter valid margin",notional:"—",liquidation:"—",capPrice:"—",loss:"—",profit:"—",fee:"—",totalFee:"—"};
   function commit(s:Ledger){current.current=s;setLedger(s);persist(s,external,symbol);}
   function announceSettlement(h:Ledger["history"][number]){
     notify(h.reason==="KO"?"Position liquidated":h.reason==="CAP"?"Profit limit reached":"Position closed",displayMarket(h.position.market)+" · "+h.position.side.toUpperCase()+" "+h.position.leverage+"× · "+signed(h.net),h.net>0n?"success":h.net<0n?"error":"neutral");
@@ -128,7 +131,7 @@ export function AlphaShell(){
     try{const before=current.current,after=run(before);commit(after);setDialog(null);
       const opened=after.positions.filter(p=>!before.positions.some(old=>old.id===p.id));
       const settled=after.history.filter(h=>!before.history.some(old=>old.position.id===h.position.id));
-      for(const p of opened)notify("Position opened",displayMarket(p.market)+" · "+p.side.toUpperCase()+" "+p.leverage+"× · "+money(p.notional),p.side==="short"?"short":"success");
+      for(const p of opened){const previous=before.positions.some(old=>old.market===p.market&&old.side===p.side);notify(previous?"Position increased":"Position opened",displayMarket(p.market)+" · "+p.side.toUpperCase()+" "+p.leverage+"× · "+money(p.notional),p.side==="short"?"short":"success");}
       for(const h of settled)announceSettlement(h);
       if(!opened.length&&!settled.length)notify(success,undefined,"success");
     }catch(e){notify("Review required",message(e),"error");setDialog({title:"Review required",description:message(e)});}
@@ -159,13 +162,15 @@ export function AlphaShell(){
     if(!q)return;
     reviewing.current=true;
     let exact:Prepared;try{exact=prepare(current.current,symbol,side,parseMargin(margin),leverage);}catch(e){reviewing.current=false;setNotice(message(e));return;}
-    setDialog({appearance:"alpha-review",reviewSide:exact.side,title:`${exact.side.toUpperCase()} ${exact.leverage}× · ${market.symbol}`,description:"Simulated position using Dardo SDK arithmetic. No wallet signature or blockchain transaction.",rows:[["Position size",money(exact.notional)],["Margin",money(exact.margin)],["Opening fee",money(exact.openFee)],["Reserved gross profit",money(exact.reserve)],["Entry · SOL",price(exact.entry)],["Estimated liquidation",price(exact.liquidation)]],confirmLabel:"Open position",onConfirm:()=>apply(s=>open(s,exact),"Position opened.")});
+    const prior=groupPositions(current.current).find(p=>p.id===groupKey(exact.market,exact.side));
+    const projected=prior?groupPositions(open(current.current,exact)).find(p=>p.id===prior.id):undefined;
+    setDialog({appearance:"alpha-review",reviewSide:exact.side,title:`${prior?"Add to ":""}${exact.side.toUpperCase()} ${exact.leverage}× · ${market.symbol}`,description:prior?"Increase this directional position with an independently reserved entry. Each entry retains its own liquidation and profit limit. Virtual SOL only.":"Simulated position using Dardo SDK arithmetic. No wallet signature or blockchain transaction.",rows:[["Position size",money(exact.notional)],["Margin",money(exact.margin)],["Opening fee",money(exact.openFee)],["Reserved gross profit",money(exact.reserve)],["Entry · SOL",price(exact.entry)],["Estimated liquidation",price(exact.liquidation)],...(projected?[["Total margin",money(projected.margin)],["Total exposure",money(projected.notional)],["Average entry · SOL",price(projected.entry)]] as [string,string][]:[])],confirmLabel:prior?"Increase position":"Open position",onConfirm:()=>apply(s=>open(s,exact),prior?"Position increased.":"Position opened.")});
   }
   function closeReview(id:string){
-    const s=current.current,p=s.positions.find(p=>p.id===id);if(!p)return;
+    const s=current.current,p=groupPositions(s).find(p=>p.id===id);if(!p)return;
     reviewing.current=true;
-    const v=value(s,p),revision=s.revision;
-    setDialog({appearance:"alpha-review",reviewSide:p.side,title:`Close ${displayMarket(p.market)} · ${p.side.toUpperCase()} ${p.leverage}×`,description:"Simulated settlement at the current scenario price. No on-chain transaction.",rows:[["Position size",money(p.notional)],["Closing fee",money(v.closeFee)],["Net PnL",signed(v.payout-p.margin-p.openFee)],["Payout",money(v.payout)]],confirmLabel:"Close position",onConfirm:()=>apply(state=>{if(state.revision!==revision)throw Error("Price or account changed; review again");return close(state,id);},"Position closed.")});
+    const revision=s.revision;
+    setDialog({appearance:"alpha-review",reviewSide:p.side,title:`Close ${displayMarket(p.market)} · ${p.side.toUpperCase()} ${p.leverage}`,description:p.ids.length>1?"Close all entries in this directional position at the current simulated mark. Each entry settles under its own funded terms.":"Simulated settlement at the current scenario price. No on-chain transaction.",rows:[["Position size",money(p.notional)],["Total margin",money(p.margin)],["Closing fee",money(p.closeFee)],["Net PnL",signed(p.net)],["Payout",money(p.payout)]],confirmLabel:"Close position",onConfirm:()=>apply(state=>closeGroup(state,id,p.ids,revision),"Position closed.")});
   }
   // Browser-local price stream. Freeze reviewed quotes and do not catch up hidden tabs.
   useEffect(()=>{reviewing.current=dialog!==null;},[dialog]);
@@ -199,7 +204,7 @@ export function AlphaShell(){
     reviewing.current=true;
     setDialog({title:"Get in early.",appearance:"signup",description:"",extra:<Waitlist compact/>});
   }
-  const entries=useMemo(()=>ledger.positions.filter(p=>p.market===symbol).map(p=>({id:p.id,side:p.side,price:Number(p.entry)/1e18})),[ledger.positions,symbol]);
+  const entries=useMemo(()=>groups.filter(p=>p.market===symbol).map(p=>({id:p.id,side:p.side,price:Number(p.entry)/1e18})),[groups,symbol]);
   const chart={active:view==="trade",market:{...scenario,price:price(ledger.marks[symbol])},candles:charts[symbol]?.minutes??[],depthRows:previewDepth,onRisk:()=>navigate("risk")};
   const lp=liquidity(ledger);
   const reserve=reserved(ledger),utilization=ledger.vault>0n?Number(reserve*10000n/ledger.vault)/100:0;
@@ -211,8 +216,8 @@ export function AlphaShell(){
       <Trade active={view==="trade"} openInterest={money(gross(ledger,symbol))} health="Simulation" usdMarketCap marketStats={marketStats} simulation simulatedCap={referenceUsd(simulatedCap)}
         picker={{active:view==="trade",market,markets:pickerRows,onSelect:selectMarket,onToggleWatch:toggleWatch}} chart={chart}
         nativeChart={<><ReferenceChart key={symbol} entries={entries} capFactor={capFactor} active={view==="trade"} tape={charts[symbol]} onRisk={()=>navigate("risk")}/></>}
-        positions={{live:{rows:ledger.positions.map(p=>({id:p.id,market:displayMarket(p.market)+" / SOL",side:p.side.toUpperCase(),size:money(p.notional)+" · "+p.leverage+"×",entry:price(p.entry),pnl:signed(value(ledger,p).payout-p.margin-p.openFee),pnlDisplay:pnlDisplay(value(ledger,p).payout-p.margin-p.openFee,p.margin),disabled:false,close:()=>closeReview(p.id),actionLabel:"Close"})),empty:"No open positions",history,latestReceipt:<span className="muted tiny">{ledger.history.length} settled</span>}}}
-        ticket={{compactDemo:true,market,side,margin,available:money(ledger.balance),availableLabel:"Available",leverage,limit:100,quote,onSide:setSide,onMargin:setMargin,onLeverage:setLeverage,onMax:()=>setMargin(exactMoney(maxMargin(current.current,symbol,leverage)).replace(" SOL","")),onReview:review,session:"Demo"}}/>
+        positions={{live:{rows:groups.map(p=>({id:p.id,market:displayMarket(p.market)+" / SOL",side:p.side.toUpperCase(),size:money(p.notional)+" · "+p.leverage,margin:money(p.margin),entry:price(p.entry),pnl:signed(p.net),pnlDisplay:pnlDisplay(p.net,p.margin),disabled:false,close:()=>closeReview(p.id),actionLabel:"Close",entries:p.ids.length})),empty:"No open positions",history,latestReceipt:<span className="muted tiny">{ledger.history.length} settled</span>}}}
+        ticket={{compactDemo:true,increasing:!!existingGroup,market,side,margin,available:money(ledger.balance),availableLabel:"Available",leverage,limit:100,quote,onSide:setSide,onMargin:setMargin,onLeverage:setLeverage,onMax:()=>setMargin(exactMoney(maxMargin(current.current,symbol,leverage)).replace(" SOL","")),onReview:review,session:"Demo"}}/>
       <Landing active={navigationReady&&view==="landing"} navigate={navigate} alpha markets={editorialRows}/>
       <Markets active={view==="markets"} navigate={navigate} markets={marketRows} liveMarketCap onTrade={id=>{selectMarket(id);navigate("trade");}} tableLabel="Trending markets" referenceMode extra={status?<p className="market-count" role="status">{status}</p>:undefined}/>
       <Vaults active={view==="vaults"} navigate={navigate} example={vault} marketLabel="shared virtual capital" status="Simulation" alpha markets={editorialRows} controls={<LiquidityControls balance={ledger.balance} equity={lp.equity} available={lp.available} locked={ledger.positions.length>0||!ready} onFund={amount=>apply(s=>fundPool(s,amount),"Liquidity added")} onWithdraw={amount=>apply(s=>withdrawPool(s,amount),"Liquidity withdrawn")}/>}/>

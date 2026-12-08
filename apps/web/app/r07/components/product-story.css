@@ -717,3 +717,5 @@
 .r07 .r28-netting-labels{display:flex;justify-content:space-between;gap:8px}
 .r07 .r28-evolution-note{margin:16px 0}
 @media(max-width:680px){.r07 .r28-layers,.r07 .r28-netting{grid-template-columns:1fr}.r07 .r28-evolution{margin:40px 0}}
+
+.r07 .r29-position-sub{display:block;color:#a4afa8;font-size:10px;line-height:1.3;margin-top:4px;font-weight:400}

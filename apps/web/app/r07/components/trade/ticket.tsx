@@ -23,6 +23,7 @@ export function Ticket({
   capacityReserved = false,
   marketCap = false,
   compactDemo = false,
+  increasing = false,
   market,
 }: {
   side: Side;
@@ -44,6 +45,7 @@ export function Ticket({
   capacityReserved?: boolean;
   marketCap?: boolean;
   compactDemo?: boolean;
+  increasing?:boolean;
   market?: PreviewMarket;
 }) {
   if(compactDemo)return <aside className="panel ticket hybrid-ticket r17-ticket" data-side={side} data-story-reveal="" aria-label="Alpha trade ticket">
@@ -58,7 +60,7 @@ export function Ticket({
       <div className="row between"><span>Funded profit reserve</span><b className="green" id="qProfit">{quote.profit}</b></div>
       <div className="row between"><span>Est. liquidation price</span><b id="qKO">{quote.liquidation}</b></div>
     </div>
-    <button className={`primary hybrid-open${side==="short"?" is-short":""}`} id="submit" type="button" disabled={quote.disabled} onClick={onReview}>{quote.disabled||!market?quote.action:<><span>{side==="long"?"LONG":"SHORT"}</span><TokenIcon market={market}/><span>{market.symbol}</span></>}</button>
+    <button className={`primary hybrid-open${side==="short"?" is-short":""}`} id="submit" type="button" disabled={quote.disabled} onClick={onReview}>{quote.disabled||!market?quote.action:<><span>{increasing?"ADD TO ":""}{side==="long"?"LONG":"SHORT"}</span><TokenIcon market={market}/><span>{market.symbol}</span></>}</button>
     <details id="quoteDetails"><summary><span>Fees &amp; details</span><span id="qFeeTotal" className="muted">{quote.totalFee}</span></summary><div className="stack" style={{paddingTop:12}}><div className="row between"><span>Open / close fee est.</span><b id="qFee">{quote.fee}</b></div><div className="row between"><span>Profit cap price</span><b id="qCap">{quote.capPrice}</b></div><p className="detail-note">Virtual amounts. Gross profit reserve before fees; not guaranteed. Settlement uses the simulated mark.</p></div></details>
     {walletActions}
   </aside>;

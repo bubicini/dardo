@@ -5,7 +5,7 @@ const tabs = ["positions", "history", "activity", "orders"] as const;
 export function Positions({ live }: {
   live?: {
     rows: { id: string; market: string; side: string; size: string; entry: string; pnl: string; pnlDisplay?: {tone:"positive"|"negative"|"flat";percentage:string};
-      disabled: boolean; reason?: string; close: () => void; actionLabel?:string }[];
+      disabled: boolean; reason?: string; close: () => void; actionLabel?:string; margin?:string; entries?:number }[];
     empty: string;
     history?: ReactNode;
     latestReceipt?: ReactNode;
@@ -62,8 +62,8 @@ export function Positions({ live }: {
                 <tr key={row.id} role="row">
                   <td role="cell"><span className="position-caption" aria-hidden="true">Market</span>{row.market}</td>
                   <td role="cell" data-side={row.side}><span className="position-caption" aria-hidden="true">Side</span>{row.side}</td>
-                  <td role="cell"><span className="position-caption" aria-hidden="true">Size</span>{row.size}</td>
-                  <td role="cell"><span className="position-caption" aria-hidden="true">Entry</span>{row.entry}</td>
+                  <td role="cell"><span className="position-caption" aria-hidden="true">Size</span>{row.size}{row.margin&&<small className="r29-position-sub">Margin {row.margin}{row.entries&&row.entries>1?` · ${row.entries} entries`:""}</small>}</td>
+                  <td role="cell"><span className="position-caption" aria-hidden="true">Entry</span>{row.entry}{row.entries&&row.entries>1?<small className="r29-position-sub">Average entry</small>:null}</td>
                   <td role="cell"><span className="position-caption" aria-hidden="true">Unrealized PnL</span><span className={row.pnlDisplay?"r24-pnl":undefined} data-tone={row.pnlDisplay?.tone}>{row.pnl}{row.pnlDisplay&&<small title="Estimated net PnL as a percentage of isolated margin, including fees">{row.pnlDisplay.percentage}</small>}</span></td>
                   <td role="cell"><button disabled={row.disabled} title={row.reason} onClick={row.close}>{row.actionLabel??"Review close"}</button></td>
                 </tr>
