@@ -35,7 +35,7 @@ export function useReferenceCatalog(active:boolean){
  return {catalog,status,refresh:()=>setRevision(n=>n+1)};
 }
 type View={chart:IChartApi;series:ISeriesApi<"Candlestick">;volume:ISeriesApi<"Histogram">};
-type Entry={id:string;side:"long"|"short";price:number};
+type Entry={id:string;side:"long"|"short";price:number;title?:string};
 export function ReferenceChart({active,tape,onRisk,entries,capFactor}:{capFactor:number|null;entries:readonly Entry[];active:boolean;tape:ReplayTape|undefined;onRisk:()=>void}){
  const [auto,setAuto]=useState(true),[log,setLog]=useState(false),[interval,setInterval]=useState<ReplayInterval>("1m");
  const [capMode,setCapMode]=useState(true);
@@ -46,7 +46,7 @@ export function ReferenceChart({active,tape,onRisk,entries,capFactor}:{capFactor
  const scale=useRef({auto,log});scale.current={auto,log};
  const following=useRef(true),dragging=useRef(false);
  const [gestureRevision,setGestureRevision]=useState(0);
- const lines=useRef(new Map<string,{line:IPriceLine;price:number;side:Entry["side"]}>());
+ const lines=useRef(new Map<string,{line:IPriceLine;price:number;side:Entry["side"];title?:string}>());
  const rows=useMemo(()=>replayTapeRows(tape,interval),[tape,interval]);
  const hasData=active&&rows.length>0,seriesScope=interval;
  useEffect(()=>{
@@ -91,8 +91,8 @@ export function ReferenceChart({active,tape,onRisk,entries,capFactor}:{capFactor
  useEffect(()=>{
   const v=view.current;if(!v)return;
   const wanted=new Map(entries.filter(e=>Number.isFinite(e.price)&&e.price>0).map(e=>[e.id,e]));
-  for(const [id,old] of lines.current){const e=wanted.get(id);if(!e||e.price!==old.price||e.side!==old.side){v.series.removePriceLine(old.line);lines.current.delete(id);}}
-  for(const [id,e] of wanted)if(!lines.current.has(id)){const color=e.side==="long"?"#00ff8d":"#ff676e";const line=v.series.createPriceLine({price:e.price,color,lineWidth:1,lineStyle:LineStyle.Dashed,axisLabelVisible:true,title:"Entry"});lines.current.set(id,{line,price:e.price,side:e.side});}
+  for(const [id,old] of lines.current){const e=wanted.get(id);if(!e||e.price!==old.price||e.side!==old.side||e.title!==old.title){v.series.removePriceLine(old.line);lines.current.delete(id);}}
+  for(const [id,e] of wanted)if(!lines.current.has(id)){const color=e.side==="long"?"#00ff8d":"#ff676e";const line=v.series.createPriceLine({price:e.price,color,lineWidth:1,lineStyle:LineStyle.Dashed,axisLabelVisible:true,title:e.title??"Entry"});lines.current.set(id,{line,price:e.price,side:e.side,title:e.title});}
   if(mount.current)mount.current.dataset.entryCount=String(lines.current.size);
  },[active,entries]);
  function syncScale(){const options=view.current?.series.priceScale().options();if(!options)return;setAuto(options.autoScale);setLog(options.mode===PriceScaleMode.Logarithmic);}

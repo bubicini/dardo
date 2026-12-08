@@ -29,3 +29,15 @@ test("individual automatic exit shrinks grouped exposure without merging reserve
  s=move(s,"A",-90);
  assert.equal(s.positions.length,1);assert.equal(s.positions[0].id,survivor);assert.equal(groupPositions(s)[0].ids.length,1);
 });
+
+test("same-side short additions aggregate without netting against a long",()=>{
+ let s=initialLedger({A:mark},50n*SOL);
+ s=open(s,prepare(s,"A","short",SOL/20n,100));
+ s=move(s,"A",-10);
+ s=open(s,prepare(s,"A","short",SOL/20n,100));
+ s=open(s,prepare(s,"A","long",SOL/20n,20));
+ const g=groupPositions(s),short=g.find(p=>p.side==="short");
+ assert.equal(g.length,2);assert.equal(short.ids.length,2);assert.equal(short.margin,SOL/10n);assert.equal(short.notional,10n*SOL);assert.equal(short.leverage,"100×");
+ assert.ok(short.entry<s.positions[0].entry&&short.entry>s.positions[1].entry);
+ const next=closeGroup(s,short.id,short.ids,s.revision);assert.equal(total(next),total(s));assert.equal(next.positions.length,1);assert.equal(next.positions[0].side,"long");
+});

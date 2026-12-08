@@ -122,7 +122,7 @@ export function ProtocolMovie({kind,active,editorial=false}:{kind:MovieKind;acti
   next();document.addEventListener("visibilitychange",next);return()=>{clearTimeout(timer);document.removeEventListener("visibilitychange",next);};
  },[active,visible,paused,reduced,frame]);
  const reserve=frame===0||frame===3?0:frame===1?12:30;
- return <div ref={root} className={`r13-movie r13-movie-${kind}`} data-frame={frame}>
+ return <div ref={root} className={`r13-movie r13-movie-${kind}`} data-frame={frame} data-playing={active&&visible&&!paused&&!reduced}>
   {kind==="netting"||kind==="master"||kind==="counterparties"||kind==="router"?<LiquidityMovie kind={kind} frame={frame}/>:kind==="discovery"?<div className="r14-discovery-cut">
   <div className="r13-terminal-head"><b>Trending markets</b><span>Solana / SOL</span></div>
   <div className="r14-discovery-route"><span data-active={frame>=0}>Graduation</span><i>→</i><span data-active={frame>=1}>SOL pool</span><i>→</i><span data-active={frame>=2}>Market</span></div>

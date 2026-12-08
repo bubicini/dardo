@@ -262,6 +262,22 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   await expect(page.locator("#trade .live-positions")).toContainText("DEMO-1");
   await expect(page.locator("#trade .live-positions")).toContainText("DEMO-2");
  }
+ if(alpha){
+  await page.locator("#trade [data-pos=positions]").click();
+  await page.locator("#margin").fill("0.05");await page.locator("#levSlider").fill("5");
+  for(const side of ["LONG","SHORT"]){
+   await page.locator("#trade").getByRole("button",{name:side,exact:true}).click();
+   await page.locator("#submit").click();await page.getByRole("button",{name:"Open position",exact:true}).click();
+   await page.locator("#submit").click();await expect(page.getByRole("button",{name:"Increase position",exact:true})).toBeVisible();
+   await page.getByRole("button",{name:"Increase position",exact:true}).click();
+   const rows=page.locator("#trade .live-positions tbody tr");await expect(rows).toHaveCount(1);
+   await expect(rows.first()).toContainText("0.5 SOL");await expect(rows.first()).toContainText("Margin 0.1 SOL");await expect(rows.first()).toContainText("2 entries");
+   await expect(page.locator("#trade .native-chart-surface")).toHaveAttribute("data-entry-count","1");
+   await page.reload();await expect(rows).toHaveCount(1);await expect(rows.first()).toContainText("2 entries");
+   await rows.first().getByRole("button",{name:"Close",exact:true}).click();await page.getByRole("button",{name:"Close position",exact:true}).click();
+   await expect(page.locator("#trade")).toContainText("No open positions");
+  }
+ }
  await page.screenshot({path:info.outputPath("trade.png"),fullPage:true});
  expect(writes).toEqual([]);expect(errors).toEqual([]);
 });

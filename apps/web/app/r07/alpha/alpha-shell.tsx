@@ -204,7 +204,7 @@ export function AlphaShell(){
     reviewing.current=true;
     setDialog({title:"Get in early.",appearance:"signup",description:"",extra:<Waitlist compact/>});
   }
-  const entries=useMemo(()=>groups.filter(p=>p.market===symbol).map(p=>({id:p.id,side:p.side,price:Number(p.entry)/1e18})),[groups,symbol]);
+  const entries=useMemo(()=>groups.filter(p=>p.market===symbol).map(p=>({id:p.id,side:p.side,price:Number(p.entry)/1e18,title:p.ids.length>1?"Avg entry":"Entry"})),[groups,symbol]);
   const chart={active:view==="trade",market:{...scenario,price:price(ledger.marks[symbol])},candles:charts[symbol]?.minutes??[],depthRows:previewDepth,onRisk:()=>navigate("risk")};
   const lp=liquidity(ledger);
   const reserve=reserved(ledger),utilization=ledger.vault>0n?Number(reserve*10000n/ledger.vault)/100:0;
