@@ -60,13 +60,16 @@ test("downward replay can settle a short profit; market updates remain isolated"
  assert.equal(b.history[0].reason,"CAP");assert.equal(total(b),total(a));
  assert.ok(demoMoveBps(0)>0&&demoMoveBps(30)<0);
 });
-test("cap enrichment uses reported marketCap only and keeps the existing mark, pool and cap",()=>{
+test("cap enrichment requires paired native quote and reported marketCap from the same pool",()=>{
  const source=normalizeTrending({data:[row(mint,50000),row(other,50000)],included:[token(mint),token(other)]});
  const unknown={...source.find(r=>r.mint===mint),marketCapUsd:null};
  const known=source.find(r=>r.mint===other);
- const pair=(overrides={})=>({chainId:"solana",dexId:"pumpswap",pairAddress:pool,baseToken:{address:mint},quoteToken:{address:WSOL},liquidity:{usd:50000},fdv:999999,...overrides});
- for(const bad of [pair(),pair({marketCap:0}),pair({marketCap:222,chainId:"ethereum"}),pair({marketCap:333,quoteToken:{address:other}}),pair({marketCap:444,liquidity:{usd:999}})])assert.equal(enrichMarketCaps([unknown],[bad])[0].marketCapUsd,null);
- const result=enrichMarketCaps([unknown,known],[pair({marketCap:654321}),pair({marketCap:999,liquidity:{usd:20000}}),pair({baseToken:{address:other},marketCap:111})]);
- assert.equal(result[0].marketCapUsd,654321);assert.equal(result[0].marketCapSource,"DEX Screener");assert.equal(result[0].mark,unknown.mark);assert.equal(result[0].pool,unknown.pool);
+ const pair=(overrides={})=>({chainId:"solana",dexId:"pumpswap",pairAddress:pool,baseToken:{address:mint},quoteToken:{address:WSOL},liquidity:{usd:50000},priceNative:"0.0003",fdv:999999,...overrides});
+ for(const bad of [pair(),pair({marketCap:0}),pair({marketCap:222,chainId:"ethereum"}),pair({marketCap:333,quoteToken:{address:other}}),pair({marketCap:444,liquidity:{usd:999}}),pair({marketCap:555,priceNative:undefined}),pair({marketCap:556,priceNative:"0"}),pair({marketCap:557,priceNative:"invalid"}),pair({marketCap:558,pairAddress:other})]){
+  assert.deepEqual(enrichMarketCaps([unknown],[bad])[0],unknown);
+ }
+ const result=enrichMarketCaps([unknown,known],[pair({marketCap:654321}),pair({marketCap:999,priceNative:"0.0004",liquidity:{usd:20000}}),pair({baseToken:{address:other},marketCap:111})]);
+ assert.equal(result[0].marketCapUsd,654321);assert.equal(result[0].marketCapSource,"DEX Screener");
+ assert.equal(result[0].mark,"300000000000000");assert.notEqual(result[0].mark,unknown.mark);assert.equal(result[0].pool,unknown.pool);
  assert.deepEqual(result[1],known);assert.equal(mergeTrending([[unknown,known],[unknown]]).length,2);
 });
