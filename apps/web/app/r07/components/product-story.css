@@ -566,7 +566,7 @@
 .r07 .r18-scene .r17-float-coin .token{width:calc(clamp(44px,6.5vw,76px)*var(--coin-size));height:calc(clamp(44px,6.5vw,76px)*var(--coin-size));box-shadow:0 5px 0 #0d1811,0 10px 24px #0009}
 .r07 .r18-scene .r17-float-coin{animation-duration:6s}
 .r07 .r18-scene.r17-scene-discovery{background:radial-gradient(ellipse at 50% 55%,#1c6340,#0a1b13 50%,#080a09 80%)}
-.r07 .r18-scene.r17-scene-lp{background:radial-gradient(ellipse at 50% 80%,#25462e,#0b1712 65%);}.r07 .r17-scene-lp .r17-scene-orbit{width:40%;height:80%;transform:rotate(0)}
+.r07 .r18-scene.r17-scene-lp{background:radial-gradient(ellipse at 50% 80%,#25462e,#0b1712 65%);}.r07 .r17-scene-lp .r17-scene-orbit{width:78%;height:57%;transform:rotate(0);top:30%}
 .r07 .r18-scene.r17-scene-makers{background:linear-gradient(125deg,#122f23,#090d0b 50%,#193127)}.r07 .r17-scene-makers .r17-scene-orbit{width:90%;height:35%;transform:rotate(-10deg)}
 .r07 .r18-scene.r17-scene-funding{background:linear-gradient(115deg,#123e2c,#080b09 50%,#352023)}.r07 .r17-scene-funding .r17-scene-orbit{height:34%;transform:rotate(-8deg)}
 .r07 .r18-scene.r17-scene-community{background:radial-gradient(ellipse at 50% 100%,#216840,#101b14 62%,#080a09)}.r07 .r17-scene-community .r17-scene-orbit{transform:rotate(0);height:57%;top:30%}

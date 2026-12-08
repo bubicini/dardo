@@ -180,6 +180,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   const initialTick=Number(await surface.getAttribute("data-replay-tick"));
   await expect.poll(async()=>Number(await surface.getAttribute("data-replay-tick"))).toBeGreaterThan(initialTick);
   await expect(page.getByRole("combobox",{name:"Replay timeframe"})).toHaveValue("1m");
+  for(const interval of ["1s","15s","30s"]){await page.getByRole("combobox",{name:"Replay timeframe"}).selectOption(interval);await expect(surface).toHaveAttribute("data-interval",interval);expect(Number(await surface.getAttribute("data-candle-count"))).toBeGreaterThanOrEqual(interval==="1s"?3600:interval==="15s"?240:120);}
   await page.getByRole("combobox",{name:"Replay timeframe"}).selectOption("4h");
   await expect(surface).toHaveAttribute("data-interval","4h");
   expect(Number(await surface.getAttribute("data-candle-count"))).toBeGreaterThanOrEqual(30);

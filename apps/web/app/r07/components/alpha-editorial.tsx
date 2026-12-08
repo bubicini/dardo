@@ -12,7 +12,7 @@ const layouts:Record<SceneKind,readonly [number,number,number][]>={
  lp:[[16,28,.9],[30,65,.72],[12,83,.65],[70,29,.9],[85,63,.75],[91,18,.6]],
  makers:[[13,27,.95],[32,43,1.1],[12,73,.68],[69,37,1.05],[86,70,.9],[86,15,.7]],
  funding:[[14,25,.75],[28,71,1],[42,26,.95],[58,73,.95],[72,25,1],[87,71,.75]],
- community:[[9,40,.65],[25,20,.95],[44,15,.75],[76,20,1],[90,43,.65],[80,78,.9],[24,80,.8],[50,64,1.45]],
+ community:[[9,40,.65],[25,20,.95],[44,15,.75],[76,20,1],[90,43,.65],[80,78,.9],[24,80,.8]],
  ecosystem:[]
 };
 const sceneCopy={discovery:"Token discovery",lp:"Shared capital and planned fee participation",makers:"Collateralized maker quotes",funding:"Dynamic funding",ecosystem:"DARDO concept token",community:"Community liquidity"};
@@ -20,7 +20,7 @@ export function TokenScene({markets=[],kind="discovery",active=true,variant=0}:{
  const id=useId(),[visible,setVisible]=useState(false),[foreground,setForeground]=useState(true);
  useEffect(()=>{const sync=()=>setForeground(!document.hidden);sync();document.addEventListener("visibilitychange",sync);return()=>document.removeEventListener("visibilitychange",sync);},[]);
  useEffect(()=>{const root=document.getElementById(id);if(!active||!root){setVisible(false);return;}if(!("IntersectionObserver" in window)){setVisible(true);return;}const io=new IntersectionObserver(([e])=>setVisible(e.isIntersecting),{threshold:.12});io.observe(root);return()=>io.disconnect();},[active,id]);
- const selected=selectSceneMarkets(markets,kind==="discovery",({discovery:0,lp:2,makers:4,funding:6,community:8,ecosystem:0}[kind]+variant),layouts[kind].length);
+ const selected=selectSceneMarkets(markets,kind==="discovery"||kind==="community",({discovery:0,lp:2,makers:4,funding:6,community:8,ecosystem:0}[kind]+variant),layouts[kind].length);
  const coins=kind==="ecosystem"?[]:selected.coins;
  const placement=(center:PreviewMarket|undefined,list:readonly PreviewMarket[])=>{
   const result:{market:PreviewMarket;x:number;y:number;size:number;index:number;center:boolean}[]=[];
@@ -34,12 +34,13 @@ export function TokenScene({markets=[],kind="discovery",active=true,variant=0}:{
  const [departing,setDeparting]=useState<typeof next>([]);
  useEffect(()=>{if(scene.signature===signature)return;const moving=active&&visible&&foreground&&!window.matchMedia("(prefers-reduced-motion: reduce)").matches;setDeparting(moving?scene.coins.filter(c=>!next.some(n=>n.market.mint===c.market.mint)):[]);setScene({signature,coins:next});},[signature,active,visible,foreground,scene]);
  useEffect(()=>{if(!departing.length)return;const timer=window.setTimeout(()=>setDeparting([]),240);return()=>window.clearTimeout(timer);},[departing]);
+ const centerOccupied=[...scene.coins,...departing].some(c=>c.center);
  const displayed=[...departing.filter(c=>!scene.coins.some(n=>n.market.mint===c.market.mint)).map(c=>({...c,leaving:true})),...scene.coins.map(c=>({...c,leaving:false}))];
  return <figure id={id} className={"r17-token-scene r18-scene r17-scene-"+kind} data-motion={active&&visible&&foreground} aria-label={sceneCopy[kind]}>
   <div className="r17-scene-grid" aria-hidden="true"/>
   {kind!=="ecosystem"&&<div className="r17-scene-orbit" aria-hidden="true"/>}
   <div className="r17-token-field r23-token-field" aria-hidden="true">{displayed.map(c=><div key={c.market.mint} className={"r17-float-coin r23-coin"+(c.center?" r19-center-coin":"")+(c.leaving?" r23-coin-leaving":"")} style={{"--i":c.index,"--x":c.x+"%","--y":c.y+"%","--coin-size":c.size} as CSSProperties}><div className="r23-coin-motion" key={c.market.imageUrl??c.market.mint}><TokenIcon market={c.market}/></div></div>)}</div>
-  {kind==="ecosystem"?<div className="r18-dardo-only"><div className="r17-dardo-coin"><img src="/r07/dardo-isotipo.svg" alt=""/></div></div>:kind==="lp"||kind==="makers"||kind==="funding"||kind==="community"?<svg className={"r19-scene-vector r19-vector-"+kind} viewBox="0 0 120 120" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">{kind==="lp"?<><circle cx="60" cy="60" r="20" fill="currentColor" fillOpacity=".15"/><path d="M60 40V15m-7 7 7-7 7 7M79 54l26-9m-9-4 9 4-4 9M72 76l16 22m2-10-2 10-10-2M48 76 32 98m10-2-10 2-2-10M41 54 15 45m4 9-4-9 9-4"/><path d="M53 60h14m-7-7v14"/></>:kind==="community"?<><path d="M28 44v37c0 9 14 16 32 16s32-7 32-16V44"/><ellipse cx="60" cy="44" rx="32" ry="13"/><path d="M28 62c0 9 14 16 32 16s32-7 32-16M60 8v24m-9-9 9 9 9-9M12 28l16 12m-9 1 9-1-2-9m82-3L92 40m9 1-9-1 2-9"/></>:kind==="makers"?<><path d="M24 32h30M24 46h22M24 60h14M96 60H82M96 74H74M96 88H66"/><rect x="50" y="50" width="20" height="20" rx="5"/><path d="m55 60 4 4 6-8"/></>:<><path d="M60 27v76m-20 0h40"/><g className="r19-scale-beam" style={{transformOrigin:"60px 37px"}}><path d="M20 37h80M20 37 7 68h26L20 37Zm80 0L87 68h26l-13-31ZM7 68q13 17 26 0m54 0q13 17 26 0"/></g><circle cx="60" cy="37" r="4" fill="currentColor"/></>}</svg>:null}
+  {kind==="ecosystem"?<div className="r18-dardo-only"><div className="r17-dardo-coin"><img src="/r07/dardo-isotipo.svg" alt=""/></div></div>:(kind==="lp"||kind==="makers"||kind==="funding"||kind==="community")&&!centerOccupied?<svg className={"r19-scene-vector r19-vector-"+kind} viewBox="0 0 120 120" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">{kind==="lp"?<><rect x="25" y="74" width="70" height="13" rx="4"/><rect x="32" y="57" width="56" height="13" rx="4"/><rect x="39" y="40" width="42" height="13" rx="4"/><path d="M60 34V14m-9 9 9-9 9 9"/></>:kind==="community"?<><circle cx="60" cy="38" r="13"/><path d="M35 86v-9a25 25 0 0 1 50 0v9Z"/><circle cx="26" cy="46" r="10"/><circle cx="94" cy="46" r="10"/><path d="M32 64a20 20 0 0 0-24 19v6h19m61-25a20 20 0 0 1 24 19v6H93"/></>:kind==="makers"?<><path d="M24 32h30M24 46h22M24 60h14M96 60H82M96 74H74M96 88H66"/><rect x="50" y="50" width="20" height="20" rx="5"/><path d="m55 60 4 4 6-8"/></>:<><path d="M60 27v76m-20 0h40"/><g className="r19-scale-beam" style={{transformOrigin:"60px 37px"}}><path d="M20 37h80M20 37 7 68h26L20 37Zm80 0L87 68h26l-13-31ZM7 68q13 17 26 0m54 0q13 17 26 0"/></g><circle cx="60" cy="37" r="4" fill="currentColor"/></>}</svg>:null}
  </figure>;
 }
 const WAITLIST_JOINED="dardo.alpha.waitlist.joined.v1";

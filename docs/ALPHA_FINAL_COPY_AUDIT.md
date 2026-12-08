@@ -30,3 +30,7 @@ Positioning: wallet-first long-tail Solana perpetuals, conditional leverage and 
 
 ## R25 editorial amendments
 Pilot narrative no longer names the individual market in user-facing explanations; exact receipt links and underlying technical record remain intact. Fee distribution is now a planned multi-party model, not a fixed 50/50 split; no distribution implementation or fixed rewards are asserted. Risk copy retains Alpha simulation and funded limits; source attribution remains in discovery, not repeated in disclosures. Hackathon-window statement refers to Dardo-specific work and existing OSS/tools, based on the founder's account; confirm provenance before submission. No new technical acceptance implied.
+
+
+## R26 submission freeze candidate
+New second intervals are synthetic and share the simulated price stream; one-second cadence, 60 minutes of one-second history, existing five-day minute history. Infrastructure attribution explicitly identifies Helius and the development/test/web/data stack without endorsement. Confirm each attribution against source and keep planned integrations distinct. Official main-track submission requires registration and at least one GitHub/live demo/video link, one submission per team, and disclosure of reused open source. Target all three links; public code should be sanitized or judge-accessible only after explicit owner approval. No claim of current Alpha acceptance or mainnet readiness.

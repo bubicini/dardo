@@ -9,7 +9,7 @@ import { Trade } from "../components/trade/trade";
 import { Vaults } from "../components/vaults/vaults";
 import { Protocol } from "../components/protocol/protocol";
 import { useNavigation } from "../use-navigation";
-import { previewDepth, type Candle, type PreviewMarket } from "../preview/fixtures";
+import { previewDepth, type PreviewMarket } from "../preview/fixtures";
 import { type Side, type PreviewQuote } from "../preview/quote";
 import {Waitlist} from "../components/alpha-editorial";
 import {useStoryReveal} from "../components/story-reveal";
@@ -19,7 +19,7 @@ import { initialLedger, prepare, open, close, move, value, reserved, gross, pric
 import {displayMoney as money} from "./display-money";
 import {pnlDisplay} from "./pnl-display";
 import {replayStep,replayCandle} from "./realistic-replay";
-import {seedReplay,appendReplayTick,REPLAY_TICK_MS,REPLAY_TICKS_PER_BAR} from "./replay-chart";
+import {seedReplayTape,advanceReplayTape,REPLAY_TICK_MS,type ReplayTape} from "./replay-chart";
 import {SESSION_KEY,encodeSession,decodeSession} from "./session";
 import "../r07.css";
 import "./alpha.css";
@@ -36,7 +36,7 @@ const references = [
 const initialMarks=Object.fromEntries(references.map(r=>[r.symbol,r.mark]));
 type ScenarioMarket=PreviewMarket&{scenarioKey:string};
 const marketsAt=(marks:Record<string,bigint>,external:Record<string,ReferenceMarket>={}):ScenarioMarket[]=>[...references.map(r=>({scenarioKey:r.symbol,symbol:r.symbol,name:r.name,mint:r.mint,price:price(marks[r.symbol]),change:"—",max:100,color:"",watch:r.watch})),...Object.entries(external).filter(([key])=>!references.some(r=>r.symbol===key)).map(([key,r])=>({scenarioKey:key,symbol:r.symbol,name:r.name,mint:r.mint,price:price(marks[key]),change:"—",max:100,color:"",watch:false}))];
-const initialCharts=()=>Object.fromEntries(marketsAt(initialMarks).map(m=>[m.symbol,seedReplay(Number(m.price))])) as Record<string,Candle[]>;
+const initialCharts=()=>Object.fromEntries(marketsAt(initialMarks).map(m=>[m.symbol,seedReplayTape(Number(m.price))])) as Record<string,ReplayTape>;
 const fresh=(capital=5n*SOL)=>initialLedger(initialMarks,capital);
 const message=(e:unknown)=>e instanceof Error?e.message:"Demo action unavailable";
 const signed=(n:bigint)=>(n>0n?"+":"")+money(n);
@@ -52,8 +52,6 @@ export function AlphaShell(){
   const autoSelected=useRef(false);
   const [external,setExternal]=useState<Record<string,ReferenceMarket>>({});
   const [running,setRunning]=useState(true),ticks=useRef<Record<string,number>>({});
-  const [chartClock,setChartClock]=useState<Record<string,number>>({});
-  const barTicks=useRef<Record<string,number>>({});
   const reviewing=useRef(false);
   const [symbol,setSymbol]=useState<string>("CLAUDIA"),[side,setSide]=useState<Side>("long");
   const [margin,setMargin]=useState("0.05"),[leverage,setLeverage]=useState(100);
@@ -72,7 +70,7 @@ export function AlphaShell(){
         const restored=decodeSession(raw);
         current.current=restored.ledger;setLedger(restored.ledger);setExternal(restored.external);
         ticks.current=restored.ticks;setSymbol(restored.symbol);
-        setCharts(Object.fromEntries(marketsAt(restored.ledger.marks,restored.external).map(m=>[m.scenarioKey,seedReplay(Number(m.price))])));
+        setCharts(Object.fromEntries(marketsAt(restored.ledger.marks,restored.external).map(m=>[m.scenarioKey,seedReplayTape(Number(m.price))])));
       }
     }catch{storageBlocked.current=true;setStorageWarning("Saved account could not be read. Local saving is disabled; existing data was not overwritten.");}
     setReady(true);
@@ -142,7 +140,7 @@ export function AlphaShell(){
       const next={...before,marks:{...before.marks,[key]:mark},revision:before.revision+1};
       setExternal(prev=>({...prev,[key]:r}));commit(next);
       const seeded={symbol:r.symbol,name:r.name,mint:r.mint,price:price(mark),change:"—",max:100,color:"",watch:false};
-      setCharts(prev=>({...prev,[key]:seedReplay(Number(seeded.price))}));ticks.current[key]=0;setChartClock(prev=>({...prev,[key]:0}));setSymbol(key);setDialog(null);navigate("trade");
+      setCharts(prev=>({...prev,[key]:seedReplayTape(Number(seeded.price))}));ticks.current[key]=0;setSymbol(key);setDialog(null);navigate("trade");
     }catch(e){setDialog({title:"Reference unavailable",description:message(e)});}
   }
   // New accounts start with a real catalog market when available; never change a restored or user-selected market.
@@ -173,18 +171,15 @@ export function AlphaShell(){
       const markets=[...new Set([symbol,...before.positions.map(p=>p.market)])];
       const moves=markets.map(market=>({market,tick:ticks.current[market]??(market==="CLAUDIA"?0:Array.from(market).reduce((sum,ch)=>sum+ch.charCodeAt(0),0)%72)}));
       try{
-        const after=moves.reduce((state,{market,tick})=>{const step=replayStep(market,tick);return move(state,market,Math.sign(step)*Math.max(1,Math.round(Math.abs(step)*.45)));},before);
+        const after=moves.reduce((state,{market,tick})=>{const step=replayStep(market,tick);return move(state,market,Math.sign(step)*Math.max(1,Math.round(Math.abs(step)*.32)));},before);
         for(const {market,tick} of moves)ticks.current[market]=tick+1;
         commit(after);
-        const newBars=new Set(markets.filter(m=>(barTicks.current[m]??0)%REPLAY_TICKS_PER_BAR===0));
-        for(const m of markets)barTicks.current[m]=(barTicks.current[m]??0)+1;
-        setChartClock(prev=>{const next={...prev};for(const m of newBars)next[m]=(prev[m]??0)+1;return next;});
         setCharts(prev=>{
           const next={...prev};
           for(const m of markets){
             const a=Number(before.marks[m])/1e18,b=Number(after.marks[m])/1e18;
             const candle=replayCandle(m,(ticks.current[m]??1)-1,a,b);
-            next[m]=appendReplayTick(prev[m]??[],candle,newBars.has(m));
+            next[m]=advanceReplayTape(prev[m]??seedReplayTape(a),candle);
           }
           return next;
         });
@@ -199,7 +194,7 @@ export function AlphaShell(){
     setDialog({title:"Get in early.",appearance:"signup",description:"",extra:<Waitlist compact/>});
   }
   const entries=useMemo(()=>ledger.positions.filter(p=>p.market===symbol).map(p=>({id:p.id,side:p.side,price:Number(p.entry)/1e18})),[ledger.positions,symbol]);
-  const chart={active:view==="trade",market:{...scenario,price:price(ledger.marks[symbol])},candles:charts[symbol],depthRows:previewDepth,onRisk:()=>navigate("risk")};
+  const chart={active:view==="trade",market:{...scenario,price:price(ledger.marks[symbol])},candles:charts[symbol]?.minutes??[],depthRows:previewDepth,onRisk:()=>navigate("risk")};
   const lp=liquidity(ledger);
   const reserve=reserved(ledger),utilization=ledger.vault>0n?Number(reserve*10000n/ledger.vault)/100:0;
   const vault={market:"Shared virtual pool",capital:money(ledger.vault).replace(" SOL",""),reserved:money(reserve),unreserved:money(ledger.vault-reserve),allocationWidth:utilization+"%",utilization:utilization+"%",withdrawable:money(lp.available)};
@@ -209,7 +204,7 @@ export function AlphaShell(){
     <main>
       <Trade active={view==="trade"} openInterest={money(gross(ledger,symbol))} health="Simulation" usdMarketCap marketStats={marketStats} simulation
         picker={{active:view==="trade",market,markets:pickerRows,onSelect:selectMarket,onToggleWatch:toggleWatch}} chart={chart}
-        nativeChart={<><ReferenceChart key={symbol} entries={entries} referenceCap={market.marketCapUsd} referencePrice={Number(market.unitPrice)} active={view==="trade"} scenario={charts[symbol]} clock={chartClock[symbol]??0} onRisk={()=>navigate("risk")}/></>}
+        nativeChart={<><ReferenceChart key={symbol} entries={entries} referenceCap={market.marketCapUsd} referencePrice={Number(market.unitPrice)} active={view==="trade"} tape={charts[symbol]} onRisk={()=>navigate("risk")}/></>}
         positions={{live:{rows:ledger.positions.map(p=>({id:p.id,market:displayMarket(p.market)+" / SOL",side:p.side.toUpperCase(),size:money(p.notional)+" · "+p.leverage+"×",entry:price(p.entry),pnl:signed(value(ledger,p).payout-p.margin-p.openFee),pnlDisplay:pnlDisplay(value(ledger,p).payout-p.margin-p.openFee,p.margin),disabled:false,close:()=>closeReview(p.id),actionLabel:"Close"})),empty:"No open positions",history,latestReceipt:<span className="muted tiny">{ledger.history.length} settled</span>}}}
         ticket={{compactDemo:true,market,side,margin,available:money(ledger.balance),availableLabel:"Available",leverage,limit:100,quote,onSide:setSide,onMargin:setMargin,onLeverage:setLeverage,onMax:()=>setMargin(exactMoney(maxMargin(current.current,symbol,leverage)).replace(" SOL","")),onReview:review,session:"Demo"}}/>
       <Landing active={navigationReady&&view==="landing"} navigate={navigate} alpha markets={marketRows}/>
