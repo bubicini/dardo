@@ -95,7 +95,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  if(alpha)expect(marketsHeader).toEqual(commonHeader);
  await expect(pool.locator(".d12-pool-info")).not.toContainText("Virtual capital · No deposits");
  await expect(pool.locator(".d11-engine h3")).toHaveText("Hybrid Liquidity Engine.");
- if(alpha){const community=pool.locator("#r17-community-pools");await expect(community).toBeVisible();await community.getByRole("textbox",{name:"Community token amount"}).fill("100");await community.getByRole("button",{name:/Preview contribution/}).click();await expect(community.getByRole("status")).toContainText("No tokens transferred");await expect(community.locator(".r17-community-value").last()).toContainText("100");await expect(community.locator(".r21-pool-meter small").first()).toContainText("1 block = 100");const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem("dardo.alpha.community.records.v2")||"{}"));expect(Object.values(saved).some(r=>r.units==="100000000"&&r.symbol&&r.name)).toBeTruthy();}
+ if(alpha){const community=pool.locator("#r17-community-pools");await expect(community).toBeVisible();await community.getByRole("textbox",{name:"Community token amount"}).fill("100");await community.getByRole("button",{name:/Preview contribution/}).click();await expect(community.getByRole("status")).toContainText("No tokens transferred");await expect(community.getByRole("button",{name:"Contribution added"})).toBeDisabled();await expect(community.getByRole("button",{name:/Preview contribution/})).toBeVisible();await expect(community.locator(".r17-community-value").last()).toContainText("100");await expect(community.locator(".r21-pool-meter small").first()).toContainText("1 block = 100");const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem("dardo.alpha.community.records.v2")||"{}"));expect(Object.values(saved).some(r=>r.units==="100000000"&&r.symbol&&r.name)).toBeTruthy();}
  if(alpha){
   await expect(pool.getByRole("group",{name:"Pool visualization"}).getByRole("button",{name:"Model"})).toHaveAttribute("aria-pressed","true");
   await pool.getByRole("group",{name:"Pool visualization"}).getByRole("button",{name:"Pool",exact:true}).click();
@@ -155,6 +155,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  await risk.locator("#payoff > summary").click();
  await expect(risk.locator(".d9-receipts a")).toHaveCount(4);
  await expect(risk.locator(".d9-receipts a").first()).toBeVisible();
+ await risk.locator("#payoff > summary").click();
  await risk.locator("#disclosures > summary").click();
  await noOverflow();
  await page.screenshot({path:info.outputPath("protocol.png"),fullPage:true,animations:"disabled"});

@@ -4,7 +4,7 @@ const tabs = ["positions", "history", "activity", "orders"] as const;
 
 export function Positions({ live }: {
   live?: {
-    rows: { id: string; market: string; side: string; size: string; entry: string; pnl: string;
+    rows: { id: string; market: string; side: string; size: string; entry: string; pnl: string; pnlDisplay?: {tone:"positive"|"negative"|"flat";percentage:string};
       disabled: boolean; reason?: string; close: () => void; actionLabel?:string }[];
     empty: string;
     history?: ReactNode;
@@ -64,7 +64,7 @@ export function Positions({ live }: {
                   <td role="cell" data-side={row.side}><span className="position-caption" aria-hidden="true">Side</span>{row.side}</td>
                   <td role="cell"><span className="position-caption" aria-hidden="true">Size</span>{row.size}</td>
                   <td role="cell"><span className="position-caption" aria-hidden="true">Entry</span>{row.entry}</td>
-                  <td role="cell"><span className="position-caption" aria-hidden="true">Unrealized PnL</span>{row.pnl}</td>
+                  <td role="cell"><span className="position-caption" aria-hidden="true">Unrealized PnL</span><span className={row.pnlDisplay?"r24-pnl":undefined} data-tone={row.pnlDisplay?.tone}>{row.pnl}{row.pnlDisplay&&<small title="Estimated net PnL as a percentage of isolated margin, including fees">{row.pnlDisplay.percentage}</small>}</span></td>
                   <td role="cell"><button disabled={row.disabled} title={row.reason} onClick={row.close}>{row.actionLabel??"Review close"}</button></td>
                 </tr>
               ))}

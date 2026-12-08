@@ -708,3 +708,7 @@ Exclude exact normalized nihao/mihao from all scene selection; catalog crossfade
 
 ## Alpha R23 — Dec 7
 Atomic v2 per-mint community amount/identity records with legacy migration, cached approved image URL, optional CORS-readable raster thumbnail and symbol fallback. Individual token motion keyed by mint instead of whole-scene crossfade. Segmented LONG/SHORT moving thumb. Two newest notices maximum, oldest expires first. LP fee-split glyph, full-width disclosure grid and compact receipt links. Validated modern secret remembered in macOS Keychain, no plaintext repo or argv, forget/visual-only options. Integrated checks and Mac verification pending. No risk or deployment changes.
+
+
+## Alpha R24 — Dec 7
+Net unrealized PnL color and signed return on isolated margin; SHORT open notification red with success check, close tone by actual net PnL. Brief contribution confirmation above/in button, separate from persistent balances. Full-width single-column risk disclosure and independent Development & Devnet evidence section, evidence scoped to historical R4A/private pilot/P0E, no live Mainnet claim. Alpha copy clarifies real market references vs synthetic execution, native Beta indexer, conditional leverage and planned Mainnet. Copy audit documented in docs/ALPHA_FINAL_COPY_AUDIT.md. No engine or production changes. Integrated acceptance pending.

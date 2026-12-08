@@ -677,3 +677,22 @@
 
 .r07 .r18-scene .r23-coin .token{transition:width .52s cubic-bezier(.22,.7,.18,1),height .52s cubic-bezier(.22,.7,.18,1)}
 @media(prefers-reduced-motion:reduce){.r07 .r18-scene .r23-coin .token{transition:none}}
+
+/* R24 — one full-width reading column, separate proof and active development. */
+.r07 #risk .r24-disclosure-copy,.r07 #risk .r24-development-body{display:grid;grid-template-columns:minmax(0,1fr);gap:13px;padding:13px 0 22px}
+.r07 #risk .r24-disclosures,.r07 #risk .r24-development{width:100%;max-width:none}
+.r07 #risk .r24-disclosures summary,.r07 #risk .r24-development summary{padding:7px 0;font-weight:600}
+.r07 #risk .r24-disclosure-copy p,.r07 #risk .r24-development-body p{max-width:none;margin:0;line-height:1.65}
+.r07 #risk .r24-development-body p b{color:#e3e8e5}
+.r07 #risk .r24-evidence-intro{font-size:15px;color:#e6ebe7}
+.r07 #risk .r24-evidence-metrics{display:flex;flex-wrap:wrap;gap:18px 50px;padding:15px 0;border-block:1px solid #303832}
+.r07 #risk .r24-evidence-metrics>div{display:grid;gap:4px}.r07 #risk .r24-evidence-metrics strong{font-size:32px;letter-spacing:-.045em;color:#78f5a0;line-height:1}.r07 #risk .r24-evidence-metrics span{font-size:12px;color:#a4afa8}
+.r07 #risk .r24-receipt-row{display:flex;align-items:center;gap:12px 22px;flex-wrap:wrap}
+.r07 #risk .r24-receipt-row .d9-receipts{display:flex;flex-wrap:wrap;gap:7px;min-width:0}
+.r07 #risk .r24-receipt-row .d9-receipts a{padding:7px 12px;min-width:0}
+.r07 .r24-contribution-action{position:relative;display:grid;gap:7px}
+.r07 .r24-contribution-confirm{display:flex;align-items:center;gap:7px;color:#b1f5c7;font-size:12px;line-height:1.4;animation:r24-confirm .18s ease-out both}
+.r07 .r24-contribution-confirm span{display:grid;place-items:center;width:17px;height:17px;flex:none;border:1px solid currentColor;border-radius:50%}
+.r07 .r24-contribution-action .primary[data-confirmed=true]{opacity:1;background:#163924;color:#a4f7bf;border:1px solid #48795a}
+@keyframes r24-confirm{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.r07 .r24-contribution-confirm{animation:none}}

@@ -68,7 +68,7 @@ export function Trade({
                   <b>{openInterest}</b>
                 </div>
                 <div className="stat">
-                  <div className="label">Max leverage</div>
+                  <div className="label" title={simulation?"Simulation leverage ceiling, not live market authorization":undefined}>{simulation?"Demo leverage":"Max leverage"}</div>
                   <b id="maxLev">{market.max ? `${market.max}×` : "—"}</b>
                 </div>
               </div>

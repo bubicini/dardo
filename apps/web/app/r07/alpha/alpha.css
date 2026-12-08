@@ -266,3 +266,12 @@
 .alpha-shell .alpha-toasts{max-height:150px;gap:5px}
 .alpha-shell .alpha-toast p{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 @media(prefers-reduced-motion:reduce){.alpha-shell .r23-side-switch .r23-side-thumb,.alpha-shell .r23-side-switch button{transition:none}}
+
+/* R24 — semantic PnL and side-specific notifications. */
+.alpha-shell .r24-pnl{display:inline-flex;align-items:baseline;gap:7px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.alpha-shell .r24-pnl[data-tone=positive]{color:#78f5a0}.alpha-shell .r24-pnl[data-tone=negative]{color:#ff797e}.alpha-shell .r24-pnl[data-tone=flat]{color:#aeb5b0}
+.alpha-shell .r24-pnl small{font-size:11px;color:inherit;opacity:.85}
+.alpha-shell .alpha-toast[data-tone=short] .alpha-toast-icon{color:#ff797e;background:#3e2225}
+.alpha-shell .alpha-toast[data-tone=short] .alpha-toast-progress{background:#ff797e}
+.alpha-shell .alpha-toast[data-tone=short] b,.alpha-shell .alpha-toast[data-tone=error] b{color:#ff9295}
+.alpha-shell .alpha-toast[data-tone=success] b{color:#9cf5b7}

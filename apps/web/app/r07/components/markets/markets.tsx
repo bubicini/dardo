@@ -69,7 +69,7 @@ export function Markets({
               <th>{liveMarketCap ? "Market cap · USD" : "Mark · SOL"}</th>
               {liveMarketCap && <><th>Price · SOL</th><th title="Provider-reported reference volume">24h volume</th><th title="Reference pool liquidity, not executable depth">Liquidity</th><th>Pool age</th></>}
               <th>24h change</th>
-              <th>Max leverage</th>
+              <th title={referenceMode?"Simulation leverage ceiling, not live market authorization":undefined}>{referenceMode?"Demo leverage":"Max leverage"}</th>
               <th>Market type</th>
               <th></th>
             </tr>
