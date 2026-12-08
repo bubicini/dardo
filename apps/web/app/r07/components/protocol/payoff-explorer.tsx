@@ -130,7 +130,7 @@ export function PayoffExplorer({alpha=false}:{alpha?:boolean}={}) {
         </div>
       </div>
       <p className="footnote">
-        {alpha?"Illustrative terminal-mark SDK calculation, not a price path. Virtual payout excludes the opening fee (0.003 SOL). No actual funds.":"Educational terminal-mark example, not a price path or a forecast. Payout excludes the opening fee (0.003 SOL), network fees and rent. Third-party KO reward may reduce payout."}
+        {alpha?"Terminal-mark SDK calculation, not a price path. Virtual payout excludes the opening fee (0.003 SOL). No actual funds.":"Educational terminal-mark example, not a price path or a forecast. Payout excludes the opening fee (0.003 SOL), network fees and rent. Third-party KO reward may reduce payout."}
       </p>
     </div>
   );

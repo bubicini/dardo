@@ -69,7 +69,7 @@ export function Reservations({ navigate, alpha=false }: { navigate: Navigate;alp
             </div>
           </div>
           <p className="footnote">
-            {alpha?"Illustrative allocation only, not the current virtual vault balance. Real LP operations are disabled.":"Unreserved ≠ withdrawable. LP changes are locked while exposure remains open. LPs bear market losses."}
+            {alpha?"Allocation model, not the current virtual vault balance. Real LP operations are disabled.":"Unreserved ≠ withdrawable. LP changes are locked while exposure remains open. LPs bear market losses."}
           </p>
         </div>
       </div>
