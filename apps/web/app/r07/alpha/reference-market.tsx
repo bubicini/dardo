@@ -54,7 +54,7 @@ export function ReferenceChart({active,tape,onRisk,entries,capFactor}:{capFactor
  useEffect(()=>{
   if(!active||!mount.current)return;
   const chart=createChart(mount.current,{autoSize:true,layout:{background:{type:ColorType.Solid,color:"#060607"},textColor:"#a5aca8",attributionLogo:true,panes:{separatorColor:"#202224",separatorHoverColor:"#202224",enableResize:false}},grid:{vertLines:{color:"#151719"},horzLines:{color:"#151719"}},rightPriceScale:{minimumWidth:84,borderColor:"#242426",autoScale:scale.current.auto,mode:scale.current.log?PriceScaleMode.Logarithmic:PriceScaleMode.Normal,scaleMargins:{top:0.10,bottom:0.23}},timeScale:{minimumHeight:26,timeVisible:true,borderColor:"#242426",rightOffset:4,barSpacing:7,minBarSpacing:2,shiftVisibleRangeOnNewBar:false},localization:{locale:"en-GB"}});
-  const series=chart.addSeries(CandlestickSeries,{upColor:"#00ff8d",downColor:"#ff676e",borderVisible:false,wickUpColor:"#00ff8d",wickDownColor:"#ff676e",priceFormat:{type:"custom",minMove:1e-12,formatter:n=>formatter.current(n)}});
+  const series=chart.addSeries(CandlestickSeries,{upColor:"#00ff8d",downColor:"#ff676e",borderVisible:false,wickUpColor:"#00ff8d",wickDownColor:"#ff676e",priceFormat:{type:"custom",minMove:1e-12,formatter:(n:number)=>formatter.current(n)}});
   const volume=chart.addSeries(HistogramSeries,{priceFormat:{type:"volume"},lastValueVisible:false,priceLineVisible:false,priceScaleId:"replay-volume"});volume.priceScale().applyOptions({scaleMargins:{top:0.82,bottom:0.025}});
   view.current={chart,series,volume};
   chart.subscribeCrosshairMove(e=>{const r=e.seriesData.get(series);if(hover.current)hover.current.textContent=r&&"open" in r?"O "+formatter.current(r.open)+"  H "+formatter.current(r.high)+"  L "+formatter.current(r.low)+"  C "+formatter.current(r.close):"";});
@@ -62,7 +62,7 @@ export function ReferenceChart({active,tape,onRisk,entries,capFactor}:{capFactor
   window.addEventListener("pointerup",release);window.addEventListener("pointercancel",release);
   return()=>{window.removeEventListener("pointerup",release);window.removeEventListener("pointercancel",release);dragging.current=false;lines.current.clear();chart.remove();view.current=null;lastScope.current="";lastRows.current=null;};
  },[active]);
- useEffect(()=>{view.current?.series.applyOptions({priceFormat:{type:"custom",minMove:1e-12,formatter:n=>formatter.current(n)}});if(hover.current)hover.current.textContent="";},[displayFactor,active]);
+ useEffect(()=>{view.current?.series.applyOptions({priceFormat:{type:"custom",minMove:1e-12,formatter:(n:number)=>formatter.current(n)}});if(hover.current)hover.current.textContent="";},[displayFactor,active]);
  const lastScope=useRef("");
  const lastRows=useRef<ReplayWindow|null>(null);
  useEffect(()=>{
