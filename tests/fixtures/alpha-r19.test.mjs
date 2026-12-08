@@ -9,3 +9,5 @@ test('intrabar ticks update last candle and only append at boundary',()=>{let a=
 
 import {communityScale} from '../../apps/web/app/r07/alpha/community-scale.ts';
 test('community pool blocks correspond to labeled token amounts, not arbitrary fill',()=>{const one=communityScale(100_000_000n);assert.equal(one.units,100_000_000n);assert.deepEqual(one.fills,[100,0,0,0,0,0,0,0,0,0]);assert.equal(communityScale(50_000_000n).fills[0],50);assert.equal(communityScale(0n).fills.every(x=>x===0),true);assert.equal(communityScale(1_000_000_001n).units,1_000_000_000n);});
+
+test('editorial scenes exclude nihao and mihao by normalized symbol or name',()=>{const m=(symbol,name=symbol)=>({symbol,name,mint:symbol,imageUrl:'image',marketCapUsd:10e6,liquidityUsd:20e3});const result=selectSceneMarkets([m('NIHAO'),m('mihao'),m('other','Ni Hao'),m('CLAUDIA')],true);assert.equal(result.center.symbol,'CLAUDIA');assert.deepEqual(result.coins,[]);});
