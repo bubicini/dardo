@@ -23,7 +23,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   if(u.pathname==="/api/waitlist"&&req.method()==="POST"){expect(req.postDataJSON().consent).toBe(true);return route.fulfill({json:{ok:true}});}
   if(req.method()!=="GET"){writes.push(u.pathname);return route.fulfill({status:403,json:{error:"offline"}});}
   if(u.pathname==="/api/alpha/catalog")return route.fulfill({json:{source:"GeckoTerminal",markets:[fixture,{...fixture,mint:A,pool:A,symbol:"NO_CAP",marketCapUsd:null,imageUrl:undefined}],pages:1,requestedPages:5,retrievedAt:new Date().toISOString(),executionAuthorized:false}});
-  if(u.pathname==="/api/alpha/reference"){selected.push(u.searchParams.get("mint"));return route.fulfill({json:{source:"GeckoTerminal",mint:C,market:fixture,retrievedAt:new Date().toISOString(),executionAuthorized:false}});}
+  if(u.pathname==="/api/alpha/reference"){const mint=u.searchParams.get("mint");selected.push(mint);if(mint!==C)return route.fulfill({status:404,json:{error:"fixture_not_found"}});return route.fulfill({json:{source:"GeckoTerminal",mint:C,market:fixture,retrievedAt:new Date().toISOString(),executionAuthorized:false}});}
   if(u.pathname==="/api/terminal"&&u.searchParams.has("markets"))return route.fulfill({json:{mints:[A]}});
   if(u.pathname==="/api/market-data"){
    if(u.searchParams.has("q")){const q=u.searchParams.get("q");if(q)selected.push(q);return route.fulfill({json:{markets:q===A?[native]:[]}});}
@@ -162,8 +162,12 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  await nav.getByRole("button",{name:"Trade",exact:true}).click();
  await expect(page.locator("#trade")).toBeVisible();
  if(alpha){await expect.poll(async()=>page.locator("#markPrice").textContent()).not.toBe("—");await expect.poll(async()=>page.evaluate(()=>document.querySelector("#markPrice")?.textContent===document.querySelector("#trade .native-chart-surface")?.getAttribute("data-estimated-cap"))).toBe(true);}else await expect(page.locator("#markPrice")).toHaveText("$123.46K");
- expect(selected).toContain(alpha?C:A);
+ if(!alpha)await expect.poll(()=>selected).toContain(A);
  if(alpha){
+  // Complete catalog references deliberately bypass the per-mint fallback.
+  await expect(page.locator("#marketTitle")).toHaveText("CLAUDIA / SOL");
+  await expect.poll(()=>page.evaluate(()=>{const s=JSON.parse(localStorage.getItem("dardo.alpha.session.v1")||"{}");return s.external?.[s.symbol]?.mint;})).toBe(C);
+  await expect(page.locator("#mainToken img")).toHaveAttribute("src",image);
   await expect(page.locator("#mainToken img")).toBeVisible();
   await page.locator("#marketTrigger").click();await expect(page.locator("#marketMenu")).toBeVisible();await expect.poll(async()=>page.evaluate(()=>{const menu=document.querySelector("#marketMenu"),tf=document.querySelector(".r30-timeframe>button");if(!menu||!tf)return false;const a=menu.getBoundingClientRect(),b=tf.getBoundingClientRect();const x=Math.max(a.left,b.left)+3,y=Math.max(a.top,b.top)+3;if(x>=Math.min(a.right,b.right)||y>=Math.min(a.bottom,b.bottom))return true;return menu.contains(document.elementFromPoint(x,y));})).toBe(true);
   await page.locator("#marketMenu").getByRole("button",{name:"Add CLAUDIA to watchlist"}).click();
@@ -281,4 +285,30 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  }
  await page.screenshot({path:info.outputPath("trade.png"),fullPage:true});
  expect(writes).toEqual([]);expect(errors).toEqual([]);
+});
+
+// Exercise the missing-image path separately; never demand a redundant fallback for a complete catalog.
+if(alpha)test("selected Alpha reference restores missing same-mint metadata",async({page})=>{
+ const requested=[];
+ await page.route("**/*",async route=>{
+  const u=new URL(route.request().url());
+  if(u.href===image)return route.fulfill({contentType:"image/png",body:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=","base64")});
+  if(u.origin!=="http://127.0.0.1:3198")return route.abort();
+  if(!u.pathname.startsWith("/api/"))return route.continue();
+  if(route.request().method()!=="GET")return route.fulfill({status:403,json:{error:"offline"}});
+  if(u.pathname==="/api/alpha/catalog")return route.fulfill({json:{source:"GeckoTerminal",markets:[{...fixture,imageUrl:undefined}],pages:1,requestedPages:5,retrievedAt:new Date().toISOString(),executionAuthorized:false}});
+  if(u.pathname==="/api/alpha/reference"){const mint=u.searchParams.get("mint");requested.push(mint);if(mint!==C)return route.fulfill({status:404,json:{error:"fixture_not_found"}});return route.fulfill({json:{source:"GeckoTerminal",mint:C,market:fixture,retrievedAt:new Date().toISOString(),executionAuthorized:false}});}
+  return route.fulfill({status:503,json:{error:"offline"}});
+ });
+ await page.goto("/#markets");
+ await expect(page.locator("#marketTable")).toContainText("CLAUDIA");
+ await page.getByRole("navigation",{name:"Main navigation"}).getByRole("button",{name:"Trade",exact:true}).click();
+ await expect(page.locator("#trade")).toBeVisible();
+ await expect(page.locator("#marketTitle")).toHaveText("CLAUDIA / SOL");
+ await expect.poll(()=>requested).toContain(C);
+ await expect(page.locator("#mainToken img")).toHaveAttribute("src",image);
+ await expect(page.locator("#mainToken img")).toBeVisible();
+ await expect.poll(()=>page.evaluate(()=>{const s=JSON.parse(localStorage.getItem("dardo.alpha.session.v1")||"{}");return s.external?.[s.symbol]?.mint;})).toBe(C);
+ await expect.poll(async()=>page.locator("#markPrice").textContent()).not.toBe("—");
+ await expect.poll(()=>page.evaluate(()=>document.querySelector("#markPrice")?.textContent===document.querySelector("#trade .native-chart-surface")?.getAttribute("data-estimated-cap"))).toBe(true);
 });
