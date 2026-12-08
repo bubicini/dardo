@@ -13,7 +13,7 @@ export function useNavigation() {
       if (anchor && !anchor.classList.contains("view")) {
         requestAnimationFrame(() => anchor.scrollIntoView());
       } else {
-        window.scrollTo(0, 0);
+        window.scrollTo({top:0,left:0,behavior:"instant"});
       }
     }
     syncHash();
@@ -24,8 +24,8 @@ export function useNavigation() {
   function navigate(next: View) {
     setView(next);
     history.replaceState(null, "", `#${next === "vaults" ? "pool" : next}`);
-    window.scrollTo(0, 0);
-    requestAnimationFrame(() => window.scrollTo(0, 0));
+    window.scrollTo({top:0,left:0,behavior:"instant"});
+    requestAnimationFrame(() => window.scrollTo({top:0,left:0,behavior:"instant"}));
   }
 
   return { view, navigate, navigationReady };

@@ -275,3 +275,15 @@
 .alpha-shell .alpha-toast[data-tone=short] .alpha-toast-progress{background:#ff797e}
 .alpha-shell .alpha-toast[data-tone=short] b,.alpha-shell .alpha-toast[data-tone=error] b{color:#ff9295}
 .alpha-shell .alpha-toast[data-tone=success] b{color:#9cf5b7}
+
+/* R25 — stable terminal and shared segmented liquidity action. */
+.alpha-shell #trade [data-story-reveal]{animation:none!important;transform:none!important;opacity:1!important}
+.alpha-shell #vaults .d12-pool-info .d11-engine,.alpha-shell #vaults .d12-pool-info .d9-ledger>div,.alpha-shell #vaults .alpha-lp-controls{border:0!important}
+.alpha-shell #vaults .d12-pool-info .d11-engine{padding-top:0}
+.alpha-shell #vaults .alpha-lp-controls{margin-top:5px;padding-top:12px}
+.alpha-shell .alpha-lp-tabs.r25-lp-switch{position:relative;isolation:isolate;gap:0}
+.alpha-shell .r25-lp-thumb{position:absolute;z-index:0;top:4px;bottom:4px;left:4px;width:calc((100% - 8px)/2);background:#183c29;border-radius:6px;transition:transform .24s cubic-bezier(.22,.8,.2,1)}
+.alpha-shell .r25-lp-switch[data-selected=withdraw] .r25-lp-thumb{transform:translateX(100%)}
+.alpha-shell .alpha-lp-tabs.r25-lp-switch button,.alpha-shell .alpha-lp-tabs.r25-lp-switch button[aria-pressed=true]{position:relative;z-index:1;background:transparent!important;transition:color .18s}
+.alpha-shell .r25-lp-switch button:focus-visible{outline:1px solid currentColor;outline-offset:-3px}
+@media(prefers-reduced-motion:reduce){.alpha-shell .r25-lp-thumb,.alpha-shell .r25-lp-switch button{transition:none}}

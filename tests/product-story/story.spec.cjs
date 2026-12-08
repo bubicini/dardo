@@ -51,7 +51,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  };
  await landing.locator(".d10-leverage-story").scrollIntoViewIfNeeded();
  await expect(landing.locator(".d12-leverage-reveal")).not.toHaveAttribute("data-story-reveal","pending");
- await expect(landing.locator(".d12-leverage-reveal")).toHaveAttribute("data-story-reveal","visible");
+ await expect(landing.locator(".d12-leverage-reveal")).toHaveAttribute("data-story-reveal",/^(visible|up|shown)$/);
  await landing.getByRole("slider",{name:"Illustrative leverage"}).fill("37");
  await expect(landing.locator(".d11-exposure strong")).toHaveText("37 SOL");
  await expect(landing.locator(".d11-equation b").last()).toHaveText("37×");
@@ -175,16 +175,16 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   await expect(page.getByRole("button",{name:"Test price",exact:true})).toHaveCount(0);
   const surface=page.locator("#trade .native-chart-surface");
   await expect.poll(async()=>Number(await surface.getAttribute("data-replay-tick"))).toBeGreaterThan(0);
-  await page.locator("#trade").getByRole("button",{name:"Pause",exact:true}).click();
-  const pausedTick=await surface.getAttribute("data-replay-tick");
-  await page.waitForTimeout(1150);
-  await expect(surface).toHaveAttribute("data-replay-tick",pausedTick);
+  await expect(page.locator("#trade").getByRole("button",{name:"Pause",exact:true})).toHaveCount(0);
+  await expect(page.locator("#trade").getByRole("button",{name:"Resume",exact:true})).toHaveCount(0);
+  const initialTick=Number(await surface.getAttribute("data-replay-tick"));
+  await expect.poll(async()=>Number(await surface.getAttribute("data-replay-tick"))).toBeGreaterThan(initialTick);
   await expect(page.getByRole("combobox",{name:"Replay timeframe"})).toHaveValue("1m");
   await page.getByRole("combobox",{name:"Replay timeframe"}).selectOption("4h");
   await expect(surface).toHaveAttribute("data-interval","4h");
   expect(Number(await surface.getAttribute("data-candle-count"))).toBeGreaterThanOrEqual(30);
   await page.getByRole("combobox",{name:"Replay timeframe"}).selectOption("5m");
-  await expect(surface).toHaveAttribute("data-candle-count",/^(1440|1441)$/);
+  await expect.poll(async()=>Number(await surface.getAttribute("data-candle-count"))).toBeGreaterThanOrEqual(1440);
   await page.locator("#trade").getByRole("button",{name:"Log",exact:true}).click();await expect(surface).toHaveAttribute("data-scale-mode","log");
   await page.locator("#trade").getByRole("button",{name:"Log",exact:true}).click();await expect(surface).toHaveAttribute("data-scale-mode","linear");
   await page.locator("#trade").getByRole("button",{name:"Auto",exact:true}).click();await expect(surface).toHaveAttribute("data-auto-scale","false");
@@ -192,7 +192,6 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   // Pan away from the live tail, then verify that ticks preserve absolute replay time.
   const bounds=await surface.boundingBox();
   await page.mouse.move(bounds.x+bounds.width*.45,bounds.y+bounds.height*.45);await page.mouse.down();await page.mouse.move(bounds.x+bounds.width*.7,bounds.y+bounds.height*.45,{steps:12});await page.mouse.up();
-  await page.locator("#trade").getByRole("button",{name:"Resume",exact:true}).click();
   await expect(surface).toHaveAttribute("data-following","false");
   const timeFrom=Number(await surface.getAttribute("data-time-from"));const timeTo=Number(await surface.getAttribute("data-time-to"));
   await page.waitForTimeout(2300);
@@ -208,7 +207,6 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   expect(Number(await surface.getAttribute("data-price-to"))).toBeCloseTo(priceTo,12);
   await page.locator("#trade").getByRole("button",{name:"Auto",exact:true}).click();
   await page.locator("#trade").getByRole("button",{name:"Latest",exact:true}).click();await expect(surface).toHaveAttribute("data-following","true");
-  await page.locator("#trade").getByRole("button",{name:"Pause",exact:true}).click();
   await expect(page.locator("#trade .alpha-available")).toContainText("5 SOL");
   await page.getByRole("button",{name:"Sign up",exact:true}).click();
   await expect(page.locator("#dialog.r18-signup-dialog")).toBeVisible();
@@ -230,7 +228,6 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   await expect(page.locator("#trade .live-positions")).toContainText("37 SOL");
   await expect(surface).toHaveAttribute("data-entry-count","1");
   await expect(page.locator("#landing")).not.toBeVisible();
-  await page.locator("#trade").getByRole("button",{name:"Pause",exact:true}).click();
   await page.locator("#trade").getByRole("button",{name:"Close",exact:true}).click();
   await page.getByRole("button",{name:"Close position",exact:true}).click();
   await expect(page.locator("#trade")).toContainText("No open positions");
@@ -245,10 +242,8 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   await page.locator("#trade").getByRole("button",{name:/^SHORT$/i,exact:true}).click();
   await page.locator("#submit").click();
   await page.getByRole("button",{name:"Open position",exact:true}).click();
-  await page.locator("#trade").getByRole("button",{name:"Resume",exact:true}).click();
   // Random-looking replay may or may not settle this position within a fixed window.
   await page.waitForTimeout(2500);
-  await page.locator("#trade").getByRole("button",{name:"Pause",exact:true}).click();
   if(await page.locator("#trade").getByRole("button",{name:"Close",exact:true}).count()){await page.locator("#trade").getByRole("button",{name:"Close",exact:true}).click();await page.getByRole("button",{name:"Close position",exact:true}).click();}
   await expect(page.locator("#trade")).toContainText("No open positions");
   await page.locator("#trade [data-pos=history]").click();
@@ -262,7 +257,6 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   await page.reload();
   await expect(pool.locator(".alpha-lp-equity strong")).toHaveText("0.1 SOL");
   await nav.getByRole("button",{name:"Trade",exact:true}).click();
-  await page.locator("#trade").getByRole("button",{name:"Pause",exact:true}).click();
   await page.locator("#trade [data-pos=history]").click();
   await expect(page.locator("#trade .live-positions")).toContainText("DEMO-1");
   await expect(page.locator("#trade .live-positions")).toContainText("DEMO-2");

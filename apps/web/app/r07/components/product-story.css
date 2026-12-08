@@ -696,3 +696,9 @@
 .r07 .r24-contribution-action .primary[data-confirmed=true]{opacity:1;background:#163924;color:#a4f7bf;border:1px solid #48795a}
 @keyframes r24-confirm{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
 @media(prefers-reduced-motion:reduce){.r07 .r24-contribution-confirm{animation:none}}
+
+/* R25 — desktop editorial polish and uncluttered card silhouettes. */
+.r07 #landing .d10-leverage-story .r25-leverage-copy{max-width:none}
+@media(min-width:1000px){.r07 #landing .d10-leverage-story .r25-leverage-copy{white-space:nowrap;font-size:clamp(13px,1.24vw,18px)}}
+.r07 #risk .r13-feature-card,.r07 #risk .r13-movie,.r07 #risk .r14-settlement-cut,.r07 #risk .r17-token-scene,.r07 #risk .r13-hero-art .d11-wallet{border:0!important}
+.r07 #vaults .r25-fee-model p{max-width:none}

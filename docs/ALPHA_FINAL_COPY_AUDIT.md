@@ -26,3 +26,7 @@ Positioning: wallet-first long-tail Solana perpetuals, conditional leverage and 
 - Prepare one concise architecture diagram showing discovery/indexer vs authenticated oracle and execution, then wallet/gateway → risk/reserve → settlement; maker/funding planned.
 - Describe next work positively but concretely: sustained oracle/keeper operations, native history coverage, audit and restricted launch. Do not claim ongoing live independent protection or full coverage.
 - No new contract upgrade, funding, live trading or broad feature expansion needed for submission. Owner approval required for public release and submission.
+
+
+## R25 editorial amendments
+Pilot narrative no longer names the individual market in user-facing explanations; exact receipt links and underlying technical record remain intact. Fee distribution is now a planned multi-party model, not a fixed 50/50 split; no distribution implementation or fixed rewards are asserted. Risk copy retains Alpha simulation and funded limits; source attribution remains in discovery, not repeated in disclosures. Hackathon-window statement refers to Dardo-specific work and existing OSS/tools, based on the founder's account; confirm provenance before submission. No new technical acceptance implied.
