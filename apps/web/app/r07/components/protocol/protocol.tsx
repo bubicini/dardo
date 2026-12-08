@@ -1,4 +1,5 @@
 import type {ReactNode} from "react";
+import evidence from "../../alpha/devnet-evidence.json";
 import type {PreviewMarket} from "../../preview/fixtures";
 import {TokenScene} from "../alpha-editorial";
 import type {Navigate} from "../../navigation";
@@ -6,12 +7,8 @@ import {ProductVisual,ProtocolMovie,LeverageVisual} from "../product-visual";
 import {useStoryReveal} from "../story-reveal";
 import "../product-story.css";
 
-const receipts=[
- ["Long · 01","5WsrEf6NaQkqVJhghY2Q94v8QWPh59PGAx3dytDNtC4fa8ethHJ9ctQC7dAXXdVnSCiHd7q4T9eknySidfNpykWa"],
- ["Long · 02","4tLdCu7PyDmk2bG4rhfeWpQ946ZCLjHb52gXSvEf6ERFKju5sraaXyAzpK198BB9LJKFJLCxWZcSiPyN3acZKkJs"],
- ["Short · 01","5YzMRbsSdUn67qipbnjptdhngbKweMESCmrmJjCYW4cHETHVijBcNLjjNFNwwX5WMSTZDuTsrmPqkH2qb4TqgcPE"],
- ["Short · 02","njNX3npSqSwhgdrh96bQh1rTEKkcU58TdVLQwXoYKWSjDY2j4sw76xa1vVtELLL3naCKVhmDnErGhZkTuC1HYBE"]
-] as const;
+const receipts=evidence.transactions.filter(t=>t.category==="trading"&&["Long · 01","Long · 02","Short · 01","Short · 02"].includes(t.label)).map(t=>[t.label,t.signature] as const);
+
 
 
 type FeatureProps={id:string;tag:string;title:string;copy:string;visual:ReactNode;detail:ReactNode;light?:boolean;wide?:boolean;action?:ReactNode};
@@ -93,9 +90,10 @@ export function Protocol({active,navigate,diagnostics,alpha=false,markets=[]}:{a
   <details id="disclosures" className="d9-details r24-disclosures"><summary>Risk &amp; disclosures</summary><div className="r24-disclosure-copy"><p>{alpha?"Alpha is a browser simulation with virtual SOL. Chart prices, volume and estimated capitalization are illustrative, not authenticated execution data. No wallet signing, custody or blockchain trades take place in Alpha.":"Private Devnet only. Native history can have explicit coverage gaps."}</p><p>Leverage amplifies losses. Payouts are bounded by funded reserves; LP capital can decline. Unavailable or stale prices can prevent entry or delay settlement. 100× is conditional on market admission and risk limits.</p>{diagnostics}</div></details>
   <details id="payoff" className="d9-details r24-development"><summary>Development &amp; Devnet evidence</summary><div className="r24-development-body">
    <p className="r24-evidence-intro">From compiled protocol tests to finalized wallet transactions, Dardo is building the infrastructure required for long-tail perpetuals on Solana. All Dardo-specific development presented here was built during the hackathon window, using existing open-source tools and infrastructure.</p>
-   <div className="r24-evidence-metrics"><div><strong>100×</strong><span>Private Devnet pilot</span></div><div><strong>{receipts.length}</strong><span>Verified Devnet trading transactions to date</span></div><div><strong>93</strong><span>Beta offline checks passed</span></div></div>
+   <div className="r24-evidence-metrics"><div><strong>100×</strong><span>Private Devnet pilot</span></div><div><strong>{evidence.total}</strong><span>Verified finalized Devnet transactions</span></div><div><strong>{evidence.categories.trading}</strong><span>Verified trading transactions</span></div><div><strong>93</strong><span>Beta offline checks passed</span></div></div>
+   <p><b>Evidence scope.</b> {evidence.snapshotUtc?"As of "+evidence.snapshotUtc+".":"Historical finalized checkpoint through slot "+evidence.cutoffSlot+"; exact UTC snapshot not available."} {evidence.coverage} {evidence.mode==="rpc-snapshot"?("Oracle publications: "+evidence.categories.oracle+" · Keeper operations: "+evidence.categories.keeper+" · Protocol operations: "+evidence.categories.protocol+"."):"The broader oracle and keeper transaction history is being reconciled."}</p>
    <p><b>Protocol V4.</b> Compiled Solana program, native SOL custody, isolated margin, shared clearing and per-position profit reserves. The LiteSVM R4A checkpoint tested 100× long and short execution, keeper liquidation and restart reconciliation with synthetic inputs.</p>
-   <p><b>Private Devnet.</b> A 100× long and a 100× short were opened and manually closed in the private pilot. The verified trading transaction count reflects all four user signatures documented to date; each was re-read as FINALIZED_OK in the stopped-runtime recovery check. Oracle and administrative submissions are tracked separately and are not included in this trading total. The final reconciliation recorded no open positions, locked reserves or unresolved submissions.</p>
+   <p><b>Private Devnet.</b> A 100× long and a 100× short were opened and manually closed in the private pilot. The four 100× pilot user signatures were re-read as FINALIZED_OK in the stopped-runtime recovery check. The wider evidence count separates trading from oracle, keeper and protocol operations. The final reconciliation recorded no open positions, locked reserves or unresolved submissions.</p>
    <div className="r24-receipt-row"><div className="d9-receipts">{receipts.map(([label,sig])=><a key={sig} href={"https://explorer.solana.com/tx/"+sig+"?cluster=devnet"} target="_blank" rel="noopener noreferrer">{label} ↗</a>)}</div><a href="https://explorer.solana.com/address/GvLxkeuVj4ytT7YQEmRuAJqERcFqKmVWjiGKTk7oXEJM?cluster=devnet" target="_blank" rel="noopener noreferrer">Devnet program ↗</a></div>
    <p><b>Native infrastructure.</b> Authenticated ordered price observations, 30s/300s TWAP, risk admission, wallet-first gateway, bounded keeper attempts and receipt reconciliation are implemented. The native indexer decodes supported pool swaps into persisted per-mint events and OHLCV, with explicit coverage gaps and shared RPC budgets.</p>
    <p><b>Tools &amp; infrastructure.</b> Rust and Anchor for the Solana program; Solana CLI/Agave and LiteSVM for deployment and execution tests; Helius RPC and WebSocket for chain reads, price ingestion, transaction simulation and submission; Phantom and Solflare for wallet testing. PumpSwap and Raydium are reference venues for supported market discovery and swap decoding. Next.js, TypeScript, React and Lightweight Charts power the terminal; SQLite persists native indexer events. GitHub and Codespaces supported source control and development; Vercel is the web release platform and Supabase stores consent-based Alpha waitlist registrations. Playwright validates browser flows.</p>

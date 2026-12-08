@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "cluster": "devnet",
+  "programIds": [
+    "GvLxkeuVj4ytT7YQEmRuAJqERcFqKmVWjiGKTk7oXEJM"
+  ],
+  "snapshotUtc": null,
+  "cutoffSlot": 530269147,
+  "coverage": "Historical checkpoint evidence only; no fresh RPC snapshot. Minimum documented successful finalized receipts, not complete protocol history.",
+  "mode": "historical-checkpoints",
+  "categories": {
+    "trading": 4,
+    "oracle": 0,
+    "keeper": 0,
+    "protocol": 1,
+    "other": 0
+  },
+  "total": 5,
+  "transactions": [
+    {
+      "label": "Long · 01",
+      "signature": "5WsrEf6NaQkqVJhghY2Q94v8QWPh59PGAx3dytDNtC4fa8ethHJ9ctQC7dAXXdVnSCiHd7q4T9eknySidfNpykWa",
+      "slot": 530261008,
+      "category": "trading",
+      "result": "FINALIZED_OK",
+      "source": "Owner stopped-runtime reconciliation, docs/BETA_DEVNET_EVIDENCE.md",
+      "explorer": "https://explorer.solana.com/tx/5WsrEf6NaQkqVJhghY2Q94v8QWPh59PGAx3dytDNtC4fa8ethHJ9ctQC7dAXXdVnSCiHd7q4T9eknySidfNpykWa?cluster=devnet"
+    },
+    {
+      "label": "Long · 02",
+      "signature": "4tLdCu7PyDmk2bG4rhfeWpQ946ZCLjHb52gXSvEf6ERFKju5sraaXyAzpK198BB9LJKFJLCxWZcSiPyN3acZKkJs",
+      "slot": 530261098,
+      "category": "trading",
+      "result": "FINALIZED_OK",
+      "source": "Owner stopped-runtime reconciliation, docs/BETA_DEVNET_EVIDENCE.md",
+      "explorer": "https://explorer.solana.com/tx/4tLdCu7PyDmk2bG4rhfeWpQ946ZCLjHb52gXSvEf6ERFKju5sraaXyAzpK198BB9LJKFJLCxWZcSiPyN3acZKkJs?cluster=devnet"
+    },
+    {
+      "label": "Short · 01",
+      "signature": "5YzMRbsSdUn67qipbnjptdhngbKweMESCmrmJjCYW4cHETHVijBcNLjjNFNwwX5WMSTZDuTsrmPqkH2qb4TqgcPE",
+      "slot": 530268301,
+      "category": "trading",
+      "result": "FINALIZED_OK",
+      "source": "Owner stopped-runtime reconciliation, docs/BETA_DEVNET_EVIDENCE.md",
+      "explorer": "https://explorer.solana.com/tx/5YzMRbsSdUn67qipbnjptdhngbKweMESCmrmJjCYW4cHETHVijBcNLjjNFNwwX5WMSTZDuTsrmPqkH2qb4TqgcPE?cluster=devnet"
+    },
+    {
+      "label": "Short · 02",
+      "signature": "njNX3npSqSwhgdrh96bQh1rTEKkcU58TdVLQwXoYKWSjDY2j4sw76xa1vVtELLL3naCKVhmDnErGhZkTuC1HYBE",
+      "slot": 530268525,
+      "category": "trading",
+      "result": "FINALIZED_OK",
+      "source": "Owner stopped-runtime reconciliation, docs/BETA_DEVNET_EVIDENCE.md",
+      "explorer": "https://explorer.solana.com/tx/njNX3npSqSwhgdrh96bQh1rTEKkcU58TdVLQwXoYKWSjDY2j4sw76xa1vVtELLL3naCKVhmDnErGhZkTuC1HYBE?cluster=devnet"
+    },
+    {
+      "label": "Risk policy renewal",
+      "signature": "p1HfboAHEZuBbXSF5BURQBaij42yyKhpzS2LggfLfg6LG82ChyhNT4wwxLs4mr2S4CdSKHYYTtPCYEXX5k5cQ6R",
+      "slot": 530248112,
+      "category": "protocol",
+      "result": "FINALIZED_OK",
+      "source": "Owner B3 governance receipt independently reverified in handoff",
+      "explorer": "https://explorer.solana.com/tx/p1HfboAHEZuBbXSF5BURQBaij42yyKhpzS2LggfLfg6LG82ChyhNT4wwxLs4mr2S4CdSKHYYTtPCYEXX5k5cQ6R?cluster=devnet"
+    }
+  ]
+}
