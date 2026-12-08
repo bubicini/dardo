@@ -1,0 +1,10 @@
+# R28 changelog and acceptance
+
+R27 visually accepted by founder; rollback checkpoint c8685a12f6799d739ade09d66f3d03380eb57dd6. R28 source commits 76edddaeabb49fcf0f972d5b7d2e369b35b27f03 and dfd5c7aba097ad75c6084ca2d0e0392c28c1a536 plus documentation follow-up. Beta review and public release branches unchanged. No changes to contract, financial risk rules, signing or keeper/indexer operation.
+
+- Editorial NIO exclusion by mint/name/symbol; no change to trading catalog. USELESS starter replaces NIO; existing NIO balances retained but hidden.
+- Market valuation root cause: provider-reported spot header vs simulated chart; previous ref-cached factor and mixed quote/cap fallback. Now both Trade header and chart use one paired reference quote and the current simulated mark; Markets retains provider spot capitalization. FDV not substituted. DEX fallback requires matching pool and paired native price; source snapshot selection keeps quote and valuation together.
+- Added next evolution four-layer informational section and explicit current/future boundaries. Preserved R27 style, controls and existing Pool.
+- Historical evidence manifest 5 documented finalized receipts, 4 trading + 1 governance. Fresh read-only collector prepared but not executed (DNS failure); counts not complete. No new funds, signatures or deployments.
+- Focused isolated valuation helper PASS; browser spec JS parse PASS. Full workspace typecheck, build, Playwright, visual R28 and anonymous production smoke NOT RUN. Read-only script source parsing/mock classification checks separate from network acceptance.
+- Before freeze: verify chart latest value vs header across all intervals and tokens, SOL/USD toggle, zoom, reload/cache; NIO absent editorial and remains tradeable in Alpha; 4 pools fresh, prior balances retained; navigation/notifications/history/desktop/mobile, no console errors, all links, evidence categories, public release credentials and waitlist. Run product-story-offline alpha. No cosmetic expansion after acceptance.

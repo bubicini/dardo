@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Read-only, bounded evidence collector. No keypair, wallet, signing or send methods.
 import {createHash} from "node:crypto";
-import {mkdir,writeFile,readFile} from "node:fs/promises";
+import {mkdir,writeFile} from "node:fs/promises";
 import {resolve} from "node:path";
 import {pathToFileURL} from "node:url";
 const PROGRAM="GvLxkeuVj4ytT7YQEmRuAJqERcFqKmVWjiGKTk7oXEJM";
 const GENESIS="EtWTRABZaYq6iMfeYKouRu166VU2xqa1";
+const KEEPER="C5WZ4RBfiAxQPBfFZmv7yXPPAV19FqXUjHErVwg4PSXZ";
 const LOADER="BPFLoaderUpgradeab1e11111111111111111111111";
 const START=Date.parse("2026-12-02T00:00:00Z")/1000;
 const LABELS=new Map([["5WsrEf6NaQkqVJhghY2Q94v8QWPh59PGAx3dytDNtC4fa8ethHJ9ctQC7dAXXdVnSCiHd7q4T9eknySidfNpykWa","Long · 01"],["4tLdCu7PyDmk2bG4rhfeWpQ946ZCLjHb52gXSvEf6ERFKju5sraaXyAzpK198BB9LJKFJLCxWZcSiPyN3acZKkJs","Long · 02"],["5YzMRbsSdUn67qipbnjptdhngbKweMESCmrmJjCYW4cHETHVijBcNLjjNFNwwX5WMSTZDuTsrmPqkH2qb4TqgcPE","Short · 01"],["njNX3npSqSwhgdrh96bQh1rTEKkcU58TdVLQwXoYKWSjDY2j4sw76xa1vVtELLL3naCKVhmDnErGhZkTuC1HYBE","Short · 02"]]);
@@ -19,10 +20,11 @@ export function classify(tx,signature,cutoff){
  const msg=tx.transaction.message,keys=msg.accountKeys.map(k=>typeof k==="string"?k:k.pubkey);
  const instructions=[...(msg.instructions??[]),...(tx.meta.innerInstructions??[]).flatMap(x=>x.instructions??[])];
  const tags=new Set(),decoded=new Set();
+ const keeperSigned=msg.accountKeys.some(k=>typeof k!=="string"&&k.pubkey===KEEPER&&k.signer===true);
  for(const ix of instructions){
   const pid=ix.programId??keys[ix.programIdIndex];
   const accounts=(ix.accounts??[]).map(k=>typeof k==="number"?keys[k]:k);
-  if(pid===PROGRAM){let match;try{match=codes.get(base58(ix.data??"").subarray(0,8).toString("hex"));}catch{}tags.add(match?.category??"other");decoded.add(match?.name??"unknown_program_instruction");}
+  if(pid===PROGRAM){let match;try{match=codes.get(base58(ix.data??"").subarray(0,8).toString("hex"));}catch{}tags.add(match?.category==="keeper"&&!keeperSigned?"other":match?.category??"other");decoded.add(match?.name??"unknown_program_instruction");}
   else if(pid===LOADER&&accounts.includes(PROGRAM)){tags.add("protocol");decoded.add("upgradeable_loader_program_account");}
  }
  if(!tags.size)return null;
@@ -49,7 +51,7 @@ async function main(){
   const page=await rpc("getSignaturesForAddress",[PROGRAM,{commitment:"finalized",limit,...(before?{before}:{})}]);
   if(!Array.isArray(page))throw Error("invalid signatures page");if(!page.length){historyEnded=true;break;}
   for(const row of page){if(row.slot<=cutoff&&row.err===null&&row.confirmationStatus==="finalized"&&(row.blockTime==null||row.blockTime>=START))signatures.set(row.signature,row);}
-  before=page.at(-1).signature;if(page.some(x=>Number.isFinite(x.blockTime)&&x.blockTime<START)){historyEnded=true;break;}
+  const cursor=page.at(-1).signature;if(!cursor||cursor===before)throw Error("history cursor did not advance");before=cursor;if(page.some(x=>Number.isFinite(x.blockTime)&&x.blockTime<START)){historyEnded=true;break;}
  }}catch(e){failures.push("history: "+e.message);}
  // Known prior receipts are checked first, independent of address-history retention.
  const list=[...new Set([...SEEDS,...signatures.keys()])],transactions=[],missing=[];
@@ -63,7 +65,7 @@ async function main(){
  }
  transactions.sort((a,b)=>a.slot-b.slot||a.signature.localeCompare(b.signature));
  const categories={trading:0,oracle:0,keeper:0,protocol:0,other:0};for(const t of transactions)categories[t.category]++;
- const coverage="Minimum verified successful finalized transactions for the known program ID since "+new Date(START*1000).toISOString()+". Program-address history "+(historyEnded?"reached time boundary or provider end":"bounded/incomplete")+". Loader buffers without an explicit program-account reference, unavailable receipts and unknown historical deployments are excluded. Settlement instructions are keeper/protection operations, not proof of liquidation outcome.";
+ const coverage="Minimum verified successful finalized transactions for the known program ID since "+new Date(START*1000).toISOString()+". Program-address history "+(historyEnded?"reached time boundary or provider end":"bounded/incomplete")+". Loader buffers without an explicit program-account reference, unavailable receipts and unknown historical deployments are excluded. Keeper category requires a settlement instruction and the documented keeper signer; other permissionless settlement is classified separately, not proof of liquidation outcome.";
  const report={schema:1,cluster:"devnet",programIds:[PROGRAM],snapshotUtc,cutoffSlot:cutoff,coverage,mode:"rpc-snapshot",categories,total:transactions.length,transactions,diagnostics:{calls,pages,listed:signatures.size,candidates:list.length,missing:missing.length,historyEnded,failures,allHistoricalSeedsRecovered:SEEDS.every(s=>transactions.some(t=>t.signature===s))}};
  const csv=["signature,slot,blockTime,category,result,explorer",...transactions.map(t=>[t.signature,t.slot,t.blockTime,t.category,t.result,t.explorer].join(","))].join("\n")+"\n";
  await writeFile(resolve(out,"devnet-evidence.json"),JSON.stringify(report,null,2)+"\n");await writeFile(resolve(out,"devnet-evidence.csv"),csv);
