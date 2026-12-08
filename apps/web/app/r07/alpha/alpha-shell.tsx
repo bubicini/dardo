@@ -122,10 +122,12 @@ export function AlphaShell(){
   const existingGroup=groups.find(p=>p.id===groupKey(symbol,side));
   const q=prepared;
   const projectedGroup=q&&existingGroup?groupPositions(open(ledger,q)).find(p=>p.id===existingGroup.id):undefined;
-  const quote:PreviewQuote=q?{disabled:false,action:`${existingGroup?"Add to":"Open"} ${side==="long"?"Long":"Short"}`,notional:money(q.notional),liquidation:price(projectedGroup?.liquidation??q.liquidation),capPrice:projectedGroup?price(projectedGroup.capPrice):q.capPrice>0n?price(q.capPrice):"Not reachable",loss:money(q.margin+q.openFee),profit:money(q.reserve),fee:money(q.openFee).replace(" SOL","")+" / "+money(q.closeFee),totalFee:money(q.openFee+q.closeFee)}:{disabled:true,action:problem||"Enter valid margin",notional:"—",liquidation:"—",capPrice:"—",loss:"—",profit:"—",fee:"—",totalFee:"—"};
+  const quote:PreviewQuote=q?{disabled:false,action:`${existingGroup?"Add to":"Open"} ${side==="long"?"Long":"Short"}`,notional:money(q.notional),liquidation:price(projectedGroup?.liquidation??q.liquidation),capPrice:(projectedGroup?.capPrice??q.capPrice)>0n?price(projectedGroup?.capPrice??q.capPrice):"Not reachable",loss:money(q.margin+q.openFee),profit:money(q.reserve),fee:money(q.openFee).replace(" SOL","")+" / "+money(q.closeFee),totalFee:money(q.openFee+q.closeFee)}:{disabled:true,action:problem||"Enter valid margin",notional:"—",liquidation:"—",capPrice:"—",loss:"—",profit:"—",fee:"—",totalFee:"—"};
   function commit(s:Ledger){current.current=s;setLedger(s);persist(s,external,symbol);}
-  function announceSettlement(h:Ledger["history"][number]){
-    notify(h.reason==="KO"?"Position liquidated":h.reason==="CAP"?"Profit limit reached":"Position closed",displayMarket(h.position.market)+" · "+h.position.side.toUpperCase()+" "+h.position.leverage+"× · "+signed(h.net),h.net>0n?"success":h.net<0n?"error":"neutral");
+  function announceSettlements(settled:Ledger["history"]){
+    const grouped=new Map<string,Ledger["history"]>();
+    for(const h of settled){const key=JSON.stringify([h.position.market,h.position.side,h.reason]),rows=grouped.get(key)??[];rows.push(h);grouped.set(key,rows);}
+    for(const rows of grouped.values()){const h=rows[0],net=rows.reduce((sum,row)=>sum+row.net,0n);notify(h.reason==="KO"?"Position liquidated":h.reason==="CAP"?"Profit limit reached":"Position closed",displayMarket(h.position.market)+" · "+h.position.side.toUpperCase()+" · "+signed(net),net>0n?"success":net<0n?"error":"neutral");}
   }
   function apply(run:(s:Ledger)=>Ledger,success:string){
     if(!ready||storageConflict.current){notify("Reload account","Another tab owns the latest saved session.","error");return;}
@@ -133,7 +135,7 @@ export function AlphaShell(){
       const opened=after.positions.filter(p=>!before.positions.some(old=>old.id===p.id));
       const settled=after.history.filter(h=>!before.history.some(old=>old.position.id===h.position.id));
       for(const p of opened){const previous=before.positions.some(old=>old.market===p.market&&old.side===p.side);notify(previous?"Position increased":"Position opened",displayMarket(p.market)+" · "+p.side.toUpperCase()+" "+p.leverage+"× · "+money(p.notional),p.side==="short"?"short":"success");}
-      if(success!=="Position reduced.")for(const h of settled)announceSettlement(h);
+      if(success!=="Position reduced.")announceSettlements(settled);
       if(success==="Position reduced.")notify("Position reduced",undefined,"success");else if(!opened.length&&!settled.length)notify(success,undefined,"success");
     }catch(e){notify("Review required",message(e),"error");setDialog({title:"Review required",description:message(e)});}
   }
@@ -202,7 +204,7 @@ export function AlphaShell(){
           return next;
         });
         const settled=after.history.filter(h=>!before.history.some(old=>old.position.id===h.position.id));
-        for(const h of settled)announceSettlement(h);
+        announceSettlements(settled);
       }catch(e){setRunning(false);setNotice(message(e));}
     },REPLAY_TICK_MS);
     return()=>window.clearInterval(timer);
