@@ -14,3 +14,5 @@ Uses only getGenesisHash, getSlot, getSignaturesForAddress, getTransaction. Know
 No new audit, Mainnet, trading volume, user count or uptime claim.
 
 Full Devnet genesis hash checked against Solana's genesis configuration (https://github.com/solana-labs/solana/blob/master/sdk/src/genesis_config.rs): EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG. Keeper-specific category requires documented keeper signer. Synthetic fixture tests are part of the Alpha offline acceptance suite.
+
+R30: input accepts a full HTTPS URL or hostname plus path/query, strips pasted surrounding whitespace/quotes, rejects invalid URL with a generic non-secret error. Use a complete Devnet endpoint from the Helius dashboard, not an API key alone. Never paste credential in chat. No new RPC snapshot was produced by the failed run.

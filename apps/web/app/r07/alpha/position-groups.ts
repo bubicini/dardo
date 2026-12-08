@@ -1,5 +1,5 @@
 // Browser-only pooled directional margin model. NOT the deployed V4 settlement model.
-import {TERMS,PRICE_UNIT,SANDBOX_MIN_MARGIN,SDK_MAX_NOTIONAL,type Ledger,type Position,type History} from "./engine.ts";
+import {TERMS,PRICE_UNIT,SANDBOX_MIN_MARGIN,type Ledger,type Position,type History} from "./engine.ts";
 const BPS=10000n;
 const min=(a:bigint,b:bigint)=>a<b?a:b;
 const ceil=(a:bigint,b:bigint)=>(a+b-1n)/b;
@@ -22,7 +22,8 @@ export function groupValue(lots:readonly Position[],mark:bigint){
  const reason:History["reason"]=(pnl<0n?-pnl:0n)+closeFee>=margin*TERMS.koBps/BPS?"KO":pnl===reserve?"CAP":"VOLUNTARY";
  const distance=(margin*TERMS.koBps/BPS-quotedCloseFee)*entry/notional;
  const liquidation=lots[0].side==="long"?entry-distance:entry+distance;
- return {margin,notional,reserve,openFee,entry,pnl,closeFee,payout,net:payout-margin-openFee,reason,liquidation,leverage:leverageLabel(notional,margin)};
+ const capDistance=reserve*entry/notional,capPrice=lots[0].side==="long"?entry+capDistance:entry>capDistance?entry-capDistance:0n;
+ return {margin,notional,reserve,openFee,entry,pnl,closeFee,payout,net:payout-margin-openFee,reason,liquidation,capPrice,leverage:leverageLabel(notional,margin)};
 }
 export function groupPositions(s:Ledger){
  const groups=new Map<string,Position[]>();
@@ -59,7 +60,9 @@ export function reductionQuote(s:Ledger,id:string,ids:readonly string[],revision
   slices.push({...p,id:"DEMO-"+nextId++,margin,notional:margin*BigInt(p.leverage),reserve,openFee:fee});
   remainders.push({...p,margin:left,notional:left*BigInt(p.leverage),reserve:p.reserve-reserve,openFee:p.openFee-fee});
  }
- return {slices,remainders,nextId,quote:groupValue(slices,s.marks[lots[0].market]),remaining:groupValue(remainders,s.marks[lots[0].market])};
+ const remaining=groupValue(remainders,s.marks[lots[0].market]);
+ if(remaining.reason!=="VOLUNTARY")throw Error("Reduction would leave a position requiring settlement");
+ return {slices,remainders,nextId,quote:groupValue(slices,s.marks[lots[0].market]),remaining};
 }
 export function reduceGroup(s:Ledger,id:string,ids:readonly string[],revision:number,pct:number){
  const plan=reductionQuote(s,id,ids,revision,pct);

@@ -15,7 +15,7 @@ import {Waitlist} from "../components/alpha-editorial";
 import {useStoryReveal} from "../components/story-reveal";
 import { ReferenceChart, useReferenceCatalog, useSelectedReference, referenceUsd, referenceAge } from "./reference-market";
 import { compareReferenceMarketCap, type ReferenceMarket } from "./reference-data";
-import { initialLedger, prepare, open, close, move, value, reserved, gross, price, money as exactMoney, parseMargin, maxMargin, liquidity, fundPool, withdrawPool, SANDBOX_MIN_MARGIN, SOL, type Ledger, type Prepared } from "./engine";
+import { initialLedger, prepare, open, reserved, gross, price, money as exactMoney, parseMargin, maxMargin, liquidity, fundPool, withdrawPool, SANDBOX_MIN_MARGIN, SOL, type Ledger, type Prepared } from "./engine";
 import {displayMoney as money} from "./display-money";
 import {pnlDisplay} from "./pnl-display";
 import {groupKey,groupPositions,closeGroup,reduceGroup,reductionQuote,moveGrouped} from "./position-groups";
@@ -121,7 +121,8 @@ export function AlphaShell(){
   const groups=useMemo(()=>groupPositions(ledger),[ledger]);
   const existingGroup=groups.find(p=>p.id===groupKey(symbol,side));
   const q=prepared;
-  const quote:PreviewQuote=q?{disabled:false,action:`${existingGroup?"Add to":"Open"} ${side==="long"?"Long":"Short"}`,notional:money(q.notional),liquidation:price(q.liquidation),capPrice:q.capPrice>0n?price(q.capPrice):"Not reachable",loss:money(q.margin+q.openFee),profit:money(q.reserve),fee:money(q.openFee).replace(" SOL","")+" / "+money(q.closeFee),totalFee:money(q.openFee+q.closeFee)}:{disabled:true,action:problem||"Enter valid margin",notional:"—",liquidation:"—",capPrice:"—",loss:"—",profit:"—",fee:"—",totalFee:"—"};
+  const projectedGroup=q&&existingGroup?groupPositions(open(ledger,q)).find(p=>p.id===existingGroup.id):undefined;
+  const quote:PreviewQuote=q?{disabled:false,action:`${existingGroup?"Add to":"Open"} ${side==="long"?"Long":"Short"}`,notional:money(q.notional),liquidation:price(projectedGroup?.liquidation??q.liquidation),capPrice:projectedGroup?price(projectedGroup.capPrice):q.capPrice>0n?price(q.capPrice):"Not reachable",loss:money(q.margin+q.openFee),profit:money(q.reserve),fee:money(q.openFee).replace(" SOL","")+" / "+money(q.closeFee),totalFee:money(q.openFee+q.closeFee)}:{disabled:true,action:problem||"Enter valid margin",notional:"—",liquidation:"—",capPrice:"—",loss:"—",profit:"—",fee:"—",totalFee:"—"};
   function commit(s:Ledger){current.current=s;setLedger(s);persist(s,external,symbol);}
   function announceSettlement(h:Ledger["history"][number]){
     notify(h.reason==="KO"?"Position liquidated":h.reason==="CAP"?"Profit limit reached":"Position closed",displayMarket(h.position.market)+" · "+h.position.side.toUpperCase()+" "+h.position.leverage+"× · "+signed(h.net),h.net>0n?"success":h.net<0n?"error":"neutral");
