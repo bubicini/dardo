@@ -300,3 +300,9 @@
 .alpha-shell .r30-position-actions{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}.alpha-shell .r30-reduce-options{display:flex;gap:8px;margin:0 0 18px}.alpha-shell .r30-reduce-options button{flex:1;background:#181d19;color:#e2e8e4;border:1px solid #323b34}.alpha-shell .r30-reduce-options button[aria-pressed=true]{border-color:#78f5a0;color:#78f5a0;background:#1a3023}
 
 .alpha-shell .r30-timeframe>button{position:relative;min-width:70px;text-align:left;padding:6px 27px 6px 11px;background:#111213;color:#e4e9e5;border:1px solid #303432;border-radius:5px;font-size:12px}.alpha-shell .r30-time-menu{position:absolute;z-index:60;top:calc(100% + 5px);left:0;bottom:auto;display:grid;grid-template-columns:repeat(3,1fr);gap:4px;padding:7px;width:156px;background:#111713;border:1px solid #344138;border-radius:8px;box-shadow:0 12px 25px #0008}.alpha-shell .r30-time-menu button{padding:7px 4px;font-size:12px;background:transparent;border:0;color:#d0d9d3}.alpha-shell .r30-time-menu button[aria-pressed=true]{background:#203b2a;color:#78f5a0}.alpha-shell .native-chart-header{position:relative;z-index:8;overflow:visible}
+
+/* R31: market picker is above the chart control stacking context. */
+.alpha-shell #trade .market-header{position:relative;z-index:40;overflow:visible}
+.alpha-shell #trade .market-picker{position:relative;z-index:41}
+.alpha-shell #trade .market-menu:not([hidden]){z-index:42}
+.alpha-shell #trade .native-chart-header{position:relative;z-index:8}

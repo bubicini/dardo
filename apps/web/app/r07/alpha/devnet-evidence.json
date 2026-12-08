@@ -4,18 +4,18 @@
   "programIds": [
     "GvLxkeuVj4ytT7YQEmRuAJqERcFqKmVWjiGKTk7oXEJM"
   ],
-  "snapshotUtc": null,
-  "cutoffSlot": 530269147,
-  "coverage": "Historical checkpoint evidence only; no fresh RPC snapshot. Minimum documented successful finalized receipts, not complete protocol history.",
-  "mode": "historical-checkpoints",
+  "snapshotUtc": "2026-12-08T08:23:25.350Z",
+  "cutoffSlot": 530761201,
+  "coverage": "Minimum verified successful finalized transactions for the known program ID since 2026-12-02T00:00:00.000Z. Program-address history bounded/incomplete. Loader buffers without an explicit program-account reference, unavailable receipts and unknown historical deployments are excluded. Keeper category requires a settlement instruction and the documented keeper signer; other permissionless settlement is classified separately, not proof of liquidation outcome. Counts are from the owner's RPC collector output; the five receipt links below are the historical subset, all recovered by the scan. The complete generated receipt manifest remains on the owner's Mac.",
+  "mode": "rpc-snapshot",
   "categories": {
     "trading": 4,
-    "oracle": 0,
+    "oracle": 6470,
     "keeper": 0,
-    "protocol": 1,
+    "protocol": 10,
     "other": 0
   },
-  "total": 5,
+  "total": 6484,
   "transactions": [
     {
       "label": "Long · 01",
@@ -62,5 +62,19 @@
       "source": "Owner B3 governance receipt independently reverified in handoff",
       "explorer": "https://explorer.solana.com/tx/p1HfboAHEZuBbXSF5BURQBaij42yyKhpzS2LggfLfg6LG82ChyhNT4wwxLs4mr2S4CdSKHYYTtPCYEXX5k5cQ6R?cluster=devnet"
     }
-  ]
+  ],
+  "diagnostics": {
+    "calls": 6500,
+    "pages": 12,
+    "listed": 12000,
+    "candidates": 12000,
+    "missing": 2,
+    "historyEnded": false,
+    "failures": [
+      "transaction: read budget exhausted",
+      "transaction: read budget exhausted"
+    ],
+    "allHistoricalSeedsRecovered": true
+  },
+  "receiptCoverage": "5 historical receipts retained; aggregate summary supplied by owner, complete per-signature report pending import."
 }

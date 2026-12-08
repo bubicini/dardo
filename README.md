@@ -19,3 +19,6 @@ Node 22, pnpm 10.33.0. See [toolchain setup](docs/TOOLCHAIN.md). Existing reposi
 
 ## External tools and attribution
 Rust, Anchor, Solana CLI/Agave, LiteSVM, Helius RPC/WebSocket, Next.js, React, TypeScript, Lightweight Charts, SQLite, GitHub/Codespaces, Vercel, Supabase and Playwright; Phantom and Solflare for wallet tests. PumpSwap and supported Raydium pools are data sources/decoder targets; future execution integration is not deployed. GeckoTerminal and DEX Screener supply Alpha reference market data, not authenticated execution prices. Existing open-source tools, SDKs and components retain their respective licenses. Review pinned dependencies, source notices and third-party assets before external publication; this does not assert an independent license audit. No endorsement implied.
+
+## Devnet evidence snapshot — December 8, 2026
+At least **6,484 successful finalized Devnet transactions** verified by the bounded owner RPC reconciliation at 08:23 UTC (slot 530761201): 6,470 oracle publications, 4 trading, 10 protocol operations. All five historical seed receipts recovered. History scan reached its read limit, so this is a minimum, not a total or user-activity metric. See [scope and methodology](docs/DARDO_R28_TECHNICAL_EVIDENCE.md).

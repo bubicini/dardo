@@ -52,7 +52,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  await landing.locator(".d10-leverage-story").scrollIntoViewIfNeeded();
  await expect(landing.locator(".d12-leverage-reveal")).not.toHaveAttribute("data-story-reveal","pending");
  await expect(landing.locator(".d12-leverage-reveal")).toHaveAttribute("data-story-reveal",/^(visible|up|shown)$/);
- await landing.getByRole("slider",{name:"Illustrative leverage"}).fill("37");
+ await landing.getByRole("slider",{name:"Leverage"}).fill("37");
  await expect(landing.locator(".d11-exposure strong")).toHaveText("37 SOL");
  await expect(landing.locator(".d11-equation b").last()).toHaveText("37×");
  await expect(landing.locator(".hero-copy > .d9-eyebrow")).toHaveCount(0);
@@ -110,8 +110,8 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   await pool.getByRole("button",{name:"Model",exact:true}).click();
  }
  await pool.getByRole("button",{name:"Reserve",exact:true}).click();
- await expect(pool.locator(".d9-pixels")).toHaveAttribute("aria-label","30 of 100 illustrative units reserved");
- await pool.getByRole("slider",{name:"Illustrative allocation"}).fill("45");
+ await expect(pool.locator(".d9-pixels")).toHaveAttribute("aria-label","30 of 100 model units reserved");
+ await pool.getByRole("slider",{name:"Model allocation"}).fill("45");
  await expect(pool.locator(".d9-pixels [data-reserved=true]")).toHaveCount(45);
  await expect(pool.locator(".d9-pool-numbers strong").first()).toHaveText("55%");
  await pool.getByRole("button",{name:"Settle",exact:true}).click();
@@ -135,7 +135,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   await expect(risk.getByText("Under the hood",{exact:true})).toHaveCount(0);
   await expect(price.locator(".r13-card-copy .r15-static-detail")).toBeVisible();
   await expect(risk.locator("#execution .r13-feature-copy .r15-static-detail")).toBeVisible();
-  await expect(risk.locator(".r29-evolution .r14-feature")).toHaveCount(4);await expect(risk.locator(".r29-evolution .r29-liquidity-cut")).toHaveCount(4);await expect(risk.locator("#internal-netting")).toContainText("$30,000 residual");await expect(risk.locator(".r29-proof")).toContainText("One integrated protocol.");await expect(risk.locator("#lp-incentives")).toContainText("fee-sharing model");await expect(risk.locator("#makers")).toBeVisible();await expect(risk.locator("#dardo-token")).toContainText("no token is required to trade");await expect(risk.locator("#community-pools")).toBeVisible();await expect(risk.locator("#dardo-token .r17-float-coin")).toHaveCount(0);
+  await expect(risk.locator(".r29-evolution .r14-feature")).toHaveCount(4);await expect(risk.locator(".r29-evolution .r29-liquidity-cut")).toHaveCount(4);await expect(risk.locator("#internal-netting")).toContainText("$30,000 residual");await expect(risk.locator(".r29-proof")).toContainText("One integrated protocol.");await expect(risk.locator(".r29-proof .r30-proof-facts")).toHaveCount(0);await expect(risk.locator(".r29-proof .r31-proof-accent")).toHaveText("protocol.");await expect(risk.locator("#lp-incentives")).toContainText("fee-sharing model");await expect(risk.locator("#makers")).toBeVisible();await expect(risk.locator("#dardo-token")).toContainText("no token is required to trade");await expect(risk.locator("#community-pools")).toBeVisible();await expect(risk.locator("#dardo-token .r17-float-coin")).toHaveCount(0);
   expect(await price.locator(".r15-static-detail p").first().evaluate(el=>getComputedStyle(el).fontSize)).toBe("13px");
   expect(await risk.locator("#discover").evaluate(el=>getComputedStyle(el).backgroundColor)).toBe("rgb(245, 245, 245)");
   expect(await risk.locator("#leverage").evaluate(el=>!!(el.compareDocumentPosition(document.querySelector("#execution")) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
@@ -153,7 +153,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  await expect(risk.locator("#settlement h3")).toContainText("Every position has an exit.");
  await risk.locator("#disclosures > summary").click();
  await risk.locator("#payoff > summary").click();
- await expect(risk.locator(".d9-receipts a")).toHaveCount(4);if(alpha)await expect(risk.locator(".r24-evidence-metrics")).toContainText("Verified trading transactions");
+ await expect(risk.locator(".d9-receipts a")).toHaveCount(4);if(alpha){await expect(risk.locator(".r24-evidence-metrics")).toContainText("Verified trading transactions");await expect(risk.locator(".r24-evidence-metrics")).toContainText("6,484+");}
  await expect(risk.locator(".d9-receipts a").first()).toBeVisible();
  await risk.locator("#payoff > summary").click();
  await risk.locator("#disclosures > summary").click();
@@ -165,7 +165,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  expect(selected).toContain(alpha?C:A);
  if(alpha){
   await expect(page.locator("#mainToken img")).toBeVisible();
-  await page.locator("#marketTrigger").click();
+  await page.locator("#marketTrigger").click();await expect(page.locator("#marketMenu")).toBeVisible();await expect.poll(async()=>page.evaluate(()=>{const menu=document.querySelector("#marketMenu"),tf=document.querySelector(".r30-timeframe>button");if(!menu||!tf)return false;const a=menu.getBoundingClientRect(),b=tf.getBoundingClientRect();const x=Math.max(a.left,b.left)+3,y=Math.max(a.top,b.top)+3;if(x>=Math.min(a.right,b.right)||y>=Math.min(a.bottom,b.bottom))return true;return menu.contains(document.elementFromPoint(x,y));})).toBe(true);
   await page.locator("#marketMenu").getByRole("button",{name:"Add CLAUDIA to watchlist"}).click();
   await page.locator("#marketMenu").getByRole("button",{name:"Watchlist",exact:true}).click();
   await expect(page.locator("#marketMenu").getByRole("button",{name:"Remove CLAUDIA from watchlist"})).toBeVisible();

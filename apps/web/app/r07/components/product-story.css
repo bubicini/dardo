@@ -751,3 +751,14 @@
 @media(prefers-reduced-motion:reduce){.r07 .r30-flow{animation:none;stroke-dasharray:none}.r07 .r30-node,.r07 .r30-pixel,.r07 .r30-residual{transition:none}}
 
 .r07 .product-story .r30-proof-facts strong{color:#f5f5f5}.r07 .product-story .r29-proof+section.r13-feature-section{margin-top:clamp(24px,3vw,36px)}
+
+/* R31: compact single-column editorial proof, smoother bespoke liquidity scenes. */
+.r07 .product-story .r29-proof{display:block;padding:clamp(22px,3vw,40px);margin:20px 0 20px}
+.r07 .product-story .r29-proof>div{max-width:none}
+.r07 .product-story .r29-proof p{max-width:940px;font-size:clamp(13px,1.25vw,16px);line-height:1.6}
+.r07 .product-story .r29-proof h3{margin:8px 0 10px}
+.r07 .product-story .r29-proof .r31-proof-accent{color:#00ff8d}
+.r07 #risk .r29-proof button{display:inline-block;margin-top:14px}
+.r07 .r31-fade{transition:opacity .8s cubic-bezier(.22,1,.36,1),fill .8s cubic-bezier(.22,1,.36,1),stroke .8s cubic-bezier(.22,1,.36,1)}
+.r07 .r31-ring{transition:stroke-dasharray 1s cubic-bezier(.22,1,.36,1)}
+@media(prefers-reduced-motion:reduce){.r07 .r31-fade,.r07 .r31-ring{transition:none}}
