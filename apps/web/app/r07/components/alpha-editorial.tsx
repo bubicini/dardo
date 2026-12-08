@@ -3,7 +3,6 @@ import {useEffect,useId,useRef,useState,type CSSProperties,type FormEvent} from 
 import {TokenIcon} from "./brand/token-icon";
 import type {PreviewMarket} from "../preview/fixtures";
 import {selectSceneMarkets} from "../alpha/scene-selection";
-import {referenceImageUrl} from "../alpha/reference-data";
 import {communityScale} from "../alpha/community-scale";
 import {useSelectedReference} from "../alpha/reference-market";
 import {COMMUNITY_KEY,LEGACY_MINT,readCommunityRecords,saveCommunityRecords,mergeCommunityIdentity,captureCommunityThumbnail,type CommunityRecords} from "../alpha/community-records";
@@ -39,7 +38,7 @@ export function TokenScene({markets=[],kind="discovery",active=true,variant=0}:{
  return <figure id={id} className={"r17-token-scene r18-scene r17-scene-"+kind} data-motion={active&&visible&&foreground} aria-label={sceneCopy[kind]}>
   <div className="r17-scene-grid" aria-hidden="true"/>
   {kind!=="ecosystem"&&<div className="r17-scene-orbit" aria-hidden="true"/>}
-  <div className="r17-token-field r23-token-field" aria-hidden="true">{displayed.map(c=><div key={c.market.mint} className={"r17-float-coin r23-coin"+(c.center?" r19-center-coin":"")+(c.leaving?" r23-coin-leaving":"")} style={{"--i":c.index,"--x":c.x+"%","--y":c.y+"%","--coin-size":c.size} as CSSProperties}><div className="r23-coin-motion"><TokenIcon key={c.market.imageUrl??c.market.mint} market={c.market}/></div></div>)}</div>
+  <div className="r17-token-field r23-token-field" aria-hidden="true">{displayed.map(c=><div key={c.market.mint} className={"r17-float-coin r23-coin"+(c.center?" r19-center-coin":"")+(c.leaving?" r23-coin-leaving":"")} style={{"--i":c.index,"--x":c.x+"%","--y":c.y+"%","--coin-size":c.size} as CSSProperties}><div className="r23-coin-motion" key={c.market.imageUrl??c.market.mint}><TokenIcon market={c.market}/></div></div>)}</div>
   {kind==="ecosystem"?<div className="r18-dardo-only"><div className="r17-dardo-coin"><img src="/r07/dardo-isotipo.svg" alt=""/></div></div>:kind==="lp"||kind==="makers"||kind==="funding"?<svg className={"r19-scene-vector r19-vector-"+kind} viewBox="0 0 120 120" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">{kind==="lp"?<><circle cx="60" cy="60" r="37" strokeOpacity=".45"/><path d="M60 23a37 37 0 0 1 0 74Z" fill="currentColor" fillOpacity=".20"/><path d="M60 23v74"/><path d="M39 51v18m-9-9h18m24 0h18"/><circle cx="60" cy="60" r="4" fill="currentColor"/></>:kind==="makers"?<><path d="M24 32h30M24 46h22M24 60h14M96 60H82M96 74H74M96 88H66"/><rect x="50" y="50" width="20" height="20" rx="5"/><path d="m55 60 4 4 6-8"/></>:<><path d="M60 27v76m-20 0h40"/><g className="r19-scale-beam" style={{transformOrigin:"60px 37px"}}><path d="M20 37h80M20 37 7 68h26L20 37Zm80 0L87 68h26l-13-31ZM7 68q13 17 26 0m54 0q13 17 26 0"/></g><circle cx="60" cy="37" r="4" fill="currentColor"/></>}</svg>:null}
  </figure>;
 }
@@ -61,7 +60,8 @@ export function CommunityPools({markets,active}:{markets:readonly PreviewMarket[
  const [mint,setMint]=useState(""),[amount,setAmount]=useState(""),[receipt,setReceipt]=useState<{symbol:string;amount:string}|null>(null);
  const [records,setRecords]=useState<CommunityRecords>({});
  const [loaded,setLoaded]=useState(false);
- const attemptedImages=useRef(new Set<string>());
+ const attemptedImages=useRef(new Set<string>()),imageBusy=useRef(false);
+ const [imageRevision,setImageRevision]=useState(0);
  const [error,setError]=useState("");
  const [poolRevision,setPoolRevision]=useState(0);
  const [pickerOpen,setPickerOpen]=useState(false),[query,setQuery]=useState("");
@@ -70,7 +70,7 @@ export function CommunityPools({markets,active}:{markets:readonly PreviewMarket[
  const legacyReference=useSelectedReference(LEGACY_MINT,active&&!!records[LEGACY_MINT]&&!records[LEGACY_MINT]?.imageUrl&&!markets.some(m=>m.mint===LEGACY_MINT&&m.imageUrl));
  useEffect(()=>{const sync=()=>{try{const current=readCommunityRecords(localStorage);if(localStorage.getItem(COMMUNITY_KEY)===null)saveCommunityRecords(localStorage,current);setRecords(current);setLoaded(true);}catch{setError("Could not load saved community pools.");}};sync();const change=(e:StorageEvent)=>{if(e.key===COMMUNITY_KEY)sync();};window.addEventListener("storage",change);return()=>window.removeEventListener("storage",change);},[]);
  useEffect(()=>{if(!loaded)return;try{const current=readCommunityRecords(localStorage);let changed=false;for(const m of [...markets,...(legacyReference?[legacyReference.market]:[])]){if(!m.mint||!current[m.mint])continue;const next=mergeCommunityIdentity(current[m.mint],m);if(JSON.stringify(next)!==JSON.stringify(current[m.mint])){current[m.mint]=next;changed=true;}}if(changed){saveCommunityRecords(localStorage,current);setRecords(current);}}catch{}},[markets,legacyReference,loaded,records]);
- useEffect(()=>{if(!active||!loaded)return;const candidate=Object.entries(records).find(([mint,row])=>row.imageUrl&&!row.thumbnail&&!attemptedImages.current.has(mint+":"+row.imageUrl));if(!candidate)return;const [key,row]=candidate,url=row.imageUrl!;attemptedImages.current.add(key+":"+url);void captureCommunityThumbnail(url).then(thumb=>{if(!thumb)return;try{const current=readCommunityRecords(localStorage);if(!current[key]||current[key].imageUrl!==url||current[key].thumbnail)return;current[key]={...current[key],thumbnail:thumb};saveCommunityRecords(localStorage,current);setRecords(current);}catch{}});},[active,loaded,records]);
+ useEffect(()=>{if(!active||!loaded||imageBusy.current)return;const candidate=Object.entries(records).find(([mint,row])=>row.imageUrl&&!row.thumbnail&&!attemptedImages.current.has(mint+":"+row.imageUrl));if(!candidate)return;const [key,row]=candidate,url=row.imageUrl!;attemptedImages.current.add(key+":"+url);imageBusy.current=true;void captureCommunityThumbnail(url).then(thumb=>{if(!thumb)return;try{const current=readCommunityRecords(localStorage);if(!current[key]||current[key].imageUrl!==url||current[key].thumbnail)return;current[key]={...current[key],thumbnail:thumb};saveCommunityRecords(localStorage,current);setRecords(current);}catch{}}).finally(()=>{imageBusy.current=false;setImageRevision(v=>v+1);});},[active,loaded,records,imageRevision]);
  const virtualTotals=Object.fromEntries(Object.entries(records).map(([key,row])=>[key,row.units]));
  const token=eligible.find(m=>m.mint===mint)??eligible[0];
  const valid=/^\d{1,12}(\.\d{1,6})?$/.test(amount)&&Number(amount)>0;

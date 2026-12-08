@@ -674,3 +674,6 @@
 .r07 #risk .r23-evidence-body>a{justify-self:start}
 @media(max-width:720px){.r07 #risk .r23-disclosure-grid,.r07 #risk .r23-evidence-body{grid-template-columns:1fr}.r07 #risk .r23-evidence-body>.d9-receipts{justify-content:start}}
 @media(prefers-reduced-motion:reduce){.r07 .r18-scene .r23-coin{transition:none}.r07 .r18-scene .r23-coin-motion{animation:none!important}}
+
+.r07 .r18-scene .r23-coin .token{transition:width .52s cubic-bezier(.22,.7,.18,1),height .52s cubic-bezier(.22,.7,.18,1)}
+@media(prefers-reduced-motion:reduce){.r07 .r18-scene .r23-coin .token{transition:none}}

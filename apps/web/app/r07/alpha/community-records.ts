@@ -1,4 +1,4 @@
-import {addressPattern,referenceImageUrl} from "./reference-data";
+import {addressPattern,referenceImageUrl} from "./reference-data.ts";
 import type {PreviewMarket} from "../preview/fixtures";
 export const COMMUNITY_KEY="dardo.alpha.community.records.v2";
 export const LEGACY_MINT="Dz9mQ9NzkBcCsuGPFJ3r1bS4wgqKMHBPiVuniW8Mbonk";

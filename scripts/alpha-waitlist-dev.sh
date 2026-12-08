@@ -14,7 +14,7 @@ case "${1:-}" in
   "") ;;
   *) printf "Usage: bash scripts/alpha-waitlist-dev.sh [--forget-key|--visual-only]\n" >&2; exit 2;;
 esac
-if [[ -z "${SUPABASE_SECRET_KEY:-}" && "$keychain" == 1 ]]; then
+if [[ -z "${SUPABASE_SECRET_KEY:-}" && "$keychain" == 1 && "${1:-}" != --forget-key ]]; then
   SUPABASE_SECRET_KEY=$(/usr/bin/security find-generic-password -a "$keychain_account" -s "$keychain_service" -w 2>/dev/null) || SUPABASE_SECRET_KEY=""
 fi
 if [[ -z "${SUPABASE_SECRET_KEY:-}" ]]; then
@@ -39,7 +39,7 @@ if [[ -n "${SUPABASE_SECRET_KEY:-}" ]]; then
       });
       await response.body?.cancel();
       if(!response.ok){
-        console.error("Supabase key check failed (HTTP "+response.status+"). Verify the Secret key belongs to dardo-alpha.");
+        console.error("Supabase key check failed (HTTP "+response.status+"). Verify the Secret key belongs to dardo-alpha. For a rotated saved key, rerun with --forget-key.");
         process.exit(1);
       }
       console.log("Supabase Secret key accepted by the Data API.");
