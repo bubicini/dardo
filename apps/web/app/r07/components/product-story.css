@@ -703,19 +703,30 @@
 .r07 #risk .r13-feature-card,.r07 #risk .r13-movie,.r07 #risk .r14-settlement-cut,.r07 #risk .r17-token-scene,.r07 #risk .r13-hero-art .d11-wallet{border:0!important}
 .r07 #vaults .r25-fee-model p{max-width:none}
 
-/* R28: conceptual Mainnet evolution, no change to approved trading/pool surfaces. */
-.r07 .r28-evolution{margin:64px 0}
-.r07 .r28-evolution .r13-section-head p{max-width:680px;color:#a1a3a5;font-size:15px;line-height:1.5}
-.r07 .r28-layers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:24px}
-.r07 .r28-layers article,.r07 .r28-netting{background:#111713;border:1px solid #26382e;border-radius:16px;padding:clamp(18px,3vw,32px)}
-.r07 .r28-layers article>span,.r07 .r28-netting span{color:#a3cdb3;font-size:12px}
-.r07 .r28-layers h3,.r07 .r28-netting h3{color:#f5f5f5;font-size:clamp(24px,3vw,36px);letter-spacing:-.045em;margin:12px 0}
-.r07 .r28-layers p,.r07 .r28-netting p,.r07 .r28-evolution-note{font-size:13px;line-height:1.55;color:#b5bdb7}
-.r07 .r28-netting{display:grid;grid-template-columns:1fr 1fr;gap:28px;margin-top:14px}
-.r07 .r28-netting-bar{display:flex;gap:3px;height:12px;margin:16px 0 8px}
-.r07 .r28-netting-bar i:first-child{width:65%;background:#00ff8d;border-radius:3px}.r07 .r28-netting-bar i:last-child{width:35%;background:#ff797e;border-radius:3px}
-.r07 .r28-netting-labels{display:flex;justify-content:space-between;gap:8px}
-.r07 .r28-evolution-note{margin:16px 0}
-@media(max-width:680px){.r07 .r28-layers,.r07 .r28-netting{grid-template-columns:1fr}.r07 .r28-evolution{margin:40px 0}}
 
 .r07 .r29-position-sub{display:block;color:#a4afa8;font-size:10px;line-height:1.3;margin-top:4px;font-weight:400}
+
+/* R29 — use the same editorial card system as the rest of How it works. */
+.r07 .product-story .r29-evolution-head{align-items:flex-end}
+.r07 .product-story .r29-evolution-head>div{flex:1;min-width:0}
+.r07 .product-story .r29-evolution-head>p{max-width:370px;color:#a5ada8;font-size:14px;line-height:1.6;margin:0}
+.r07 .product-story .r29-evolution .r14-wide{margin-top:clamp(20px,3vw,36px)}
+.r07 .r29-liquidity-cut{min-width:0;display:grid;gap:16px}
+.r07 .r29-liquidity-cut svg{overflow:visible}
+.r07 .r29-net-numbers{display:flex;justify-content:space-between;gap:12px}
+.r07 .r29-net-numbers>div{display:grid;gap:4px}
+.r07 .r29-net-numbers>div:last-child{text-align:right}
+.r07 .r29-net-numbers small{font-size:10px;color:#9aa9a0;letter-spacing:.06em}
+.r07 .r29-net-numbers strong{font-size:clamp(24px,3.5vw,42px);font-weight:550;letter-spacing:-.05em;color:#f5f5f5}
+.r07 .r29-net-numbers:first-child>div:first-child strong{color:#00ff8d}
+.r07 .r29-route-flow{animation:r29-route-dash 1.3s linear infinite}
+@keyframes r29-route-dash{to{stroke-dashoffset:-20}}
+.r07 .r29-proof{display:grid;grid-template-columns:minmax(0,1.8fr) repeat(3,minmax(0,1fr));gap:18px;align-items:center;padding:clamp(22px,3.5vw,42px);margin:24px 0 48px;background:#111713;border-radius:18px}
+.r07 .r29-proof h3{font-size:clamp(24px,3vw,38px);line-height:1.05;letter-spacing:-.045em;margin:8px 0;color:#f5f5f5}
+.r07 .r29-proof span,.r07 .r29-proof small{font-size:11px;color:#a5ada8}
+.r07 .r29-proof p{font-size:13px;color:#b5bdb7;line-height:1.55;margin:0}
+.r07 .r29-proof strong{display:block;color:#78f5a0;font-size:clamp(28px,4vw,46px);letter-spacing:-.05em;font-weight:550}
+.r07 .r29-proof small{display:block;line-height:1.35}
+.r07 .r29-proof button{grid-column:1/-1;justify-self:start;color:#78f5a0}
+@media(max-width:760px){.r07 .product-story .r29-evolution-head{display:block}.r07 .product-story .r29-evolution-head>p{margin-top:15px}.r07 .r29-proof{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.r07 .r29-proof>div:first-child{grid-column:1/-1}}
+@media(prefers-reduced-motion:reduce){.r07 .r29-route-flow{animation:none}}

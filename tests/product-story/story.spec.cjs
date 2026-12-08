@@ -123,7 +123,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  const risk=page.locator("#risk");await expect(risk).toBeVisible();
  await expect(risk.locator(".r13-hero-feature")).toBeVisible();
  await expect(risk.locator(".r13-feature-carousel")).toHaveCount(0);
- await expect(risk.locator(".r14-feature")).toHaveCount(alpha?14:9);
+ await expect(risk.locator(".r14-feature")).toHaveCount(alpha?18:9);
  await expect(risk.locator(".r13-duo article")).toHaveCount(alpha?8:6);
  await expect(risk.locator(".page-hero .matrix-field")).toHaveCount(0);
  expect(await headerStyle(risk)).toEqual(commonHeader);
@@ -135,7 +135,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
   await expect(risk.getByText("Under the hood",{exact:true})).toHaveCount(0);
   await expect(price.locator(".r13-card-copy .r15-static-detail")).toBeVisible();
   await expect(risk.locator("#execution .r13-feature-copy .r15-static-detail")).toBeVisible();
-  await expect(risk.locator(".r28-layers article")).toHaveCount(4);await expect(risk.locator(".r28-netting")).toContainText("$30,000 residual");await expect(risk.locator("#lp-incentives")).toContainText("fee-sharing model");await expect(risk.locator("#makers")).toBeVisible();await expect(risk.locator("#dardo-token")).toContainText("no token is required to trade");await expect(risk.locator("#community-pools")).toBeVisible();await expect(risk.locator("#dardo-token .r17-float-coin")).toHaveCount(0);
+  await expect(risk.locator(".r29-evolution .r14-feature")).toHaveCount(4);await expect(risk.locator(".r29-evolution .r29-liquidity-cut")).toHaveCount(4);await expect(risk.locator("#internal-netting")).toContainText("$30,000 residual");await expect(risk.locator(".r29-proof")).toContainText("One integrated protocol.");await expect(risk.locator("#lp-incentives")).toContainText("fee-sharing model");await expect(risk.locator("#makers")).toBeVisible();await expect(risk.locator("#dardo-token")).toContainText("no token is required to trade");await expect(risk.locator("#community-pools")).toBeVisible();await expect(risk.locator("#dardo-token .r17-float-coin")).toHaveCount(0);
   expect(await price.locator(".r15-static-detail p").first().evaluate(el=>getComputedStyle(el).fontSize)).toBe("13px");
   expect(await risk.locator("#discover").evaluate(el=>getComputedStyle(el).backgroundColor)).toBe("rgb(245, 245, 245)");
   expect(await risk.locator("#leverage").evaluate(el=>!!(el.compareDocumentPosition(document.querySelector("#execution")) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
