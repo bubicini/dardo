@@ -640,3 +640,15 @@
 .r07 .r17-email input:disabled{opacity:.65;cursor:default}
 @keyframes r21-check{from{transform:scale(.75);opacity:0}to{transform:scale(1);opacity:1}}
 @media(prefers-reduced-motion:reduce){.r07 .r21-joined-check{animation:none}}
+
+/* R22 — crossfade catalog revisions without new provider requests. */
+.r07 .r18-scene .r22-scene-layer{position:absolute;inset:0}
+.r07 .r18-scene .r22-scene-in{animation:r22-token-in .34s ease-out both}
+.r07 .r18-scene .r22-scene-out{animation:r22-token-out .34s ease-in both;pointer-events:none}
+@keyframes r22-token-in{from{opacity:0}to{opacity:1}}
+@keyframes r22-token-out{from{opacity:1}to{opacity:0}}
+.r07 .r18-scene .r19-scene-vector{stroke-width:3;opacity:.82;color:#a3cdb3;width:24%;height:37%}
+.r07 .r22-waitlist-confirmed{align-content:center}
+.r07 .r21-joined-check{animation-duration:.16s}
+.r07 .r21-join-button[data-joined=true]{transition:none}
+@media(prefers-reduced-motion:reduce){.r07 .r18-scene .r22-scene-layer{animation:none!important}}

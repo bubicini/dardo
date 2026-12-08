@@ -39,7 +39,7 @@ test("product story, Pool flow, evidence and scoped trading metadata",async({pag
  await expect(landing.locator("h1")).toContainText("Trade the");
  await expect(landing.locator(".d10-huge")).toHaveText("100×");
  await expect(landing.locator(".d10-light-story h2")).toContainText("One signature.");
- if(alpha){await expect(landing.locator(".r17-discover-story")).toBeVisible();const wait=landing.locator(".r17-waitlist");await wait.getByRole("textbox",{name:"Email address"}).fill("alpha@example.test");await wait.getByRole("button",{name:"Join waitlist"}).click();await expect(wait.getByRole("status")).toContainText("You're on the list.");await expect(wait.getByRole("textbox",{name:"Email address"})).toBeDisabled();await expect(wait.locator(".r21-join-button")).toBeDisabled();}
+ if(alpha){await expect(landing.locator(".r17-discover-story")).toBeVisible();const wait=landing.locator(".r17-waitlist");await wait.getByRole("textbox",{name:"Email address"}).fill("alpha@example.test");await wait.getByRole("button",{name:"Join waitlist"}).click();await expect(wait.getByRole("status")).toContainText("You're on the list.");await expect(wait.getByRole("textbox",{name:"Email address"})).toHaveCount(0);await expect(wait.locator(".r21-join-button")).toBeDisabled();}
  if(alpha){await expect(page.locator(".alpha-notice")).toHaveCount(0);await expect(page.locator("header .network-state")).toHaveText("Alpha");await expect(page.locator("header .network-state")).toHaveClass(/devnet-state/);}
  const nav=page.getByRole("navigation",{name:"Main navigation"});
  const noOverflow=async()=>expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);

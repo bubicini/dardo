@@ -204,13 +204,13 @@ export function AlphaShell(){
   const lp=liquidity(ledger);
   const reserve=reserved(ledger),utilization=ledger.vault>0n?Number(reserve*10000n/ledger.vault)/100:0;
   const vault={market:"Shared virtual pool",capital:money(ledger.vault).replace(" SOL",""),reserved:money(reserve),unreserved:money(ledger.vault-reserve),allocationWidth:utilization+"%",utilization:utilization+"%",withdrawable:money(lp.available)};
-  const history=<div className="scroll"><table className="table"><thead><tr><th>ID</th><th>Market</th><th>Side</th><th>Net PnL</th><th>Payout</th><th>Settlement</th></tr></thead><tbody>{ledger.history.map(h=><tr key={h.position.id}><td>{h.position.id}</td><td>{displayMarket(h.position.market)}</td><td data-side={h.position.side.toUpperCase()}>{h.position.side.toUpperCase()} {h.position.leverage}×</td><td className={h.net>=0n?"green":"red"}>{signed(h.net)}</td><td>{money(h.payout)}</td><td>{h.reason==="KO"?"Liquidated":h.reason==="CAP"?"Profit cap":"Closed"}</td></tr>)}</tbody></table>{!ledger.history.length&&<div className="empty"><b>No settled positions</b></div>}</div>;
+  const history=<div className="scroll r22-history" tabIndex={0} aria-label="Settled positions history"><table className="table"><thead><tr><th>ID</th><th>Market</th><th>Side</th><th>Net PnL</th><th>Payout</th><th>Settlement</th></tr></thead><tbody>{ledger.history.map(h=><tr key={h.position.id}><td>{h.position.id}</td><td>{displayMarket(h.position.market)}</td><td data-side={h.position.side.toUpperCase()}>{h.position.side.toUpperCase()} {h.position.leverage}×</td><td className={h.net>=0n?"green":"red"}>{signed(h.net)}</td><td>{money(h.payout)}</td><td>{h.reason==="KO"?"Liquidated":h.reason==="CAP"?"Profit cap":"Closed"}</td></tr>)}</tbody></table>{!ledger.history.length&&<div className="empty"><b>No settled positions</b></div>}</div>;
   return <div className="r07 r07-live alpha-shell" data-navigation-ready={navigationReady}>
     <Header view={view} navigate={navigate} onWallet={account} demo/>
     <main>
       <Trade active={view==="trade"} openInterest={money(gross(ledger,symbol))} health="Simulation" usdMarketCap marketStats={marketStats} simulation
         picker={{active:view==="trade",market,markets:pickerRows,onSelect:selectMarket,onToggleWatch:toggleWatch}} chart={chart}
-        nativeChart={<><ReferenceChart key={symbol} entries={entries} active={view==="trade"} scenario={charts[symbol]} clock={chartClock[symbol]??0} running={running} reviewing={!!dialog} onToggle={()=>setRunning(v=>!v)} onRisk={()=>navigate("risk")}/></>}
+        nativeChart={<><ReferenceChart key={symbol} entries={entries} referenceCap={market.marketCapUsd} referencePrice={Number(market.unitPrice)} active={view==="trade"} scenario={charts[symbol]} clock={chartClock[symbol]??0} running={running} reviewing={!!dialog} onToggle={()=>setRunning(v=>!v)} onRisk={()=>navigate("risk")}/></>}
         positions={{live:{rows:ledger.positions.map(p=>({id:p.id,market:displayMarket(p.market)+" / SOL",side:p.side.toUpperCase(),size:money(p.notional)+" · "+p.leverage+"×",entry:price(p.entry),pnl:signed(value(ledger,p).payout-p.margin-p.openFee),disabled:false,close:()=>closeReview(p.id),actionLabel:"Close"})),empty:"No open positions",history,latestReceipt:<span className="muted tiny">{ledger.history.length} settled</span>}}}
         ticket={{compactDemo:true,market,side,margin,available:money(ledger.balance),availableLabel:"Available",leverage,limit:100,quote,onSide:setSide,onMargin:setMargin,onLeverage:setLeverage,onMax:()=>setMargin(exactMoney(maxMargin(current.current,symbol,leverage)).replace(" SOL","")),onReview:review,session:"Demo"}}/>
       <Landing active={navigationReady&&view==="landing"} navigate={navigate} alpha markets={marketRows}/>
@@ -220,7 +220,7 @@ export function AlphaShell(){
     </main>
     {storageWarning&&<div className="alpha-storage-warning" role="status">{storageWarning}</div>}
     <div className="alpha-toasts" aria-live="polite">{notices.map(n=><AlphaToast key={n.id} notice={n} dismiss={()=>dismiss(n.id)}/>)}</div>
-    <Footer navigate={navigate}/><PreviewDialog content={dialog} onClose={()=>setDialog(null)}/>
+    {view!=="trade"&&<Footer navigate={navigate}/>}<PreviewDialog content={dialog} onClose={()=>setDialog(null)}/>
   </div>;
 }
 

@@ -57,6 +57,7 @@ export function normalizeCandles(payload:unknown,mint:string,nowSeconds:number):
 }
 
 export const savedReferenceMints=[
+ "Dz9mQ9NzkBcCsuGPFJ3r1bS4wgqKMHBPiVuniW8Mbonk",
  "2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM",
  "6GmAFSYs4gk3FDao5FzzySQpPZaWsa4rUJHacpMpUNgx",
  "4CxjZyMNoF1p6eXHXHv1TWpS2X47CuUmLwtGe18spump",

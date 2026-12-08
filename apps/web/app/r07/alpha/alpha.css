@@ -239,3 +239,18 @@
 
 .alpha-shell .r21-timeframe select{color-scheme:dark}
 .alpha-shell .r21-timeframe select option{background:#111213;color:#e4e9e5}
+
+/* R22 — bounded settlement pane and consistent review accents. */
+.alpha-shell #trade .center>div[data-story-reveal]{min-height:0;overflow:hidden;display:flex;flex-direction:column}
+.alpha-shell #trade .live-positions{display:flex;flex-direction:column;min-height:0;height:100%;overflow:hidden}
+.alpha-shell #trade .live-positions>.scroll{flex:1;min-height:0;max-height:100%;overflow:auto!important;overscroll-behavior:contain;scrollbar-width:thin}
+.alpha-shell #trade .live-positions .table thead{position:sticky;top:0;z-index:1;background:#0e0f10}
+.alpha-shell #trade .r22-history:focus-visible{outline:1px solid #53685a;outline-offset:-1px}
+@media(min-width:1061px){.alpha-shell #trade .workspace{height:calc(100dvh - 56px);min-height:590px}.alpha-shell #trade .center{grid-template-rows:minmax(0,1fr) clamp(170px,24vh,245px)}}
+@media(max-width:1060px){.alpha-shell #trade .live-positions>.scroll{max-height:280px}}
+.alpha-shell #dialog.r20-review #dialogTitle{color:#78f5a0}
+.alpha-shell #dialog.r20-review[data-trade-side=short] #dialogTitle{color:#ff797e}
+.alpha-shell #dialog.r20-review #dialogSummary .row:first-child b,.alpha-shell #dialog.r20-review #dialogSummary .row:nth-child(4) b{color:#78f5a0}
+.alpha-shell #dialog.r20-review .primary,.alpha-shell #dialog.r20-review .primary:hover,.alpha-shell #dialog.r20-review .primary:focus-visible,.alpha-shell #dialog.r20-review .primary:active{border:1px solid var(--review-accent)!important;box-shadow:none!important;outline:none!important}
+.alpha-shell #dialog.r20-review .primary:focus-visible{outline:2px solid var(--review-accent)!important;outline-offset:3px}
+.alpha-shell .r22-chart-unit[aria-pressed=true]{color:#78f5a0;border-color:#405648}

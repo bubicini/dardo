@@ -37,8 +37,14 @@ export function useReferenceCatalog(active:boolean){
 }
 type View={chart:IChartApi;series:ISeriesApi<"Candlestick">;volume:ISeriesApi<"Histogram">};
 type Entry={id:string;side:"long"|"short";price:number};
-export function ReferenceChart({active,scenario,clock,running,reviewing,onToggle,onRisk,entries}:{entries:readonly Entry[];active:boolean;scenario:readonly Candle[];clock:number;running:boolean;reviewing:boolean;onToggle:()=>void;onRisk:()=>void}){
+export function ReferenceChart({active,scenario,clock,running,reviewing,onToggle,onRisk,entries,referenceCap,referencePrice}:{referenceCap?:number|null;referencePrice?:number;entries:readonly Entry[];active:boolean;scenario:readonly Candle[];clock:number;running:boolean;reviewing:boolean;onToggle:()=>void;onRisk:()=>void}){
  const [auto,setAuto]=useState(true),[log,setLog]=useState(false),[interval,setInterval]=useState<ReplayInterval>("1m");
+ const [capMode,setCapMode]=useState(true);
+ const factor=useRef<number|null>(null);
+ if(factor.current===null&&typeof referenceCap==="number"&&Number.isFinite(referenceCap)&&referenceCap>0&&typeof referencePrice==="number"&&Number.isFinite(referencePrice)&&referencePrice>0){const f=referenceCap/referencePrice;if(Number.isFinite(f)&&f>0)factor.current=f;}
+ const displayFactor=capMode?factor.current:null;
+ const formatter=useRef<(n:number)=>string>(sol);
+ formatter.current=displayFactor?(n=>referenceUsd(n*displayFactor)):sol;
  const mount=useRef<HTMLDivElement>(null),hover=useRef<HTMLOutputElement>(null),view=useRef<View|null>(null);
  const scale=useRef({auto,log});scale.current={auto,log};
  const following=useRef(true),dragging=useRef(false);
@@ -49,14 +55,15 @@ export function ReferenceChart({active,scenario,clock,running,reviewing,onToggle
  useEffect(()=>{
   if(!active||!mount.current)return;
   const chart=createChart(mount.current,{autoSize:true,layout:{background:{type:ColorType.Solid,color:"#060607"},textColor:"#a5aca8",attributionLogo:true,panes:{separatorColor:"#202224",separatorHoverColor:"#202224",enableResize:false}},grid:{vertLines:{color:"#151719"},horzLines:{color:"#151719"}},rightPriceScale:{minimumWidth:84,borderColor:"#242426",autoScale:scale.current.auto,mode:scale.current.log?PriceScaleMode.Logarithmic:PriceScaleMode.Normal,scaleMargins:{top:0.10,bottom:0.23}},timeScale:{minimumHeight:26,timeVisible:true,borderColor:"#242426",rightOffset:4,barSpacing:7,minBarSpacing:2,shiftVisibleRangeOnNewBar:false},localization:{locale:"en-GB"}});
-  const series=chart.addSeries(CandlestickSeries,{upColor:"#00ff8d",downColor:"#ff676e",borderVisible:false,wickUpColor:"#00ff8d",wickDownColor:"#ff676e",priceFormat:{type:"custom",minMove:1e-12,formatter:sol}});
+  const series=chart.addSeries(CandlestickSeries,{upColor:"#00ff8d",downColor:"#ff676e",borderVisible:false,wickUpColor:"#00ff8d",wickDownColor:"#ff676e",priceFormat:{type:"custom",minMove:1e-12,formatter:n=>formatter.current(n)}});
   const volume=chart.addSeries(HistogramSeries,{priceFormat:{type:"volume"},lastValueVisible:false,priceLineVisible:false,priceScaleId:"replay-volume"});volume.priceScale().applyOptions({scaleMargins:{top:0.82,bottom:0.025}});
   view.current={chart,series,volume};
-  chart.subscribeCrosshairMove(e=>{const r=e.seriesData.get(series);if(hover.current)hover.current.textContent=r&&"open" in r?"O "+sol(r.open)+"  H "+sol(r.high)+"  L "+sol(r.low)+"  C "+sol(r.close):"";});
+  chart.subscribeCrosshairMove(e=>{const r=e.seriesData.get(series);if(hover.current)hover.current.textContent=r&&"open" in r?"O "+formatter.current(r.open)+"  H "+formatter.current(r.high)+"  L "+formatter.current(r.low)+"  C "+formatter.current(r.close):"";});
   const release=()=>{if(dragging.current){dragging.current=false;setGestureRevision(n=>n+1);}};
   window.addEventListener("pointerup",release);window.addEventListener("pointercancel",release);
   return()=>{window.removeEventListener("pointerup",release);window.removeEventListener("pointercancel",release);dragging.current=false;lines.current.clear();chart.remove();view.current=null;lastScope.current="";lastRows.current=null;};
  },[active]);
+ useEffect(()=>{view.current?.series.applyOptions({priceFormat:{type:"custom",minMove:1e-12,formatter:n=>formatter.current(n)}});if(hover.current)hover.current.textContent="";},[displayFactor,active]);
  const lastScope=useRef("");
  const lastRows=useRef<ReplayWindow|null>(null);
  useEffect(()=>{
@@ -94,7 +101,7 @@ export function ReferenceChart({active,scenario,clock,running,reviewing,onToggle
  function toggleAuto(){const p=view.current?.series.priceScale();if(!p)return;p.applyOptions({autoScale:!p.options().autoScale});syncScale();}
  function toggleLog(){const p=view.current?.series.priceScale();if(!p)return;p.applyOptions({mode:p.options().mode===PriceScaleMode.Logarithmic?PriceScaleMode.Normal:PriceScaleMode.Logarithmic});syncScale();}
  return <section className="native-chart" aria-label="Animated simulated market chart" title="Simulated historical replay · 5× time acceleration">
-  <div className="row between native-chart-header"><div className="r21-timeframe"><select aria-label="Replay timeframe" value={interval} onChange={e=>setInterval(e.target.value as ReplayInterval)}>{(["1m","3m","5m","15m","30m","1h","4h","1d"] as const).map(i=><option key={i} value={i}>{i}</option>)}</select><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg></div><div className="row native-denomination"><button type="button" aria-pressed={!running} onClick={onToggle}>{running?"Pause":"Resume"}</button><button type="button" onClick={()=>{following.current=true;view.current?.chart.timeScale().scrollToRealTime();if(mount.current)mount.current.dataset.following="true";}}>Latest</button><button type="button" onClick={onRisk}>Risk ↗</button></div></div>
+  <div className="row between native-chart-header"><div className="r21-timeframe"><select aria-label="Replay timeframe" value={interval} onChange={e=>setInterval(e.target.value as ReplayInterval)}>{(["1m","3m","5m","15m","30m","1h","4h","1d"] as const).map(i=><option key={i} value={i}>{i}</option>)}</select><svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/></svg></div><div className="row native-denomination"><button type="button" className="r22-chart-unit" disabled={!factor.current} aria-pressed={!!displayFactor} title={displayFactor?"Estimated simulated market cap using a fixed reference ratio; click for SOL price":"SOL price; click for estimated market cap"} onClick={()=>setCapMode(v=>!v)}>{displayFactor?"MCap · USD":"Price · SOL"}</button><button type="button" aria-pressed={!running} onClick={onToggle}>{running?"Pause":"Resume"}</button><button type="button" onClick={()=>{following.current=true;view.current?.chart.timeScale().scrollToRealTime();if(mount.current)mount.current.dataset.following="true";}}>Latest</button><button type="button" onClick={onRisk}>Risk ↗</button></div></div>
   <output className="native-ohlc" ref={hover}/><div className="native-chart-body"><div ref={mount} className="native-chart-surface" data-candle-count={hasData?rows.length:0} data-replay-tick={clock} data-interval={interval} data-scale-mode={log?"log":"linear"} data-auto-scale={auto} onPointerDown={event=>{dragging.current=true;const rect=event.currentTarget.getBoundingClientRect();if(event.clientX<rect.right-(view.current?.series.priceScale().width()??84))following.current=false;}} onWheel={event=>{const rect=event.currentTarget.getBoundingClientRect();if(event.clientX<rect.right-(view.current?.series.priceScale().width()??84))following.current=false;}} onPointerUp={()=>{if(dragging.current){dragging.current=false;setGestureRevision(n=>n+1);}requestAnimationFrame(syncScale);}} onDoubleClick={()=>requestAnimationFrame(syncScale)}/>{!hasData&&<div className="alpha-chart-overlay muted" role="status">Chart unavailable</div>}<div className="row native-scale-controls native-scale-corner"><button type="button" aria-pressed={log} onClick={toggleLog}>Log</button><button type="button" aria-pressed={auto} onClick={toggleAuto}>Auto</button></div></div>
  </section>;
 }
